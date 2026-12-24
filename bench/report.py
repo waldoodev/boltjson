@@ -1,4 +1,4 @@
-"""Draws the charts in docs/ and fills in the tables of the README and of docs/benchmarks.md.
+"""Draws the charts in docs/ and fills in the tables of docs/benchmarks.md and of both READMEs.
 
 Usage: python bench/report.py            (or --check: only says if something is out of date)
 
@@ -372,7 +372,7 @@ def main():
     for name, chart in (("python", python_chart), ("engine", engine_chart)):
         for mode, colors in (("light", LIGHT), ("dark", DARK)):
             files[ROOT / "docs" / f"{name}-{mode}.svg"] = chart(colors)
-    for path in (ROOT / "README.md", ROOT / "docs" / "benchmarks.md"):
+    for path in (ROOT / "README.md", ROOT / "crates" / "core" / "README.md", ROOT / "docs" / "benchmarks.md"):
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")

@@ -82,7 +82,7 @@ pub use write::{Buffer, ToJson, ToKey, to_string, to_vec};
 
 /// The code in the README has to work.
 #[cfg(doctest)]
-#[doc = include_str!("../../../README.md")]
+#[doc = include_str!("../README.md")]
 struct Readme;
 
 /// What other languages need to read documents into their own types of values, and to write

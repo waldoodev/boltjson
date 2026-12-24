@@ -227,7 +227,7 @@ def pack(arch, args, version, jobs, engine=(), package=None):
     for program in engine:
         files.add(f"engine/{program}", engine[program].read_bytes())
     if package:
-        for name in ("README.md", "CONTRIBUTING.md", "docs", "tests", "bench/data"):
+        for name in ("README.md", "CONTRIBUTING.md", "LICENSE-MIT", "LICENSE-APACHE", "crates", "docs", "tests", "bench/data"):
             for file in [ROOT / name] if (ROOT / name).is_file() else sorted((ROOT / name).rglob("*")):
                 if file.is_file() and "__pycache__" not in file.parts:
                     files.add("boltjson/" + file.relative_to(ROOT).as_posix(), file.read_bytes())

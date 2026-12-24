@@ -42,6 +42,19 @@ def test_repairs(text, result):
     assert json.dumps(found) == json.dumps(json.loads(result))
 
 
+def test_rust_code():
+    """The README of the Rust package is tested with the package. It has the same example."""
+    blocks = code_blocks(ROOT / "README.md", "rust")
+    assert blocks and set(blocks) <= set(code_blocks(ROOT / "crates/core/README.md", "rust"))
+
+
+@pytest.mark.parametrize("name", ["LICENSE-MIT", "LICENSE-APACHE"])
+@pytest.mark.parametrize("package", ["core", "derive"])
+def test_licenses(package, name):
+    """What people download from crates.io needs them as well."""
+    assert (ROOT / "crates" / package / name).read_bytes() == (ROOT / name).read_bytes()
+
+
 def test_other_python_code():
     """The blocks without results at least have to run."""
     count = 0

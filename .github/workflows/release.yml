@@ -72,6 +72,13 @@ jobs:
           python -m pip install --no-index --find-links dist boltjson
           python -m pip install -r tests/requirements.txt orjson
           python -m pytest tests -q
+      - name: Test on Alpine
+        if: matrix.linux == 'musllinux_1_2'
+        run: >-
+          docker run --rm -v "$PWD:/here" -w /here python:3.14-alpine sh -c
+          "python -m pip install -q --no-index --find-links dist boltjson
+          && python -m pip install -q --only-binary :all: -r tests/requirements.txt orjson
+          && python -m pytest tests -q -p no:cacheprovider"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}

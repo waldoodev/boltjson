@@ -1,7 +1,7 @@
 [package]
 name = "boltjson"
 description = "Fast and safe JSON for your structs. It can also repair what language models write."
-readme = "../../README.md"
+readme = "README.md"
 keywords = ["json", "serde", "simd", "llm", "repair"]
 categories = ["encoding", "parser-implementations"]
 version.workspace = true
