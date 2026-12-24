@@ -379,6 +379,7 @@ fn as_text(text: &[u8]) -> PyResult<Cow<'_, str>> {
     if let Ok(text) = str::from_utf8(text) {
         return Ok(Cow::Borrowed(text));
     }
+    let text = &text[..__open::without_last_breaks(text)];
     let mut new = String::new();
     let mut chunks = text.utf8_chunks().peekable();
     while let Some(chunk) = chunks.next() {

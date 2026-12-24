@@ -51,8 +51,20 @@ pub fn repair(text: &str) -> Result<Cow<'_, str>> {
     repair_broken(text).map(Cow::Owned)
 }
 
+/// How long the text is without line breaks at its end, and without the space after them.
+///
+/// Files end with one, and so does what `echo` writes. If the document was cut off, this break would
+/// look like a part of its last text, or like the end of its last word.
+pub fn without_last_breaks(text: &[u8]) -> usize {
+    let end = text.trim_ascii_end().len();
+    let space = &text[end..];
+    let first = space.iter().position(|byte| matches!(byte, b'\n' | b'\r'));
+    end + first.unwrap_or(space.len())
+}
+
 /// The same for a text that is not valid for sure.
 pub fn repair_broken(text: &str) -> Result<String> {
+    let text = &text[..without_last_breaks(text.as_bytes())];
     // The whole document can be the contents of a string, and that can be in a string again.
     let mut inner = None;
     for _ in 0..3 {

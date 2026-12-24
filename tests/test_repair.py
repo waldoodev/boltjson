@@ -83,6 +83,28 @@ def test_text_that_is_not_utf8():
         boltjson.loads(b'{"a": "z\xc5"}')
 
 
+def test_line_breaks_at_the_end():
+    """A file ends with a line break, also if the document in it was cut off. It must not change anything."""
+    rng = random.Random(SEED)
+    for _ in range(300 * ROUNDS):
+        text = document(rng)
+        text = text[:rng.randrange(len(text) + 1)]
+        for end in ("\n", "\r\n", "\n\n", "\n  "):
+            for data, longer in [(text, text + end), (text.encode(), (text + end).encode())]:
+                try:
+                    new = boltjson.repair(data)
+                except boltjson.JSONDecodeError as error:
+                    assert error.msg == "there is no JSON in this text"
+                    continue
+                # Valid documents stay as they are, and that includes the space around them.
+                assert boltjson.repair(longer).rstrip() == new.rstrip(), text
+                assert repr(repaired(longer)) == repr(repaired(data)), text
+    assert repaired(b'{"a": "z\xc5\n') == {"a": "z"}
+    assert repaired(b'{"a": "\xff", "b": "z\xf0\x9f\r\n') == {"a": "\ufffd", "b": "z"}
+    assert repaired('{"a": "one\ntwo\n') == {"a": "one\ntwo"}
+    assert repaired('{"a": "one\n\n"}\n') == {"a": "one\n\n"}
+
+
 def test_halves_of_characters():
     with pytest.raises(boltjson.JSONDecodeError):
         boltjson.loads('["\ud83d\ude00"]')

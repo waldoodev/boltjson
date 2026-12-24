@@ -92,7 +92,9 @@ pub mod __open {
     pub use crate::live::{Builder, Live, Plain};
     pub use crate::read::open::{Document, Maker, Memory, Spaces, read};
     pub use crate::read::utf16::Wide;
-    pub use crate::repair::{end_of_thoughts, is_doubtful, repair_broken, start_of_document};
+    pub use crate::repair::{
+        end_of_thoughts, is_doubtful, repair_broken, start_of_document, without_last_breaks,
+    };
     pub use crate::simd::Simd;
     pub use crate::write::open::{
         LARGEST_WHOLE, Room, SMALL, Walker, has_numbers, put_float, put_small, put_tiny, put_whole,

@@ -341,6 +341,30 @@ fn text_that_ends_too_early() {
     ]);
 }
 
+/// Files end with a line break. It is not a part of what was cut off.
+#[test]
+fn line_breaks_after_a_cut_text() {
+    check(&[
+        ("{\"a\": \"New Yor\n", r#"{"a": "New Yor"}"#),
+        ("{\"a\": \"New Yor\r\n", r#"{"a": "New Yor"}"#),
+        ("{\"a\": \"New Yor\n\n  ", r#"{"a": "New Yor"}"#),
+        ("{\"a\": \"New \n", r#"{"a": "New "}"#),
+        ("[\"x\", \"y\n", r#"["x", "y"]"#),
+        ("{\"a\": tr\n", r#"{"a": true}"#),
+        ("{\"a\": nul\n", r#"{"a": null}"#),
+        ("{\"a\": 12.\n", r#"{"a": 12.0}"#),
+        ("{\"a\": \"x\", \"b\n", r#"{"a": "x"}"#),
+        ("{\"a\": \"x\\u00\n", r#"{"a": "x"}"#),
+        ("{\"a\": \"x\\\n", r#"{"a": "x"}"#),
+        // All the others belong to the text.
+        ("{\"a\": \"one\ntwo\n", r#"{"a": "one\ntwo"}"#),
+        ("{\"a\": \"one\n\n\"}\n", r#"{"a": "one\n\n"}"#),
+        (r#"{"a": "one\n"#, r#"{"a": "one\n"}"#),
+        ("{\"a\": \"New ", r#"{"a": "New "}"#),
+        ("{\"a\": \"New \t", r#"{"a": "New \t"}"#),
+    ]);
+}
+
 #[test]
 fn brackets() {
     check(&[

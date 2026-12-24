@@ -27,7 +27,7 @@ If there is a code block, the JSON is taken from there. Its end can be missing. 
 | `{"a": 1, "some na` | `{"a": 1}` |
 | `{"a": 1, "b": tr` | `{"a": 1, "b": true}` |
 
-What has started is kept as far as it goes. A name without a value is left out, because nobody can know what was going to come.
+What has started is kept as far as it goes. A name without a value is left out, because nobody can know what was going to come. A line break at the very end, as files have it, doesn't become a part of the last value.
 
 ## Quotes
 

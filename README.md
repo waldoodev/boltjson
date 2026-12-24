@@ -119,6 +119,7 @@ There are cases where others are ahead:
 - ssrjson reads one of [the small documents](docs/benchmarks.md#python-small-documents) faster, a list of people with 1.6 KB, by about 10 %.
 - ssrjson is faster if you write the same short texts with letters like `é` or `漢` again and again. It keeps a second copy of each such text inside your strings, orjson does that too, and the next time that copy is there already. boltjson leaves your strings as they are, and is faster the first time.
 - For objects that Python's own `json` has just read, ssrjson writes github_events.json faster, 12 against 15 µs. If boltjson has read them, it doesn't.
+- orjson writes lists and dicts faster that hold little more than another one, like `[[1]]`. That is a few nanoseconds for each of them. With real data in them, it is only ahead from about 50 levels on, by up to a third.
 - On Python without the global lock, fastsimdjson reads github_events.json 9 % faster, and with citm_catalog.json both are level.
 
 ## Broken JSON
