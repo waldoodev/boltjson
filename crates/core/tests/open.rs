@@ -51,24 +51,25 @@ impl Maker for Simple {
     type Name = Rc<str>;
     type Model = Members;
     type Kept = Value;
+    type Want = ();
     type Error = Problem;
 
     /// Python has a higher limit, but it should work for all lengths.
     const WIDE: usize = 1;
 
-    fn null(&mut self) -> Value {
-        Value::Null
+    fn null(&mut self, _: ()) -> Result<Value, Problem> {
+        Ok(Value::Null)
     }
-    fn boolean(&mut self, value: bool) -> Value {
-        Value::Bool(value)
+    fn boolean(&mut self, value: bool, _: ()) -> Result<Value, Problem> {
+        Ok(Value::Bool(value))
     }
-    fn whole(&mut self, number: i64) -> Result<Value, Problem> {
+    fn whole(&mut self, number: i64, _: ()) -> Result<Value, Problem> {
         Ok(Value::Whole(number))
     }
-    fn large(&mut self, digits: &str) -> Result<Value, Problem> {
+    fn large(&mut self, digits: &str, _: ()) -> Result<Value, Problem> {
         Ok(Value::Large(digits.to_owned()))
     }
-    fn float(&mut self, number: f64) -> Result<Value, Problem> {
+    fn float(&mut self, number: f64, _: ()) -> Result<Value, Problem> {
         Ok(Value::Float(number))
     }
     fn string(&mut self, text: &[u8]) -> Result<Value, Problem> {
@@ -94,47 +95,63 @@ impl Maker for Simple {
     fn again(&mut self, string: &Value) -> Value {
         string.clone()
     }
-    fn list(&mut self, items: impl ExactSizeIterator<Item = Value>) -> Result<Value, Problem> {
+    fn list(
+        &mut self,
+        items: impl ExactSizeIterator<Item = Value>,
+        _: (),
+    ) -> Result<Value, Problem> {
         let count = items.len();
         let items: Vec<_> = items.collect();
         assert_eq!(items.len(), count);
         Ok(Value::List(items))
     }
-    fn floats<const N: usize>(&mut self, numbers: [f64; N]) -> Result<Value, Problem> {
+    fn floats<const N: usize>(&mut self, numbers: [f64; N], _: ()) -> Result<Value, Problem> {
         Ok(Value::List(numbers.map(Value::Float).into()))
     }
-    fn wholes<const N: usize>(&mut self, numbers: [i64; N]) -> Result<Value, Problem> {
+    fn wholes<const N: usize>(&mut self, numbers: [i64; N], _: ()) -> Result<Value, Problem> {
         Ok(Value::List(numbers.map(Value::Whole).into()))
     }
-    fn name(&mut self, text: &[u8], _often: bool) -> Result<Rc<str>, Problem> {
+    fn name(&mut self, text: &[u8], _often: bool, _: ()) -> Result<Rc<str>, Problem> {
         Ok(str::from_utf8(text)?.into())
     }
-    fn object(&mut self) -> Result<Members, Problem> {
+    fn object(&mut self, _: ()) -> Result<Members, Problem> {
         Ok(Vec::new())
     }
-    fn set(&mut self, object: &mut Members, name: &Rc<str>, value: Value) -> Result<(), Problem> {
+    fn set(
+        &mut self,
+        object: &mut Members,
+        name: &Rc<str>,
+        value: Value,
+        _: (),
+    ) -> Result<(), Problem> {
         match object.iter_mut().find(|(known, _)| known == name) {
             Some((_, old)) => *old = value,
             None => object.push((name.clone(), value)),
         }
         Ok(())
     }
-    fn get(&mut self, object: &Members, name: &Rc<str>) -> Option<Value> {
+    fn get(&mut self, object: &Members, name: &Rc<str>, _: ()) -> Option<Value> {
         object.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
     }
     fn count(&mut self, object: &Members) -> usize {
         object.len()
     }
-    fn finish(&mut self, object: Members) -> Value {
-        Value::Object(object)
+    fn finish(&mut self, object: Members, _: ()) -> Result<Value, Problem> {
+        Ok(Value::Object(object))
     }
-    fn model(&mut self, object: Members) -> Members {
+    fn model(&mut self, object: Members, _: &[(&Rc<str>, ())]) -> Members {
         let is_nested = |value: &Value| matches!(value, Value::List(_) | Value::Object(_));
         assert!(!object.iter().any(|(_, value)| is_nested(value)));
         object
     }
     fn copy(&mut self, model: &Members) -> Result<Members, Problem> {
         Ok(model.clone())
+    }
+    fn look_up(&mut self, model: &Members, name: &Rc<str>, _: ()) -> Option<Value> {
+        self.get(model, name, ())
+    }
+    fn nothing(&mut self) -> Value {
+        Value::Null
     }
 }
 
@@ -531,9 +548,9 @@ fn check(text: &[u8], memory: &mut Memory<Rc<str>, Members, Value>) -> bool {
 fn compare(text: &[u8], memory: &mut Memory<Rc<str>, Members, Value>) -> bool {
     let theirs: Result<serde_json::Value, _> = serde_json::from_slice(text);
     let show = || String::from_utf8_lossy(text).into_owned();
-    let warm = open_with(Level::new(), text, &mut Simple, memory);
-    let cold = open_with(Level::new(), text, &mut Simple, &mut Memory::default());
-    let slow = open_with(Level::baseline(), text, &mut Simple, &mut Memory::default());
+    let warm = open_with(Level::new(), text, &mut Simple, memory, ());
+    let cold = open_with(Level::new(), text, &mut Simple, &mut Memory::default(), ());
+    let slow = open_with(Level::baseline(), text, &mut Simple, &mut Memory::default(), ());
     for (ours, how) in [(&warm, "warm"), (&cold, "cold"), (&slow, "slow")] {
         match (ours, &theirs) {
             (Ok(ours), Ok(theirs)) => {
@@ -723,8 +740,9 @@ fn much_can_stay_the_same() {
 
 #[test]
 fn there_is_a_limit_for_the_depth() {
-    let read =
-        |text: &str| open_with(Level::new(), text.as_bytes(), &mut Simple, &mut Memory::default());
+    let read = |text: &str| {
+        open_with(Level::new(), text.as_bytes(), &mut Simple, &mut Memory::default(), ())
+    };
     let lists = |count| "[".repeat(count) + "1" + &"]".repeat(count);
     let objects = |count| "{\"a\":".repeat(count) + "1" + &"}".repeat(count);
     let both = |count| "[{\"a\":".repeat(count) + "[]" + &"}]".repeat(count);
@@ -753,7 +771,7 @@ fn deep_documents_need_little_of_the_stack() {
             std::thread::Builder::new().stack_size(setting("BOLTJSON_STACK", 112) as usize * 1024);
         let read = move || {
             let result =
-                open_with(Level::new(), text.as_bytes(), &mut Simple, &mut Memory::default());
+                open_with(Level::new(), text.as_bytes(), &mut Simple, &mut Memory::default(), ());
             let is_fine = result.is_ok();
             // This is what would take most of it.
             std::mem::forget(result);

@@ -11,6 +11,10 @@
 //!
 //! As there, this never changes a result. The same bytes always lead to the same values,
 //! and if anything else comes up, the members are read one after the other.
+//!
+//! The other language can also have types, only that they are not known before the program runs.
+//! Then each value comes with what is wanted of it. That is up to the maker, and nothing here
+//! looks into it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -41,18 +45,21 @@ pub trait Maker {
     type Model;
     /// A string that is kept, in case that the same one comes again.
     type Kept;
+    /// What a value has to become. If all of them are taken as they are, this is `()`, and then
+    /// nothing of it is left in the program. The default is none that a value ever has.
+    type Want: Copy + PartialEq + Default;
     type Error: From<Error>;
 
     /// Texts with other characters than ASCII come as wide ones if they are at least this
     /// long. This is only for speed, so they still can come as UTF-8.
     const WIDE: usize;
 
-    fn null(&mut self) -> Self::Value;
-    fn boolean(&mut self, value: bool) -> Self::Value;
-    fn whole(&mut self, number: i64) -> Result<Self::Value, Self::Error>;
+    fn null(&mut self, want: Self::Want) -> Result<Self::Value, Self::Error>;
+    fn boolean(&mut self, value: bool, want: Self::Want) -> Result<Self::Value, Self::Error>;
+    fn whole(&mut self, number: i64, want: Self::Want) -> Result<Self::Value, Self::Error>;
     /// For whole numbers of any length.
-    fn large(&mut self, digits: &str) -> Result<Self::Value, Self::Error>;
-    fn float(&mut self, number: f64) -> Result<Self::Value, Self::Error>;
+    fn large(&mut self, digits: &str, want: Self::Want) -> Result<Self::Value, Self::Error>;
+    fn float(&mut self, number: f64, want: Self::Want) -> Result<Self::Value, Self::Error>;
     /// The text may be no UTF-8. This has to fail then.
     fn string(&mut self, text: &[u8]) -> Result<Self::Value, Self::Error>;
     fn wide(&mut self, text: Wide<'_>) -> Result<Self::Value, Self::Error>;
@@ -61,31 +68,136 @@ pub trait Maker {
     fn list(
         &mut self,
         items: impl ExactSizeIterator<Item = Self::Value>,
+        want: Self::Want,
     ) -> Result<Self::Value, Self::Error>;
-    /// The same for a short list of numbers.
-    fn floats<const N: usize>(&mut self, numbers: [f64; N]) -> Result<Self::Value, Self::Error>;
-    fn wholes<const N: usize>(&mut self, numbers: [i64; N]) -> Result<Self::Value, Self::Error>;
+    /// The same for a short list of numbers. This may fail although it is possible: then the list
+    /// is read again, one number after the other.
+    fn floats<const N: usize>(
+        &mut self,
+        numbers: [f64; N],
+        want: Self::Want,
+    ) -> Result<Self::Value, Self::Error>;
+    fn wholes<const N: usize>(
+        &mut self,
+        numbers: [i64; N],
+        want: Self::Want,
+    ) -> Result<Self::Value, Self::Error>;
 
     /// Makes the name of a member. Some of them will be used very `often`. As above, this has
     /// to fail if the text is no UTF-8.
-    fn name(&mut self, text: &[u8], often: bool) -> Result<Self::Name, Self::Error>;
+    fn name(
+        &mut self,
+        text: &[u8],
+        often: bool,
+        member: Self::Want,
+    ) -> Result<Self::Name, Self::Error>;
     /// Makes an object without members.
-    fn object(&mut self) -> Result<Self::Object, Self::Error>;
+    fn object(&mut self, want: Self::Want) -> Result<Self::Object, Self::Error>;
     /// Adds a member, or replaces the value if there is one with this name already.
     fn set(
         &mut self,
         object: &mut Self::Object,
         name: &Self::Name,
         value: Self::Value,
+        member: Self::Want,
     ) -> Result<(), Self::Error>;
     /// The value of a member that is there.
-    fn get(&mut self, object: &Self::Object, name: &Self::Name) -> Option<Self::Value>;
+    fn get(
+        &mut self,
+        object: &Self::Object,
+        name: &Self::Name,
+        member: Self::Want,
+    ) -> Option<Self::Value>;
+    /// How many members with different names there are.
     fn count(&mut self, object: &Self::Object) -> usize;
-    fn finish(&mut self, object: Self::Object) -> Self::Value;
+    fn finish(
+        &mut self,
+        object: Self::Object,
+        want: Self::Want,
+    ) -> Result<Self::Value, Self::Error>;
 
-    /// Keeps an object without lists and objects in it, to make copies later.
-    fn model(&mut self, object: Self::Object) -> Self::Model;
+    /// Keeps an object without lists and objects in it, to make copies later. These are the members
+    /// that change, in the order in which they come.
+    fn model(&mut self, object: Self::Object, change: &[(&Self::Name, Self::Want)]) -> Self::Model;
     fn copy(&mut self, model: &Self::Model) -> Result<Self::Object, Self::Error>;
+    /// The value of a member of a model.
+    fn look_up(
+        &mut self,
+        model: &Self::Model,
+        name: &Self::Name,
+        member: Self::Want,
+    ) -> Option<Self::Value>;
+    /// Holds the place of a member that is not there yet.
+    fn nothing(&mut self) -> Self::Value;
+
+    /// Can it make the copy of a model at once, with everything that changes already in it?
+    const AT_ONCE: bool = false;
+    /// The values are those of all members that change, in the order of `model`.
+    #[inline(always)]
+    fn at_once(
+        &mut self,
+        _: &Self::Model,
+        _: impl ExactSizeIterator<Item = Self::Value>,
+        _: Self::Want,
+    ) -> Result<Self::Value, Self::Error> {
+        Ok(self.nothing())
+    }
+
+    // All of the others are only for makers that want something.
+
+    /// Is this value used at all? If not, it only has to be valid. No string is made for it, and
+    /// it does not become a member.
+    #[inline(always)]
+    fn uses(&self, _: Self::Want) -> bool {
+        true
+    }
+    /// Is a number wanted with all of its digits? Then it comes as `digits`.
+    #[inline(always)]
+    fn is_exact(&self, _: Self::Want) -> bool {
+        false
+    }
+    fn digits(&mut self, _: &str, _: Self::Want) -> Result<Self::Value, Self::Error> {
+        Ok(self.nothing())
+    }
+    /// What a string becomes in the end.
+    #[inline(always)]
+    fn text(&mut self, string: Self::Value, _: Self::Want) -> Result<Self::Value, Self::Error> {
+        Ok(string)
+    }
+    /// A list or an object comes here. Returns what is wanted of it, now that this is known.
+    #[inline(always)]
+    fn opens(&mut self, want: Self::Want, _is_object: bool) -> Result<Self::Want, Self::Error> {
+        Ok(want)
+    }
+    /// What is wanted of an item in a list, and if this is the same for all of them.
+    #[inline(always)]
+    fn item(&mut self, list: Self::Want, _index: usize) -> Result<Self::Want, Self::Error> {
+        Ok(list)
+    }
+    #[inline(always)]
+    fn are_alike(&self, _list: Self::Want) -> bool {
+        true
+    }
+    /// What is wanted of the member with this name. If it is not used, the name may be no UTF-8,
+    /// and this has to fail then.
+    #[inline(always)]
+    fn member(&mut self, object: Self::Want, _name: &[u8]) -> Result<Self::Want, Self::Error> {
+        Ok(object)
+    }
+    /// Can several objects have the same value? If not, each of them gets one that was made for it.
+    #[inline(always)]
+    fn stays(&self, _: Self::Want) -> bool {
+        true
+    }
+    /// A number for all documents that are read for the same purpose.
+    #[inline(always)]
+    fn purpose(&self) -> u64 {
+        0
+    }
+    /// Reading ended with an error. It is about the list or object that starts at this place, or
+    /// about the value that ends here.
+    #[inline(always)]
+    fn fails_at(&mut self, _position: usize) {}
 }
 
 /// So many values can be inside of each other.
@@ -119,7 +231,7 @@ const MOST_VALUES: usize = 1 << 12;
 /// A stretch of text that comes next, and then either a value or the end of the object.
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
-struct Step {
+struct Step<W> {
     /// The last 32 bytes of the text or less.
     text: [u8; CHUNK],
     /// One bit for each byte of `text` that is not used.
@@ -143,6 +255,8 @@ struct Step {
     /// Where to look for the shapes of objects in that value.
     spot: u32,
     luck: Luck,
+    /// What is wanted of that value.
+    want: W,
 }
 
 /// How often the strings at some place have been there before lately. If this is negative,
@@ -175,8 +289,8 @@ impl Luck {
 }
 
 /// What the objects at some place have in common.
-struct Shape<N, M> {
-    names: Arc<[Known<N>]>,
+struct Shape<N, M, W> {
+    names: Arc<[Known<N, W>]>,
     /// If two shapes have the same number at some member, everything before it is the same.
     nodes: Arc<[u32]>,
     /// The text of each value that has always been the same so far.
@@ -196,11 +310,13 @@ struct Shape<N, M> {
     misses: u32,
 }
 
-/// The name of a member with its hash, and where to look for the shapes of its values.
-struct Known<N> {
+/// The name of a member with its hash, where to look for the shapes of its values, and what is
+/// wanted of them.
+struct Known<N, W> {
     name: N,
     hash: u64,
     inside: u32,
+    want: W,
 }
 
 /// A name that came up a while ago, with zeros after its text.
@@ -222,7 +338,7 @@ const FACTORS: [u64; 3] = [0x9E37_79B9_7F4A_7C15, 0xD6E8_FEB8_6659_FD93, 0xC2B2_
 /// A number that is most likely another one for another name. It does not matter much if it
 /// is not: then one of them has to be made anew each time.
 #[inline(always)]
-fn hash(name: &[u8]) -> u64 {
+pub fn hash(name: &[u8]) -> u64 {
     let len = name.len();
     let four = |at: usize| match name.get(at..at + 4) {
         Some(bytes) => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64,
@@ -244,7 +360,7 @@ fn hash(name: &[u8]) -> u64 {
 /// because what is found there is mostly alike, and so are the spaces before each line. The
 /// place after it is the one of the items if this is a list.
 #[derive(Clone, Copy)]
-struct Spot {
+struct Spot<W> {
     /// The first step of the shape that came last.
     step: u32,
     /// That shape. The others follow one after the other.
@@ -258,10 +374,18 @@ struct Spot {
     names: Luck,
     /// How many items the last list had whose items are at this place.
     length: usize,
+    /// What is wanted of the objects whose shapes these are.
+    want: W,
 }
 
 /// The place of the document itself.
 const ROOT: u32 = 0;
+
+/// The same if documents are read for different purposes. For each of them, this is another place.
+#[inline(always)]
+fn root(purpose: u64) -> u32 {
+    if purpose == 0 { ROOT } else { inside(ROOT, b'a', purpose, 0) }
+}
 
 /// The place of the values of members with this name, in objects at `spot`. If two places
 /// happen to be the same, they just know the shapes of each other.
@@ -282,13 +406,13 @@ fn items(spot: u32) -> u32 {
 }
 
 /// What is remembered from one document to the next. This is for the names, models and
-/// strings of the maker.
-pub struct Memory<N, M, K> {
+/// strings of the maker, and for what it wants.
+pub struct Memory<N, M, K, W = ()> {
     names: Vec<Entry<N>>,
     strings: Vec<Recent<K>>,
-    spots: Vec<Spot>,
-    shapes: Vec<Shape<N, M>>,
-    steps: Vec<Step>,
+    spots: Vec<Spot<W>>,
+    shapes: Vec<Shape<N, M, W>>,
+    steps: Vec<Step<W>>,
     /// The first parts of longer texts.
     more: Vec<[u8; CHUNK]>,
     nodes: u32,
@@ -309,7 +433,7 @@ fn recycled<T, U>(mut used: Vec<T>) -> Vec<U> {
     used.into_iter().map(|_| unreachable!("there is nothing left")).collect()
 }
 
-impl<N, M, K> Default for Memory<N, M, K> {
+impl<N, M, K, W> Default for Memory<N, M, K, W> {
     fn default() -> Self {
         Memory {
             names: Vec::new(),
@@ -345,7 +469,7 @@ impl<N> Entry<N> {
     }
 }
 
-impl<N, M, K> Memory<N, M, K> {
+impl<N, M, K, W: Copy + PartialEq + Default> Memory<N, M, K, W> {
     /// Returns `None` if there is not enough memory.
     fn start(&mut self) -> Option<()> {
         if self.names.is_empty() || self.steps.len() > MOST_STEPS {
@@ -364,6 +488,7 @@ impl<N, M, K> Memory<N, M, K> {
                 luck: Luck::NEW,
                 names: Luck::MANY,
                 length: 0,
+                want: W::default(),
             };
             self.spots.resize(2 * SPOTS + 2, spot);
         }
@@ -378,8 +503,28 @@ impl<N, M, K> Memory<N, M, K> {
         }
     }
 
+    /// Finds a place for the shapes of objects that something else is wanted of than of those at
+    /// this one. A shape knows what its members have to become, so they cannot share it.
+    #[cold]
+    #[inline(never)]
+    fn other_spot(&mut self, spot: u32, want: W) -> u32 {
+        const TRIES: u32 = 4;
+        let near = |i: u32| (spot + 2 * i) % (2 * SPOTS as u32 + 2);
+        let is_it = |i: &u32| {
+            let known = self.spots[near(*i) as usize].want;
+            known == want || known == W::default()
+        };
+        // If all of them are taken, the one that was here has to go.
+        let spot = near((0..TRIES).find(is_it).unwrap_or(0));
+        let place = &mut self.spots[spot as usize];
+        if place.want != want {
+            (place.step, place.shape, place.recent, place.want) = (NONE, NONE, [0; 4], want);
+        }
+        spot
+    }
+
     /// Adds steps for texts that each have a value or the end after them.
-    fn add_step(&mut self, text: &[u8], step: Step) {
+    fn add_step(&mut self, text: &[u8], step: Step<W>) {
         // All chunks but the last one are full.
         let chunks = (text.len() - 1) / CHUNK;
         let (first, last) = text.split_at(chunks * CHUNK);
@@ -430,7 +575,7 @@ impl<N, M, K> Memory<N, M, K> {
     }
 
     /// Adds a shape whose steps start with those about one member each.
-    fn add_shape(&mut self, spot: u32, legs: &[Vec<u8>], shape: Shape<N, M>) {
+    fn add_shape(&mut self, spot: u32, legs: &[Vec<u8>], shape: Shape<N, M, W>) {
         let id = self.shapes.len() as u32;
         let plain = self.steps.len() as u32;
         for (i, leg) in legs.iter().enumerate() {
@@ -445,7 +590,8 @@ impl<N, M, K> Memory<N, M, K> {
                     plain: at,
                     shape: id,
                     spot: name.map_or(ROOT, |name| name.inside),
-                    ..Step::EMPTY
+                    want: name.map_or(W::default(), |name| name.want),
+                    ..Step::empty()
                 },
             );
         }
@@ -454,21 +600,24 @@ impl<N, M, K> Memory<N, M, K> {
     }
 }
 
-impl Step {
-    const EMPTY: Step = Step {
-        text: [0; CHUNK],
-        spare: 0,
-        more: 0,
-        chunks: 0,
-        len: 0,
-        ends: false,
-        slot: 0,
-        next: NONE,
-        plain: NONE,
-        shape: NONE,
-        spot: ROOT,
-        luck: Luck::NEW,
-    };
+impl<W: Default> Step<W> {
+    fn empty() -> Self {
+        Step {
+            text: [0; CHUNK],
+            spare: 0,
+            more: 0,
+            chunks: 0,
+            len: 0,
+            ends: false,
+            slot: 0,
+            next: NONE,
+            plain: NONE,
+            shape: NONE,
+            spot: ROOT,
+            luck: Luck::NEW,
+            want: W::default(),
+        }
+    }
 }
 
 /// A document that is ready to be read.
@@ -506,13 +655,18 @@ impl<'a> Document<'a> {
     }
 }
 
+/// The memory for a maker.
+type MemoryOf<M> =
+    Memory<<M as Maker>::Name, <M as Maker>::Model, <M as Maker>::Kept, <M as Maker>::Want>;
+
 /// Reads a document. This is fastest with the memory of others like it.
 pub fn read<M: Maker>(
     document: &Document<'_>,
     maker: &mut M,
-    memory: &mut Memory<M::Name, M::Model, M::Kept>,
+    memory: &mut MemoryOf<M>,
+    want: M::Want,
 ) -> Result<M::Value, M::Error> {
-    read_with(level(), document, maker, memory)
+    read_with(level(), document, maker, memory, want)
 }
 
 /// The same for a given kind of processor.
@@ -520,19 +674,24 @@ pub(crate) fn read_with<M: Maker>(
     level: Level,
     document: &Document<'_>,
     maker: &mut M,
-    memory: &mut Memory<M::Name, M::Model, M::Kept>,
+    memory: &mut MemoryOf<M>,
+    want: M::Want,
 ) -> Result<M::Value, M::Error> {
     #[inline(always)]
     fn run<S: Simd, M: Maker>(
         simd: S,
         document: &Document<'_>,
         maker: &mut M,
-        memory: &mut Memory<M::Name, M::Model, M::Kept>,
+        memory: &mut MemoryOf<M>,
+        want: M::Want,
     ) -> Result<M::Value, Failure<M::Error>> {
         let reader = Reader::new(simd, document.text, None).with_room(document.room);
         let values = recycled(std::mem::take(&mut memory.values));
         let mut open = Open { reader, maker, memory, values, depth: 0, failure: Failure::None };
-        let value = open.document();
+        let value = open.document(want);
+        if value.is_none() {
+            open.maker.fails_at(open.reader.position());
+        }
         if open.values.capacity() <= MOST_VALUES {
             open.memory.values = recycled(open.values);
         }
@@ -545,7 +704,7 @@ pub(crate) fn read_with<M: Maker>(
     if memory.start().is_none() {
         return Err(Error { kind: ErrorKind::NoMemory, position: 0 }.into());
     }
-    let result = pick_simd!(level, simd => run(simd, document, maker, memory));
+    let result = pick_simd!(level, simd => run(simd, document, maker, memory, want));
     memory.finish();
     result.map_err(|failure| match failure {
         Failure::Json(error) => explain(document.text, error).into(),
@@ -567,7 +726,7 @@ enum Failure<E> {
 struct Open<'r, 'a, S: Simd, M: Maker> {
     reader: Reader<'a, S>,
     maker: &'r mut M,
-    memory: &'r mut Memory<M::Name, M::Model, M::Kept>,
+    memory: &'r mut MemoryOf<M>,
     /// The values of all lists and objects that have not ended yet, and which member of an
     /// object they belong to.
     values: Vec<(u32, M::Value)>,
@@ -646,12 +805,12 @@ fn look_ahead(text: &[u8]) -> Option<(usize, bool)> {
     None
 }
 
-/// A list or an object that has not ended yet.
+/// A list or an object that has not ended yet, and what is wanted of it.
 enum Unfinished<M: Maker> {
     /// Where its items start in `values`.
-    List(usize),
-    /// With the name of the member that came last.
-    Object(M::Object, Option<M::Name>),
+    List(usize, M::Want),
+    /// With the name of the member that came last, and what is wanted of that one.
+    Object(M::Object, Option<(M::Name, M::Want)>, M::Want),
 }
 
 /// What to do if a text is another one than expected.
@@ -708,20 +867,21 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
 
     /// Like the `document` of the reader, this starts the code for one kind of processor.
     #[inline(always)]
-    fn document(&mut self) -> Option<M::Value> {
+    fn document(&mut self, want: M::Want) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.document_here(),
+            || self.document_here(want),
         )
     }
 
     #[inline(always)]
-    fn document_here(&mut self) -> Option<M::Value> {
+    fn document_here(&mut self, want: M::Want) -> Option<M::Value> {
         if self.reader.text().len() > TAIL {
             self.reader.start();
         }
         self.reader.space();
-        let value = self.next_value(ROOT, &mut { Luck::NEW })?;
+        let spot = root(self.maker.purpose());
+        let value = self.next_value(spot, &mut { Luck::NEW }, want)?;
         self.reader.space();
         if self.reader.left() != 0 {
             return self.error(ErrorKind::TrailingText);
@@ -753,18 +913,25 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
 
     /// Reads the value that starts right here.
     #[inline(always)]
-    fn next_value(&mut self, spot: u32, luck: &mut Luck) -> Option<M::Value> {
+    fn next_value(&mut self, spot: u32, luck: &mut Luck, want: M::Want) -> Option<M::Value> {
         let pos = self.reader.position();
         let Some(window) = self.reader.window(pos) else {
             return self.unexpected();
         };
         let look = Look::new(self.reader.simd(), window, 0);
-        self.value(look, pos, spot, luck)
+        self.value(look, pos, spot, luck, want)
     }
 
     /// Reads the value that starts at `pos`, and goes on after it.
     #[inline(always)]
-    fn value(&mut self, look: Look<S>, pos: usize, spot: u32, luck: &mut Luck) -> Option<M::Value> {
+    fn value(
+        &mut self,
+        look: Look<S>,
+        pos: usize,
+        spot: u32,
+        luck: &mut Luck,
+        want: M::Want,
+    ) -> Option<M::Value> {
         let second = (look.eight >> 8) as u8;
         match look.first {
             b'"' => {
@@ -773,48 +940,86 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 let start = pos + 1;
                 // Is there anything special before the quote?
                 if other & (quote ^ quote.wrapping_sub(1)) != 0 {
-                    return self.escaped_string(start);
+                    return self.escaped_string(start, want);
                 }
                 if quote == 0 {
-                    return self.long_string(start);
+                    return self.long_string(start, want);
                 }
                 let len = quote.trailing_zeros() as usize;
                 self.reader.go_to(start + len + 1);
+                if !self.maker.uses(want) {
+                    let foreign = bits(look.behind.simd_ge(0x80));
+                    return self.unused_string(start, start + len, foreign << (31 - len) << 1 != 0);
+                }
                 if len > 0 && luck.looks() {
-                    return self.short_string(look.behind, start, len, luck);
+                    return self.short_string(look.behind, start, len, luck, want);
                 }
                 let text = self.reader.bytes(start, start + len).unwrap_or_default();
-                Some(ok!(self, self.maker.string(text)))
-            }
-            b'{' if second == b'}' => {
-                self.reader.go_to(pos + 2);
-                let object = ok!(self, self.maker.object());
-                Some(self.maker.finish(object))
+                let string = ok!(self, self.maker.string(text));
+                Some(ok!(self, self.maker.text(string, want)))
             }
             b'{' => {
+                let want = self.opens(pos, want, true)?;
+                if second == b'}' {
+                    self.reader.go_to(pos + 2);
+                    let object = ok!(self, self.maker.object(want));
+                    return Some(ok!(self, self.maker.finish(object, want)));
+                }
                 self.reader.go_to(pos + 1);
-                self.object(spot)
-            }
-            b'[' if second == b']' => {
-                self.reader.go_to(pos + 2);
-                Some(ok!(self, self.maker.list(std::iter::empty())))
+                self.object(spot, want)
             }
             b'[' => {
+                let want = self.opens(pos, want, false)?;
+                if second == b']' {
+                    self.reader.go_to(pos + 2);
+                    return Some(ok!(self, self.maker.list(std::iter::empty(), want)));
+                }
                 self.reader.go_to(pos + 1);
-                self.list(spot)
+                self.list(spot, want)
             }
-            first if first > b'9' => self.word(look.eight, pos),
+            first if first > b'9' => self.word(look.eight, pos, want),
             _ => {
                 let length = scan::scalar_ends(self.reader.simd(), look.here).trailing_zeros();
                 if length == 0 || length > 31 {
-                    return self.long_number(pos);
+                    return self.long_number(pos, want);
                 }
                 let place = Place::scalar(pos, pos + length as usize);
                 self.reader.go_to(place.after());
                 let marks = look.here.simd_eq(b'.') | (look.here | 0x20).simd_eq(b'e');
                 let is_whole = bits(marks) & ((1 << length) - 1) == 0;
-                self.number(place, is_whole)
+                self.number(place, is_whole, want)
             }
+        }
+    }
+
+    /// A list or an object starts at `pos`. Asks what is wanted of it.
+    #[inline(always)]
+    fn opens(&mut self, pos: usize, want: M::Want, is_object: bool) -> Option<M::Want> {
+        match self.maker.opens(want, is_object) {
+            Ok(want) => Some(want),
+            Err(error) => {
+                self.reader.go_to(pos);
+                self.fail(Failure::Maker(error))
+            }
+        }
+    }
+
+    /// A string that nobody uses. It only has to be UTF-8, and this is only in question if it is
+    /// `foreign`.
+    #[inline(always)]
+    fn unused_string(&mut self, start: usize, end: usize, foreign: bool) -> Option<M::Value> {
+        if foreign {
+            self.check_utf8(start, end)?;
+        }
+        Some(self.maker.nothing())
+    }
+
+    #[inline(never)]
+    fn check_utf8(&mut self, start: usize, end: usize) -> Option<()> {
+        let text = self.reader.bytes(start, end).unwrap_or_default();
+        match simdutf8::basic::from_utf8(text) {
+            Ok(_) => Some(()),
+            Err(_) => self.error(ErrorKind::NotUtf8),
         }
     }
 
@@ -826,6 +1031,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         start: usize,
         len: usize,
         luck: &mut Luck,
+        want: M::Want,
     ) -> Option<M::Value> {
         let text = self.reader.bytes(start, start + len).unwrap_or_default();
         let recent = &mut self.memory.strings[hash(text) as usize % STRINGS];
@@ -836,7 +1042,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             && same.trailing_ones() as usize > len
         {
             luck.found(true);
-            return Some(self.maker.again(string));
+            let string = self.maker.again(string);
+            return Some(ok!(self, self.maker.text(string, want)));
         }
         luck.found(false);
         let string = ok!(self, self.maker.string(text));
@@ -844,29 +1051,44 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         recent.text[..text.len()].copy_from_slice(text);
         recent.text[len % 32] = b'"';
         recent.string = Some(self.maker.keep(&string));
-        Some(string)
+        Some(ok!(self, self.maker.text(string, want)))
     }
 
     #[inline(always)]
-    fn number(&mut self, place: Place, is_whole: bool) -> Option<M::Value> {
+    fn number(&mut self, place: Place, is_whole: bool, want: M::Want) -> Option<M::Value> {
+        if self.maker.is_exact(want) {
+            return self.exact_number(place, want);
+        }
         if !is_whole {
             let number = fine!(self, f64::convert_json(&mut self.reader, place));
-            return Some(ok!(self, self.maker.float(number)));
+            return Some(ok!(self, self.maker.float(number, want)));
         }
         match i64::convert_json(&mut self.reader, place) {
-            Ok(number) => Some(ok!(self, self.maker.whole(number))),
-            Err(error) => self.large_number(place, error),
+            Ok(number) => Some(ok!(self, self.maker.whole(number, want))),
+            Err(error) => self.large_number(place, error, want),
         }
+    }
+
+    /// A number whose digits all count.
+    #[inline(never)]
+    fn exact_number(&mut self, place: Place, want: M::Want) -> Option<M::Value> {
+        // This only makes sure that it is one. It can be too large for a float.
+        let float = f64::convert_json(&mut self.reader, place);
+        if !matches!(float, Err(Error { kind: ErrorKind::OutOfRange, .. })) {
+            fine!(self, float);
+        }
+        let digits = self.reader.scalar(place).and_then(|(_, text)| str::from_utf8(text).ok());
+        Some(ok!(self, self.maker.digits(digits.unwrap_or_default(), want)))
     }
 
     /// Whole numbers that do not fit into 64 bits.
     #[cold]
     #[inline(never)]
-    fn large_number(&mut self, place: Place, error: Error) -> Option<M::Value> {
+    fn large_number(&mut self, place: Place, error: Error, want: M::Want) -> Option<M::Value> {
         let digits = self.reader.scalar(place).and_then(|(_, text)| str::from_utf8(text).ok());
         match digits {
             Some(digits) if error.kind == ErrorKind::OutOfRange => {
-                Some(ok!(self, self.maker.large(digits)))
+                Some(ok!(self, self.maker.large(digits, want)))
             }
             _ => self.fail(Failure::Json(error)),
         }
@@ -875,89 +1097,95 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     /// Numbers with more than 31 characters, and everything that is no value at all.
     #[cold]
     #[inline(never)]
-    fn long_number(&mut self, pos: usize) -> Option<M::Value> {
+    fn long_number(&mut self, pos: usize, want: M::Want) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.long_number_here(pos),
+            || self.long_number_here(pos, want),
         )
     }
 
     #[inline(always)]
-    fn long_number_here(&mut self, pos: usize) -> Option<M::Value> {
+    fn long_number_here(&mut self, pos: usize, want: M::Want) -> Option<M::Value> {
         self.reader.go_to(pos);
         let place = fine!(self, self.reader.plain_value());
         let is_mark = |byte: &u8| matches!(byte, b'.' | b'e' | b'E');
         let is_whole = self.reader.scalar(place).is_some_and(|(_, text)| !text.iter().any(is_mark));
-        self.number(place, is_whole)
+        self.number(place, is_whole, want)
     }
 
     /// Reads `null`, `true` or `false`. If there is something else right after it, this comes
     /// out when the next comma or bracket is not there.
     #[inline(always)]
-    fn word(&mut self, eight: u64, pos: usize) -> Option<M::Value> {
+    fn word(&mut self, eight: u64, pos: usize, want: M::Want) -> Option<M::Value> {
         const NULL: u32 = u32::from_le_bytes(*b"null");
         const TRUE: u32 = u32::from_le_bytes(*b"true");
         const FALSE: u64 = u64::from_le_bytes(*b"false\0\0\0");
         // Comparing takes no time if it comes out as expected. Looking for the end would.
         if eight as u32 == NULL {
             self.reader.go_to(pos + 4);
-            Some(self.maker.null())
+            Some(ok!(self, self.maker.null(want)))
         } else if eight as u32 == TRUE {
             self.reader.go_to(pos + 4);
-            Some(self.maker.boolean(true))
+            Some(ok!(self, self.maker.boolean(true, want)))
         } else if eight << 24 == FALSE << 24 {
             self.reader.go_to(pos + 5);
-            Some(self.maker.boolean(false))
+            Some(ok!(self, self.maker.boolean(false, want)))
         } else {
-            self.long_number(pos)
+            self.long_number(pos, want)
         }
     }
 
     /// Strings with more than 31 bytes.
     #[inline(never)]
-    fn long_string(&mut self, start: usize) -> Option<M::Value> {
+    fn long_string(&mut self, start: usize, want: M::Want) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.long_string_here(start),
+            || self.long_string_here(start, want),
         )
     }
 
     #[inline(always)]
-    fn long_string_here(&mut self, start: usize) -> Option<M::Value> {
+    fn long_string_here(&mut self, start: usize, want: M::Want) -> Option<M::Value> {
         let text = self.reader.text();
         match scan::plain_end(self.reader.simd(), text, start) {
             Ok(Some((end, foreign))) => {
                 self.reader.go_to(end + 1);
+                if !self.maker.uses(want) {
+                    return self.unused_string(start, end, foreign);
+                }
                 let wide = &mut self.memory.wide;
-                Some(ok!(
+                let string = ok!(
                     self,
                     make(self.reader.simd(), self.maker, wide, text, start..end, foreign)
-                ))
+                );
+                Some(ok!(self, self.maker.text(string, want)))
             }
-            Ok(None) => self.escaped_string(start),
+            Ok(None) => self.escaped_string(start, want),
             Err(error) => self.scan_error(error),
         }
     }
 
     /// Strings with escapes.
     #[inline(never)]
-    fn escaped_string(&mut self, start: usize) -> Option<M::Value> {
+    fn escaped_string(&mut self, start: usize, want: M::Want) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.escaped_string_here(start),
+            || self.escaped_string_here(start, want),
         )
     }
 
     #[inline(always)]
-    fn escaped_string_here(&mut self, start: usize) -> Option<M::Value> {
+    fn escaped_string_here(&mut self, start: usize, want: M::Want) -> Option<M::Value> {
         let Memory { scratch, wide, .. } = &mut *self.memory;
         match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
             Ok(Resolved { end, len, foreign }) => {
                 self.reader.go_to(end + 1);
-                Some(ok!(
-                    self,
-                    make(self.reader.simd(), self.maker, wide, scratch, 0..len, foreign)
-                ))
+                if !self.maker.uses(want) {
+                    return self.unused_string(start, end, foreign);
+                }
+                let string =
+                    ok!(self, make(self.reader.simd(), self.maker, wide, scratch, 0..len, foreign));
+                Some(ok!(self, self.maker.text(string, want)))
             }
             Err(error) => self.scan_error(error),
         }
@@ -972,28 +1200,30 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
 
     /// Reads a list. The bracket before it is behind us.
     #[inline(never)]
-    fn list(&mut self, spot: u32) -> Option<M::Value> {
+    fn list(&mut self, spot: u32, want: M::Want) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.list_here(items(spot)),
+            || self.list_here(items(spot), want),
         )
     }
 
     #[inline(always)]
-    fn list_here(&mut self, items: u32) -> Option<M::Value> {
+    fn list_here(&mut self, items: u32, want: M::Want) -> Option<M::Value> {
         self.reader.space();
         if self.reader.takes(b']') {
-            return Some(ok!(self, self.maker.list(std::iter::empty())));
+            return Some(ok!(self, self.maker.list(std::iter::empty(), want)));
         }
         let base = self.values.len();
         if self.depth == STEEP {
-            return self.steep(Unfinished::List(base));
+            return self.steep(Unfinished::List(base, want));
         }
         self.depth += 1;
         let Spot { luck: mut strings, length, .. } = self.memory.spots[items as usize];
         let mut luck = rows::Luck::new(length);
+        let are_alike = self.maker.are_alike(want);
+        let mut item = self.item(want, 0)?;
         loop {
-            let value = self.next_value(items, &mut strings)?;
+            let value = self.next_value(items, &mut strings, item)?;
             self.add(0, value)?;
             self.reader.space();
             if !self.reader.takes(b',') {
@@ -1002,23 +1232,33 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             }
             self.reader.space();
             let count = self.values.len() - base;
-            if luck.tries(count) {
-                self.numbers()?;
+            if are_alike && luck.tries(count) {
+                self.numbers(item)?;
                 // After them, there can be more space than usual.
                 self.reader.space();
                 luck.note(count, self.values.len() - base);
+            }
+            if !are_alike {
+                item = self.item(want, count)?;
             }
         }
         self.depth -= 1;
         let spot = &mut self.memory.spots[items as usize];
         (spot.luck, spot.length) = (strings, self.values.len() - base);
-        Some(ok!(self, self.maker.list(self.values.drain(base..).map(|(_, value)| value))))
+        let values = self.values.drain(base..).map(|(_, value)| value);
+        Some(ok!(self, self.maker.list(values, want)))
+    }
+
+    /// What is wanted of the item that starts right here.
+    #[inline(always)]
+    fn item(&mut self, list: M::Want, index: usize) -> Option<M::Want> {
+        Some(ok!(self, self.maker.item(list, index)))
     }
 
     /// If the next items of a list are numbers, or rows with a few of them, reads as many as
     /// there are at once.
     #[inline(never)]
-    fn numbers(&mut self) -> Option<()> {
+    fn numbers(&mut self, item: M::Want) -> Option<()> {
         let Some(simd) = best(self.reader.simd()) else {
             return Some(());
         };
@@ -1027,7 +1267,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             return Some(());
         };
         let (maker, values) = (&mut *self.maker, &mut self.values);
-        let mut failure = Failure::None;
+        let count = values.len();
+        let (mut failure, mut is_unusual) = (Failure::None, false);
         // Adds what comes out of `make` to the list.
         macro_rules! rows {
             ($type:ty, $read:ident, |$row:ident: $n:literal| $make:expr) => {
@@ -1043,8 +1284,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                             values.push((0, value));
                             true
                         }
-                        Err(error) => {
-                            failure = Failure::Maker(error);
+                        Err(_) => {
+                            is_unusual = true;
                             false
                         }
                     })
@@ -1052,22 +1293,30 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             };
         }
         let end = match (in_row, is_whole) {
-            (0, true) => rows!(i64, flat, |row: 1| maker.whole(row[0])),
-            (0, false) => rows!(Fraction, flat, |row: 1| maker.float(row[0].0)),
-            (2, true) => rows!(i64, twos, |row: 2| maker.wholes(*row)),
-            (2, false) => rows!(Fraction, twos, |row: 2| maker.floats([row[0].0, row[1].0])),
-            (3, true) => rows!(i64, threes, |row: 3| maker.wholes(*row)),
+            (0, true) => rows!(i64, flat, |row: 1| maker.whole(row[0], item)),
+            (0, false) => rows!(Fraction, flat, |row: 1| maker.float(row[0].0, item)),
+            (2, true) => rows!(i64, twos, |row: 2| maker.wholes(*row, item)),
+            (2, false) => rows!(Fraction, twos, |row: 2| maker.floats([row[0].0, row[1].0], item)),
+            (3, true) => rows!(i64, threes, |row: 3| maker.wholes(*row, item)),
             (3, false) => {
-                rows!(Fraction, threes, |row: 3| maker.floats([row[0].0, row[1].0, row[2].0]))
+                rows!(Fraction, threes, |row: 3| {
+                    maker.floats([row[0].0, row[1].0, row[2].0], item)
+                })
             }
-            (4, true) => rows!(i64, fours, |row: 4| maker.wholes(*row)),
+            (4, true) => rows!(i64, fours, |row: 4| maker.wholes(*row, item)),
             (4, false) => {
                 rows!(Fraction, fours, |row: 4| {
-                    maker.floats([row[0].0, row[1].0, row[2].0, row[3].0])
+                    maker.floats([row[0].0, row[1].0, row[2].0, row[3].0], item)
                 })
             }
             _ => None,
         };
+        if is_unusual {
+            // Read them one after the other. If one of them is really wrong, it is clear then
+            // where that one is.
+            self.values.truncate(count);
+            return Some(());
+        }
         if !matches!(failure, Failure::None) {
             return self.fail(failure);
         }
@@ -1079,21 +1328,24 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
 
     /// Reads an object. The bracket before it is behind us.
     #[inline(never)]
-    fn object(&mut self, spot: u32) -> Option<M::Value> {
+    fn object(&mut self, spot: u32, want: M::Want) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.object_here(spot),
+            || self.object_here(spot, want),
         )
     }
 
     #[inline(always)]
-    fn object_here(&mut self, spot: u32) -> Option<M::Value> {
+    fn object_here(&mut self, mut spot: u32, want: M::Want) -> Option<M::Value> {
         if self.depth == STEEP {
-            let object = ok!(self, self.maker.object());
-            return self.steep(Unfinished::Object(object, None));
+            let object = ok!(self, self.maker.object(want));
+            return self.steep(Unfinished::Object(object, None, want));
+        }
+        if self.memory.spots[spot as usize].want != want {
+            spot = self.memory.other_spot(spot, want);
         }
         self.depth += 1;
-        let value = self.walk(spot)?;
+        let value = self.walk(spot, want)?;
         self.depth -= 1;
         Some(value)
     }
@@ -1117,11 +1369,17 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     fn steep_here(&mut self, mut inner: Unfinished<M>) -> Option<M::Value> {
         let mut outer = Vec::new();
         loop {
-            let value = if self.goes_on(&mut inner)? {
+            let value = if let Some(want) = self.goes_on(&mut inner)? {
                 let pos = self.reader.position();
                 let next = match self.reader.text().get(pos) {
-                    Some(b'[') => Some(Unfinished::List(self.values.len())),
-                    Some(b'{') => Some(Unfinished::Object(ok!(self, self.maker.object()), None)),
+                    Some(b'[') => {
+                        let want = self.opens(pos, want, false)?;
+                        Some(Unfinished::List(self.values.len(), want))
+                    }
+                    Some(b'{') => {
+                        let want = self.opens(pos, want, true)?;
+                        Some(Unfinished::Object(ok!(self, self.maker.object(want)), None, want))
+                    }
                     _ => None,
                 };
                 if let Some(next) = next {
@@ -1132,14 +1390,16 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                     outer.push(std::mem::replace(&mut inner, next));
                     continue;
                 }
-                self.next_value(ROOT, &mut { Luck::NEW })?
+                self.next_value(ROOT, &mut { Luck::NEW }, want)?
             } else {
                 let value = match inner {
-                    Unfinished::List(base) => {
+                    Unfinished::List(base, want) => {
                         let items = self.values.drain(base..).map(|(_, value)| value);
-                        ok!(self, self.maker.list(items))
+                        ok!(self, self.maker.list(items, want))
                     }
-                    Unfinished::Object(object, _) => self.maker.finish(object),
+                    Unfinished::Object(object, _, want) => {
+                        ok!(self, self.maker.finish(object, want))
+                    }
                 };
                 match outer.pop() {
                     Some(next) => inner = next,
@@ -1148,48 +1408,56 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 value
             };
             match &mut inner {
-                Unfinished::Object(object, Some(name)) => {
-                    ok!(self, self.maker.set(object, name, value));
+                Unfinished::Object(object, Some((name, member)), _) => {
+                    if self.maker.uses(*member) {
+                        ok!(self, self.maker.set(object, name, value, *member));
+                    }
                 }
                 _ => self.add(0, value)?,
             }
         }
     }
 
-    /// Goes to the next value in a list or an object. Returns false if it ends instead.
+    /// Goes to the next value in a list or an object. Returns what is wanted of it, or nothing if
+    /// there is none.
     #[inline(always)]
-    fn goes_on(&mut self, inner: &mut Unfinished<M>) -> Option<bool> {
+    fn goes_on(&mut self, inner: &mut Unfinished<M>) -> Option<Option<M::Want>> {
         let (is_new, end) = match inner {
-            Unfinished::List(base) => (self.values.len() == *base, b']'),
-            Unfinished::Object(_, name) => (name.is_none(), b'}'),
+            Unfinished::List(base, _) => (self.values.len() == *base, b']'),
+            Unfinished::Object(_, name, _) => (name.is_none(), b'}'),
         };
         self.reader.space();
         if self.reader.takes(end) {
-            return Some(false);
+            return Some(None);
         }
         if !is_new {
             fine!(self, self.reader.expect(b','));
             self.reader.space();
         }
-        if let Unfinished::Object(_, last) = inner {
-            let (start, end, escapes) = self.name()?;
-            let name = if escapes {
-                let scratch = &mut self.memory.scratch;
-                match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
-                    Ok(resolved) => &scratch[..resolved.len],
-                    Err(error) => return self.scan_error(error),
-                }
-            } else {
-                self.reader.bytes(start, end).unwrap_or_default()
-            };
-            *last = Some(ok!(self, self.maker.name(name, false)));
-        }
-        Some(true)
+        let (last, object) = match inner {
+            Unfinished::List(base, want) => {
+                return self.item(*want, self.values.len() - *base).map(Some);
+            }
+            Unfinished::Object(_, last, want) => (last, *want),
+        };
+        let (start, end, escapes) = self.name()?;
+        let name = if escapes {
+            let scratch = &mut self.memory.scratch;
+            match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
+                Ok(resolved) => &scratch[..resolved.len],
+                Err(error) => return self.scan_error(error),
+            }
+        } else {
+            self.reader.bytes(start, end).unwrap_or_default()
+        };
+        let want = ok!(self, self.maker.member(object, name));
+        *last = Some((ok!(self, self.maker.name(name, false, want)), want));
+        Some(Some(want))
     }
 
     /// Goes through an object of a known shape.
     #[inline(always)]
-    fn walk(&mut self, spot: u32) -> Option<M::Value> {
+    fn walk(&mut self, spot: u32, want: M::Want) -> Option<M::Value> {
         let simd = self.reader.simd();
         let (start, base) = (self.reader.position(), self.values.len());
         // Where the text of the next step belongs.
@@ -1199,7 +1467,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         loop {
             let look = 'same: {
                 let Some(step) = self.memory.steps.get(at as usize) else {
-                    return self.other_object(spot, start, base, None);
+                    return self.other_object(spot, start, base, None, want);
                 };
                 let mut here = pos;
                 let more = &self.memory.more;
@@ -1220,14 +1488,14 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 here += len;
                 if step.ends {
                     self.reader.go_to(here);
-                    return self.finish(step.shape, spot, start, base, missed);
+                    return self.finish(step.shape, spot, start, base, missed, want);
                 }
                 let look = Look::new(simd, window, len);
                 // The value itself has to come next, not more space.
                 (look.first > b' ').then_some((look, here, *step))
             };
             let Some((look, here, step)) = look else {
-                match self.differ(spot, start, base, at, pos) {
+                match self.differ(spot, start, base, at, pos, want) {
                     Way::Plain(step) => (at, missed) = (step, true),
                     Way::Other(step) => (at, missed) = (step, false),
                     Way::Done(value) => return value,
@@ -1235,11 +1503,13 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 continue;
             };
             let mut luck = step.luck;
-            let value = self.value(look, here, step.spot, &mut luck)?;
+            let value = self.value(look, here, step.spot, &mut luck, step.want)?;
             if luck != step.luck {
                 self.memory.steps[at as usize].luck = luck;
             }
-            self.add(step.slot as u32, value)?;
+            if self.maker.uses(step.want) {
+                self.add(step.slot as u32, value)?;
+            }
             pos = self.reader.position();
             at = step.next;
         }
@@ -1254,27 +1524,35 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         start: usize,
         base: usize,
         missed: bool,
+        want: M::Want,
     ) -> Option<M::Value> {
         let known = &mut self.memory.shapes[shape as usize];
         known.uses += 1;
+        if M::AT_ONCE
+            && !missed
+            && let Some(model) = &known.model
+        {
+            let values = self.values.drain(base..).map(|(_, value)| value);
+            return Some(ok!(self, self.maker.at_once(model, values, want)));
+        }
         let mut object = ok!(
             self,
             match &known.model {
                 Some(model) => self.maker.copy(model),
-                None => self.maker.object(),
+                None => self.maker.object(want),
             }
         );
         for (slot, value) in self.values.drain(base..) {
-            let name = &known.names[slot as usize].name;
-            if let Err(error) = self.maker.set(&mut object, name, value) {
+            let Known { name, want, .. } = &known.names[slot as usize];
+            if let Err(error) = self.maker.set(&mut object, name, value, *want) {
                 self.failure = Failure::Maker(error);
                 return None;
             }
         }
         if missed || known.looks > 0 {
-            self.review(shape, spot, start, &object);
+            self.review(shape, spot, start, &object, want);
         }
-        Some(self.maker.finish(object))
+        Some(ok!(self, self.maker.finish(object, want)))
     }
 
     /// The text at `pos` is another one than that of step `at`.
@@ -1286,6 +1564,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         base: usize,
         at: u32,
         pos: usize,
+        want: M::Want,
     ) -> Way<M::Value> {
         let Step { plain, shape, slot, .. } = self.memory.steps[at as usize];
         if plain != at {
@@ -1309,7 +1588,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 None => Way::Done(None),
             };
         }
-        Way::Done(self.other_object(spot, start, base, Some((shape, slot as u32, pos))))
+        Way::Done(self.other_object(spot, start, base, Some((shape, slot as u32, pos)), want))
     }
 
     /// Is this the text of step `at`?
@@ -1343,13 +1622,13 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         };
         let read: Vec<_> = self.values.drain(base..).collect();
         let mut read = read.into_iter().peekable();
-        let model = ok!(self, self.maker.copy(model));
         for slot in 0..count {
             let i = slot as usize;
+            let Known { name, want, .. } = &known.names[i];
             if let Some(value) = read.next_if(|(at, _)| *at == slot) {
                 self.values.push(value);
-            } else if !is_there(i) {
-                let value = self.maker.get(&model, &known.names[i].name);
+            } else if !is_there(i) && self.maker.uses(*want) {
+                let value = self.maker.look_up(model, name, *want);
                 self.values.push((slot, value.expect("the model has all members")));
             }
         }
@@ -1365,10 +1644,11 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         start: usize,
         base: usize,
         known: Option<(u32, u32, usize)>,
+        want: M::Want,
     ) -> Option<M::Value> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.other_object_here(spot, start, base, known),
+            || self.other_object_here(spot, start, base, known, want),
         )
     }
 
@@ -1379,24 +1659,27 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         start: usize,
         base: usize,
         known: Option<(u32, u32, usize)>,
+        want: M::Want,
     ) -> Option<M::Value> {
-        let mut object = ok!(self, self.maker.object());
+        let mut object = ok!(self, self.maker.object(want));
         // This tells objects with other names apart, or the same ones in another order.
         let mut order = 0;
         let mix = |order: u64, hash: u64| (order ^ hash).wrapping_mul(FACTORS[0]).rotate_left(29);
-        let (mut count, mut nested) = (0, 0);
+        let (mut count, mut used, mut nested) = (0, 0, 0);
         self.reader.go_to(start);
         if let Some((shape, members, pos)) = known {
             self.fill(shape, members, None, base)?;
             let names = &self.memory.shapes[shape as usize].names;
-            for (name, (_, value)) in names.iter().zip(self.values.drain(base..)) {
-                order = mix(order, name.hash);
-                if let Err(error) = self.maker.set(&mut object, &name.name, value) {
+            count = members as usize;
+            order = names[..count].iter().fold(order, |order, name| mix(order, name.hash));
+            for (slot, value) in self.values.drain(base..) {
+                let Known { name, want, .. } = &names[slot as usize];
+                if let Err(error) = self.maker.set(&mut object, name, value, *want) {
                     self.failure = Failure::Maker(error);
                     return None;
                 }
+                used += 1;
             }
-            count = members as usize;
             self.reader.go_to(pos);
         }
         loop {
@@ -1409,17 +1692,18 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 self.reader.space();
             }
             count += 1;
-            let hash = self.member(spot, &mut object, &mut nested)?;
+            let (hash, is_used) = self.member(spot, &mut object, &mut nested, want)?;
             order = mix(order, hash);
+            used += is_used as usize;
         }
         let end = self.reader.position();
-        if self.wants_lesson(spot, (order >> 32) as u32, count)
-            && self.maker.count(&object) == count
+        // No name may be there twice.
+        if self.wants_lesson(spot, (order >> 32) as u32, count) && self.maker.count(&object) == used
         {
-            self.learn(spot, start, end);
+            self.learn(spot, start, end, want);
             self.reader.go_to(end);
         }
-        Some(self.maker.finish(object))
+        Some(ok!(self, self.maker.finish(object, want)))
     }
 
     /// Reads the name of a member and goes on to its value. Returns where the name starts and
@@ -1449,12 +1733,33 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         Some((start, place.after() - 1, place.has_escapes()))
     }
 
-    /// Reads a member and returns the hash of its name.
+    /// What is wanted of the member with this name, which has escapes in it.
+    #[cold]
+    #[inline(never)]
+    fn escaped_member(&mut self, object: M::Want, start: usize) -> Option<M::Want> {
+        let Memory { scratch, .. } = &mut *self.memory;
+        match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
+            Ok(resolved) => Some(ok!(self, self.maker.member(object, &scratch[..resolved.len]))),
+            Err(error) => self.scan_error(error),
+        }
+    }
+
+    /// Reads a member. Returns the hash of its name, and whether it is used.
     #[inline(always)]
-    fn member(&mut self, spot: u32, object: &mut M::Object, nested: &mut usize) -> Option<u64> {
+    fn member(
+        &mut self,
+        spot: u32,
+        object: &mut M::Object,
+        nested: &mut usize,
+        want: M::Want,
+    ) -> Option<(u64, bool)> {
         let (start, end, escapes) = self.name()?;
         let name = self.reader.bytes(start, end).unwrap_or_default();
         let hash = hash(name);
+        let want = match escapes {
+            true => self.escaped_member(want, start)?,
+            false => ok!(self, self.maker.member(want, name)),
+        };
         // If the names are always new, this is a map, and all its values are alike.
         let looks = self.memory.spots[spot as usize].names.looks();
         let first = if looks { name.first().copied().unwrap_or(0) } else { b'0' };
@@ -1462,8 +1767,11 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         let next = self.reader.bytes(self.reader.position(), self.reader.position() + 1);
         *nested += matches!(next, Some(b"{" | b"[")) as usize;
         let mut luck = self.memory.spots[inside].luck;
-        let value = self.next_value(inside as u32, &mut luck)?;
+        let value = self.next_value(inside as u32, &mut luck, want)?;
         self.memory.spots[inside].luck = luck;
+        if !self.maker.uses(want) {
+            return Some((hash, false));
+        }
         if !looks || escapes || name.len() > LONGEST {
             let name = if escapes {
                 let scratch = &mut self.memory.scratch;
@@ -1474,24 +1782,24 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             } else {
                 name
             };
-            let name = ok!(self, self.maker.name(name, false));
-            ok!(self, self.maker.set(object, &name, value));
-            return Some(hash);
+            let name = ok!(self, self.maker.name(name, false, want));
+            ok!(self, self.maker.set(object, &name, value, want));
+            return Some((hash, true));
         }
         let simd = self.reader.simd();
         let entry = &mut self.memory.names[hash as usize % NAMES];
         let is_known = entry.is(simd, self.reader.text(), start, end);
         self.memory.spots[spot as usize].names.found(is_known);
         if !is_known {
-            entry.name = Some(ok!(self, self.maker.name(name, false)));
+            entry.name = Some(ok!(self, self.maker.name(name, false, want)));
             entry.len = name.len();
             entry.text = [0; LONGEST];
             entry.text[..name.len()].copy_from_slice(name);
         }
         if let Some(name) = &entry.name {
-            ok!(self, self.maker.set(object, name, value));
+            ok!(self, self.maker.set(object, name, value, want));
         }
-        Some(hash)
+        Some((hash, true))
     }
 
     /// Is it worth the time to write down what an object like this looks like?
@@ -1515,15 +1823,15 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     /// something unusual in it.
     #[cold]
     #[inline(never)]
-    fn learn(&mut self, spot: u32, start: usize, end: usize) -> Option<()> {
+    fn learn(&mut self, spot: u32, start: usize, end: usize, want: M::Want) -> Option<()> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.learn_here(spot, start, end),
+            || self.learn_here(spot, start, end, want),
         )
     }
 
     #[inline(always)]
-    fn learn_here(&mut self, spot: u32, start: usize, end: usize) -> Option<()> {
+    fn learn_here(&mut self, spot: u32, start: usize, end: usize, want: M::Want) -> Option<()> {
         let text = self.reader.text();
         let (mut names, mut legs, mut same) = (Vec::new(), Vec::new(), Vec::new());
         let (mut from, mut nested) = (start, 0);
@@ -1546,14 +1854,15 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             let value = after_colon(text, name.after())?;
             let place = self.reader.place(value)?;
             let after = place.after();
+            let want = self.maker.member(want, raw).ok()?;
             let stays = place.length().is_some_and(|length| length <= LONG);
-            same.push(stays.then(|| text[value..after].into()));
+            same.push((stays && self.maker.stays(want)).then(|| text[value..after].into()));
             legs.push(text[from..value].to_vec());
-            let name = self.maker.name(raw, true).ok()?;
+            let name = self.maker.name(raw, true, want).ok()?;
             let hash = hash(raw);
             let inside = inside(spot, raw.first().copied().unwrap_or(0), hash, nested);
             nested += place.length().is_none() as usize;
-            names.push(Known { name, hash, inside });
+            names.push(Known { name, hash, inside, want });
             from = after;
             self.reader.go_to(after);
         }
@@ -1603,10 +1912,17 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     /// Finds out which values stay the same.
     #[cold]
     #[inline(never)]
-    fn review(&mut self, shape: u32, spot: u32, start: usize, object: &M::Object) -> Option<()> {
+    fn review(
+        &mut self,
+        shape: u32,
+        spot: u32,
+        start: usize,
+        object: &M::Object,
+        want: M::Want,
+    ) -> Option<()> {
         self.reader.simd().vectorize(
             #[inline(always)]
-            || self.review_here(shape, spot, start, object),
+            || self.review_here(shape, spot, start, object, want),
         )
     }
 
@@ -1617,6 +1933,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         spot: u32,
         start: usize,
         object: &M::Object,
+        want: M::Want,
     ) -> Option<()> {
         if self.memory.spots[spot as usize].shape != shape {
             // This is an older version, or there was another shape at this place meanwhile.
@@ -1648,7 +1965,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             (known.looks, known.same) = (known.looks - 1, same);
         } else if self.memory.steps.len() <= MOST_STEPS {
             (known.looks, known.misses) = (0, 0);
-            self.settle(shape, spot, same, object).ok()?;
+            self.settle(shape, spot, same, object, want).ok()?;
         }
         Some(())
     }
@@ -1663,6 +1980,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         spot: u32,
         mut same: Vec<Option<Box<[u8]>>>,
         object: &M::Object,
+        want: M::Want,
     ) -> Result<(), M::Error> {
         let memory = &mut *self.memory;
         let known = &memory.shapes[shape as usize];
@@ -1685,13 +2003,19 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             first = i + 1;
         }
         let stays = same.iter().flatten().count() > 0;
-        let mut model = self.maker.object()?;
-        for (name, same) in names.iter().zip(&same) {
-            let value = same.as_ref().and_then(|_| self.maker.get(object, &name.name));
-            let value = value.unwrap_or_else(|| self.maker.null());
-            self.maker.set(&mut model, &name.name, value)?;
+        let (mut model, mut change) = (self.maker.object(want)?, Vec::new());
+        for (Known { name, want, .. }, same) in names.iter().zip(&same) {
+            if !self.maker.uses(*want) {
+                continue;
+            }
+            if same.is_none() {
+                change.push((name, *want));
+            }
+            let value = same.as_ref().and_then(|_| self.maker.get(object, name, *want));
+            let value = value.unwrap_or_else(|| self.maker.nothing());
+            self.maker.set(&mut model, name, value, *want)?;
         }
-        let model = Some(self.maker.model(model));
+        let model = Some(self.maker.model(model, &change));
 
         // The new version takes the place of the old one.
         let id = memory.shapes.len() as u32;

@@ -22,10 +22,11 @@ pub fn open_with<M: Maker>(
     level: Level,
     text: &[u8],
     maker: &mut M,
-    memory: &mut Memory<M::Name, M::Model, M::Kept>,
+    memory: &mut Memory<M::Name, M::Model, M::Kept, M::Want>,
+    want: M::Want,
 ) -> std::result::Result<M::Value, M::Error> {
     let mut spaces = Spaces::new();
-    crate::read::open::read_with(level, &Document::new(text, &mut spaces), maker, memory)
+    crate::read::open::read_with(level, &Document::new(text, &mut spaces), maker, memory, want)
 }
 
 /// Writes a value the way a processor of this level does it.

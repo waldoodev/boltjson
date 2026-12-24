@@ -1,0 +1,823 @@
+//! Making objects of the user's classes while a document is being read.
+
+use boltjson::__open::{Maker, Wide};
+use boltjson::{Error, ErrorKind};
+use peek::HAS_LOCK;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{
+    PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyNone, PySet, PyString, PyTuple,
+};
+
+use crate::memory::Pause;
+use crate::read::{wide_string, with_shared_names};
+use crate::typed::plan::{Class, List, Node, Object, Plan, Want, Way};
+use crate::typed::times;
+
+/// Makes what a plan says.
+pub(crate) struct Typed<'py, 'p> {
+    py: Python<'py>,
+    plan: &'p Plan,
+    pause: Pause<'py>,
+    /// Where it went wrong.
+    pub place: usize,
+}
+
+/// A value. There is none if nobody wants it, or if it is not there yet.
+pub(crate) type Value<'py> = Option<Bound<'py, PyAny>>;
+
+/// The members of an object, in the order of the parameters of its class.
+pub(crate) struct Members<'py> {
+    few: [Value<'py>; FEW],
+    many: Vec<Value<'py>>,
+    count: usize,
+}
+
+/// With so many of them, no memory has to be allocated.
+const FEW: usize = 11;
+
+impl<'py> Members<'py> {
+    #[inline(always)]
+    fn new(count: usize) -> Self {
+        let mut many = Vec::new();
+        if count > FEW {
+            many.resize_with(count, || None);
+        }
+        Members { few: [const { None }; FEW], many, count }
+    }
+
+    #[inline(always)]
+    fn all(&self) -> &[Value<'py>] {
+        if self.count > FEW { &self.many } else { &self.few[..self.count] }
+    }
+
+    #[inline(always)]
+    fn all_mut(&mut self) -> &mut [Value<'py>] {
+        if self.count > FEW { &mut self.many } else { &mut self.few[..self.count] }
+    }
+}
+
+pub(crate) enum Unfinished<'py> {
+    Members(Members<'py>),
+    Dict(Bound<'py, PyDict>),
+    /// Nobody wants this object.
+    Nothing,
+}
+
+pub(crate) enum Model {
+    Members {
+        stay: Box<[Option<Py<PyAny>>]>,
+        /// The places of all the others, in the order in which they come.
+        change: Box<[u16]>,
+        /// None of them stays the same, and they come in the order of the parameters.
+        is_simple: bool,
+    },
+    Dict {
+        dict: Py<PyDict>,
+        /// The names of all members that change.
+        change: Box<[Py<PyString>]>,
+    },
+    Nothing,
+}
+
+/// Why there is no value.
+pub(crate) enum Problem {
+    Json(Error),
+    /// Something that comes from Python itself.
+    Python(PyErr),
+    /// The same, but it comes from a class or a function of the user.
+    User(PyErr),
+    /// This value is not what this node says.
+    Unfit(Want),
+    /// The object at this node has no such member.
+    Missing(Py<PyString>),
+    /// A list with a fixed length has more items or less.
+    Length(Want),
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        Problem::Json(error)
+    }
+}
+
+impl From<PyErr> for Problem {
+    fn from(error: PyErr) -> Self {
+        Problem::Python(error)
+    }
+}
+
+type Result<T> = std::result::Result<T, Problem>;
+
+impl<'py, 'p> Typed<'py, 'p> {
+    pub fn new(py: Python<'py>, plan: &'p Plan) -> Self {
+        Typed { py, plan, pause: Pause::new(py), place: 0 }
+    }
+
+    /// A value that does not just stay as it is.
+    #[inline(never)]
+    fn other(
+        &mut self,
+        way: impl Fn(&Node) -> &Way,
+        value: Bound<'py, PyAny>,
+        want: Want,
+    ) -> Result<Value<'py>> {
+        match self.convert(way(self.plan.node(want)), &value, None)? {
+            Some(value) => Ok(Some(value)),
+            None => Err(Problem::Unfit(want)),
+        }
+    }
+
+    /// Returns `None` if the value does not fit. Some functions need the digits of a number.
+    fn convert(
+        &self,
+        way: &Way,
+        value: &Bound<'py, PyAny>,
+        digits: Option<&str>,
+    ) -> Result<Value<'py>> {
+        let py = self.py;
+        let text = || value.cast::<PyString>().ok()?.to_str().ok();
+        Ok(match way {
+            Way::Never => None,
+            Way::Keep => Some(value.clone()),
+            Way::Float => {
+                // Whole numbers can be too large for this.
+                let number = value.extract::<f64>().ok();
+                number.map(|number| PyFloat::new(py, number).into_any())
+            }
+            Way::Digits(function) => match digits {
+                Some(digits) => Some(call(function.bind(py), digits)?),
+                None => Some(call(function.bind(py), value.str()?)?),
+            },
+            Way::Table(table, more) => match (table.bind(py).get_item(value)?, more) {
+                (Some(value), _) => Some(value),
+                (None, Some(more)) => Some(call(more.bind(py), value)?),
+                (None, None) => None,
+            },
+            Way::Call(function) => Some(call(function.bind(py), value)?),
+            Way::Number(function) => match text() {
+                Some(text) if times::is_number(text) => Some(call(function.bind(py), value)?),
+                _ => None,
+            },
+            Way::Uuid(function) => match text() {
+                Some(text) if times::is_uuid(text) => Some(call(function.bind(py), value)?),
+                _ => None,
+            },
+            Way::DateTime(_) => text().and_then(|text| times::date_time(py, text)),
+            Way::Date(_) => text().and_then(|text| times::date(py, text)),
+            Way::Time(_) => text().and_then(|text| times::time(py, text)),
+            Way::First(ways) => {
+                let mut last = None;
+                for way in ways {
+                    match self.convert(way, value, digits) {
+                        Ok(None) => {}
+                        Err(Problem::User(error)) if is_about_value(py, &error) => {
+                            last = Some(error);
+                        }
+                        other => return other,
+                    }
+                }
+                match last {
+                    Some(error) => return Err(Problem::User(error)),
+                    None => None,
+                }
+            }
+        })
+    }
+
+    /// Makes an object of a class.
+    #[inline(always)]
+    fn object_of(&mut self, class: &Class, mut members: Members<'py>) -> Result<Value<'py>> {
+        let py = self.py;
+        if members.all().iter().any(|value| value.is_none()) {
+            // Most objects have all of their members.
+            if let Some(object) = self.fill_up(class, &mut members)? {
+                return Ok(Some(object));
+            }
+        }
+        if class.init.is_none() {
+            return self.called(class, members).map(Some);
+        }
+        let mut values = members.all_mut().iter_mut().map(|value| value.take());
+        self.new_object(class, &mut values)
+    }
+
+    /// Makes an object with these values for all of its parameters.
+    #[inline(always)]
+    fn new_object(
+        &self,
+        class: &Class,
+        mut values: impl ExactSizeIterator<Item = Value<'py>>,
+    ) -> Result<Value<'py>> {
+        let py = self.py;
+        // This is what calling the class does, but without a tuple for the arguments.
+        let made = class.new.bind(py).call1(class.only.bind(py)).map_err(Problem::User)?;
+        if class.fills {
+            self.filled(class, values, &made)?;
+            return Ok(Some(made));
+        }
+        let Some(init) = &class.init else { return Ok(None) };
+        let init = init.bind(py);
+        macro_rules! with {
+            ($($count:literal: $($value:ident)*;)*) => {
+                match values.len() {
+                    $($count => {
+                        $(let $value = values.next().flatten();)*
+                        init.call1((&made, $($value,)*))
+                    })*
+                    _ => {
+                        let all = std::iter::once(Some(made.clone())).chain(values);
+                        init.call1(PyTuple::new(py, all.collect::<Vec<_>>())?)
+                    }
+                }
+            };
+        }
+        let result = with! {
+            0: ;
+            1: a;
+            2: a b;
+            3: a b c;
+            4: a b c d;
+            5: a b c d e;
+            6: a b c d e f;
+            7: a b c d e f g;
+            8: a b c d e f g h;
+            9: a b c d e f g h i;
+            10: a b c d e f g h i j;
+            11: a b c d e f g h i j k;
+        };
+        result.map_err(Problem::User)?;
+        Ok(Some(made))
+    }
+
+    /// Puts what a parameter is by default where nothing is. If only `__init__` itself can do this,
+    /// returns the object.
+    #[inline(never)]
+    fn fill_up(
+        &self,
+        class: &Class,
+        members: &mut Members<'py>,
+    ) -> Result<Option<Bound<'py, PyAny>>> {
+        let mut is_unusual = false;
+        for (i, value) in members.all_mut().iter_mut().enumerate() {
+            if value.is_none() {
+                let Some(default) = &class.defaults[i] else {
+                    return Err(Problem::Missing(class.names[i].clone_ref(self.py)));
+                };
+                *value = Some(default.bind(self.py).clone());
+                is_unusual |= class.only_init[i];
+            }
+        }
+        if class.fills && is_unusual {
+            let all = std::mem::replace(members, Members::new(0));
+            return self.called(class, all).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Calls a class with all of its parameters.
+    #[inline(never)]
+    fn called(&self, class: &Class, mut members: Members<'py>) -> Result<Bound<'py, PyAny>> {
+        let py = self.py;
+        let of = class.class.bind(py);
+        let mut values = members.all_mut().iter_mut().map(|value| value.take());
+        let args = PyTuple::new(py, values.by_ref().take(class.count).collect::<Vec<_>>())?;
+        if class.count == class.names.len() {
+            return of.call1(args).map_err(Problem::User);
+        }
+        let named = PyDict::new(py);
+        for (name, value) in class.names[class.count..].iter().zip(values) {
+            named.set_item(name, value)?;
+        }
+        of.call(args, Some(&named)).map_err(Problem::User)
+    }
+
+    /// Does what the `__init__` of a frozen class does. See `only_fills` in `types.py`.
+    #[inline(always)]
+    fn filled(
+        &self,
+        class: &Class,
+        values: impl Iterator<Item = Value<'py>>,
+        object: &Bound<'py, PyAny>,
+    ) -> Result<()> {
+        let inside = object.getattr(intern!(self.py, "__dict__"))?.cast_into::<PyDict>();
+        let inside = inside.map_err(PyErr::from)?;
+        for (name, value) in class.names.iter().zip(values) {
+            inside.set_item(name, value)?;
+        }
+        Ok(())
+    }
+
+    /// A list where each item has a type of its own.
+    fn row(
+        &self,
+        items: impl ExactSizeIterator<Item = Value<'py>>,
+        needed: usize,
+        class: Option<&Py<PyAny>>,
+        want: Want,
+    ) -> Result<Value<'py>> {
+        if items.len() < needed {
+            return Err(Problem::Length(want));
+        }
+        let row = PyTuple::new(self.py, items)?;
+        match class {
+            Some(class) => class.bind(self.py).call1(row).map(Some).map_err(Problem::User),
+            None => Ok(Some(row.into_any())),
+        }
+    }
+
+    /// Changes the names of a dict.
+    fn renamed(&self, dict: &Bound<'py, PyDict>, want: Want) -> Result<Bound<'py, PyDict>> {
+        let new = PyDict::new(self.py);
+        for (name, value) in dict {
+            new.set_item(self.name_as(&name, want)?, value)?;
+        }
+        Ok(new)
+    }
+
+    /// In JSON, all names are strings, but in Python they can also be numbers and so on.
+    fn name_as(&self, name: &Bound<'py, PyAny>, want: Want) -> Result<Bound<'py, PyAny>> {
+        let node = self.plan.node(want);
+        if let Some(name) = self.convert(&node.string, name, None)? {
+            return Ok(name);
+        }
+        let text = name.cast::<PyString>().map_err(PyErr::from)?.to_str()?;
+        let unfit = || Problem::Unfit(want);
+        let (way, value) = match text {
+            "true" | "false" => {
+                (&node.boolean, PyBool::new(self.py, text == "true").to_owned().into_any())
+            }
+            _ if !times::is_number(text) => return Err(unfit()),
+            _ if text.contains(['.', 'e', 'E']) => {
+                (&node.float, self.py.get_type::<PyFloat>().call1((text,))?)
+            }
+            _ => (&node.whole, self.py.get_type::<PyInt>().call1((text,))?),
+        };
+        self.convert(way, &value, Some(text))?.ok_or_else(unfit)
+    }
+}
+
+/// Calls something that belongs to the user.
+#[inline(always)]
+fn call<'py>(
+    function: &Bound<'py, PyAny>,
+    value: impl IntoPyObject<'py>,
+) -> Result<Bound<'py, PyAny>> {
+    function.call1((value,)).map_err(Problem::User)
+}
+
+/// Is this what Python raises if a value is not right?
+pub(crate) fn is_about_value(py: Python<'_>, error: &PyErr) -> bool {
+    error.is_instance_of::<PyValueError>(py) || error.is_instance_of::<PyTypeError>(py)
+}
+
+impl<'py> Maker for Typed<'py, '_> {
+    type Value = Value<'py>;
+    type Object = Unfinished<'py>;
+    type Name = Option<Py<PyString>>;
+    type Model = Model;
+    type Kept = Py<PyAny>;
+    type Want = Want;
+    type Error = Problem;
+
+    const WIDE: usize = 32;
+
+    #[inline(always)]
+    fn null(&mut self, want: Want) -> Result<Value<'py>> {
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        let none = PyNone::get(self.py).to_owned().into_any();
+        if want.has(Want::NULL) {
+            return Ok(Some(none));
+        }
+        self.other(|node| &node.null, none, want)
+    }
+
+    #[inline(always)]
+    fn boolean(&mut self, value: bool, want: Want) -> Result<Value<'py>> {
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        let value = PyBool::new(self.py, value).to_owned().into_any();
+        if want.has(Want::BOOLEAN) {
+            return Ok(Some(value));
+        }
+        self.other(|node| &node.boolean, value, want)
+    }
+
+    #[inline(always)]
+    fn whole(&mut self, number: i64, want: Want) -> Result<Value<'py>> {
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        if want.has(Want::AS_FLOAT) {
+            return Ok(Some(PyFloat::new(self.py, number as f64).into_any()));
+        }
+        let value = PyInt::new(self.py, number).into_any();
+        if want.has(Want::WHOLE) {
+            return Ok(Some(value));
+        }
+        self.other(|node| &node.whole, value, want)
+    }
+
+    fn large(&mut self, digits: &str, want: Want) -> Result<Value<'py>> {
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        let value = self.py.get_type::<PyInt>().call1((digits,))?;
+        self.other(|node| &node.whole, value, want)
+    }
+
+    #[inline(always)]
+    fn float(&mut self, number: f64, want: Want) -> Result<Value<'py>> {
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        let value = PyFloat::new(self.py, number).into_any();
+        if want.has(Want::FLOAT) {
+            return Ok(Some(value));
+        }
+        self.other(|node| &node.float, value, want)
+    }
+
+    #[inline(always)]
+    fn string(&mut self, text: &[u8]) -> Result<Value<'py>> {
+        // Python checks if this is UTF-8.
+        Ok(Some(PyString::from_bytes(self.py, text)?.into_any()))
+    }
+
+    #[inline(never)]
+    fn wide(&mut self, text: Wide<'_>) -> Result<Value<'py>> {
+        Ok(Some(wide_string(self.py, text)?))
+    }
+
+    #[inline(always)]
+    fn keep(&mut self, string: &Value<'py>) -> Py<PyAny> {
+        match string {
+            Some(string) => string.clone().unbind(),
+            None => self.py.None(),
+        }
+    }
+
+    #[inline(always)]
+    fn again(&mut self, string: &Py<PyAny>) -> Value<'py> {
+        Some(string.bind(self.py).clone())
+    }
+
+    #[inline(always)]
+    fn list(
+        &mut self,
+        items: impl ExactSizeIterator<Item = Value<'py>>,
+        want: Want,
+    ) -> Result<Value<'py>> {
+        let py = self.py;
+        self.pause.count();
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        Ok(Some(match &self.plan.node(want).list {
+            List::List(_, None) => PyList::new(py, items)?.into_any(),
+            List::List(_, Some(class)) => call(class.bind(py), PyList::new(py, items)?)?,
+            // Something in it can have no hash.
+            List::Set(_) => PySet::new(py, items).map_err(Problem::User)?.into_any(),
+            List::FrozenSet(_) => PyFrozenSet::new(py, items).map_err(Problem::User)?.into_any(),
+            List::Tuple(_) => PyTuple::new(py, items)?.into_any(),
+            List::Row { needed, class, .. } => {
+                return self.row(items, *needed, class.as_ref(), want);
+            }
+            List::Never => return Err(Problem::Unfit(want)),
+        }))
+    }
+
+    #[inline(always)]
+    fn floats<const N: usize>(&mut self, numbers: [f64; N], want: Want) -> Result<Value<'py>> {
+        self.pause.count();
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        match &self.plan.node(want).list {
+            List::List(item, None) if item.has(Want::FLOAT) => {
+                Ok(Some(PyList::new(self.py, numbers)?.into_any()))
+            }
+            _ => Err(Problem::Unfit(want)),
+        }
+    }
+
+    #[inline(always)]
+    fn wholes<const N: usize>(&mut self, numbers: [i64; N], want: Want) -> Result<Value<'py>> {
+        self.pause.count();
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        match &self.plan.node(want).list {
+            List::List(item, None) if item.has(Want::WHOLE) => {
+                Ok(Some(PyList::new(self.py, numbers)?.into_any()))
+            }
+            List::List(item, None) if item.has(Want::AS_FLOAT) => {
+                let numbers = numbers.map(|number| number as f64);
+                Ok(Some(PyList::new(self.py, numbers)?.into_any()))
+            }
+            _ => Err(Problem::Unfit(want)),
+        }
+    }
+
+    fn name(&mut self, text: &[u8], often: bool, member: Want) -> Result<Self::Name> {
+        if member.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        let mut name = PyString::from_bytes(self.py, text)?;
+        if often {
+            // Names that Python knows already make it faster to look up a member later.
+            name = PyString::intern(self.py, name.to_str()?);
+        }
+        Ok(Some(name.unbind()))
+    }
+
+    #[inline(always)]
+    fn object(&mut self, want: Want) -> Result<Unfinished<'py>> {
+        self.pause.count();
+        if want.has(Want::UNUSED) {
+            return Ok(Unfinished::Nothing);
+        }
+        Ok(match &self.plan.node(want).object {
+            Object::Class(class) => Unfinished::Members(Members::new(class.names.len())),
+            _ => Unfinished::Dict(PyDict::new(self.py)),
+        })
+    }
+
+    #[inline(always)]
+    fn set(
+        &mut self,
+        object: &mut Unfinished<'py>,
+        name: &Self::Name,
+        value: Value<'py>,
+        member: Want,
+    ) -> Result<()> {
+        match (object, name) {
+            (Unfinished::Members(members), _) => members.all_mut()[member.slot()] = value,
+            (Unfinished::Dict(dict), Some(name)) => dict.set_item(name, value)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn get(
+        &mut self,
+        object: &Unfinished<'py>,
+        name: &Self::Name,
+        member: Want,
+    ) -> Option<Value<'py>> {
+        match object {
+            Unfinished::Members(members) => Some(members.all()[member.slot()].clone()),
+            Unfinished::Dict(dict) => dict.get_item(name.as_ref()?).ok()?.map(Some),
+            Unfinished::Nothing => None,
+        }
+    }
+
+    fn count(&mut self, object: &Unfinished<'py>) -> usize {
+        match object {
+            Unfinished::Members(members) => members.all().iter().flatten().count(),
+            Unfinished::Dict(dict) => dict.len(),
+            Unfinished::Nothing => 0,
+        }
+    }
+
+    #[inline(always)]
+    fn finish(&mut self, object: Unfinished<'py>, want: Want) -> Result<Value<'py>> {
+        let py = self.py;
+        let dict = match object {
+            Unfinished::Nothing => return Ok(None),
+            Unfinished::Dict(dict) => dict,
+            Unfinished::Members(members) => {
+                let Object::Class(class) = &self.plan.node(want).object else {
+                    return Err(Problem::Unfit(want));
+                };
+                return self.object_of(class, members);
+            }
+        };
+        match &self.plan.node(want).object {
+            Object::Dict { name: None, then: None, .. } => Ok(Some(dict.into_any())),
+            Object::Dict { name, then, .. } => {
+                let dict = match name {
+                    Some(name) => self.renamed(&dict, *name)?,
+                    None => dict,
+                };
+                match then {
+                    Some(then) => call(then.bind(py), dict).map(Some),
+                    None => Ok(Some(dict.into_any())),
+                }
+            }
+            Object::TypedDict { needed, .. } => {
+                for name in needed {
+                    if !dict.contains(name)? {
+                        return Err(Problem::Missing(name.clone_ref(py)));
+                    }
+                }
+                Ok(Some(dict.into_any()))
+            }
+            Object::Named { class, .. } => {
+                class.bind(py).call((), Some(&dict)).map(Some).map_err(Problem::User)
+            }
+            Object::Several(_) | Object::Class(_) | Object::Never => Err(Problem::Unfit(want)),
+        }
+    }
+
+    fn model(&mut self, object: Unfinished<'py>, change: &[(&Self::Name, Want)]) -> Model {
+        match object {
+            Unfinished::Members(mut members) => {
+                let values = members.all_mut().iter_mut();
+                let stay = values.map(|value| value.take().map(Bound::unbind)).collect();
+                let change: Box<_> = change.iter().map(|(_, want)| want.slot() as u16).collect();
+                let is_simple = change.iter().map(|&slot| slot as usize).eq(0..members.count);
+                Model::Members { stay, change, is_simple }
+            }
+            // See the other maker.
+            Unfinished::Dict(dict) => {
+                let shared = if HAS_LOCK { with_shared_names(&dict) } else { None };
+                let names = change.iter().filter_map(|(name, _)| name.as_ref());
+                Model::Dict {
+                    dict: shared.unwrap_or(dict).unbind(),
+                    change: names.map(|name| name.clone_ref(self.py)).collect(),
+                }
+            }
+            Unfinished::Nothing => Model::Nothing,
+        }
+    }
+
+    const AT_ONCE: bool = true;
+
+    #[inline(always)]
+    fn at_once(
+        &mut self,
+        model: &Model,
+        mut values: impl ExactSizeIterator<Item = Value<'py>>,
+        want: Want,
+    ) -> Result<Value<'py>> {
+        if want.has(Want::UNUSED) {
+            return Ok(None);
+        }
+        self.pause.count();
+        match (model, &self.plan.node(want).object) {
+            (Model::Members { is_simple: true, .. }, Object::Class(class))
+                if class.init.is_some() =>
+            {
+                self.new_object(class, values)
+            }
+            (Model::Members { stay, change, .. }, Object::Class(class)) => {
+                let mut members = Members::new(stay.len());
+                let all = members.all_mut();
+                for (member, value) in all.iter_mut().zip(stay) {
+                    *member = value.as_ref().map(|value| value.bind(self.py).clone());
+                }
+                for (&slot, value) in change.iter().zip(values) {
+                    all[slot as usize] = value;
+                }
+                self.object_of(class, members)
+            }
+            (Model::Dict { dict, change }, _) => {
+                let dict = dict.bind(self.py).copy()?;
+                for name in change {
+                    dict.set_item(name, values.next().flatten())?;
+                }
+                self.finish(Unfinished::Dict(dict), want)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    #[inline(always)]
+    fn copy(&mut self, model: &Model) -> Result<Unfinished<'py>> {
+        self.pause.count();
+        Ok(match model {
+            Model::Members { stay, .. } => {
+                let mut members = Members::new(stay.len());
+                for (member, value) in members.all_mut().iter_mut().zip(stay) {
+                    *member = value.as_ref().map(|value| value.bind(self.py).clone());
+                }
+                Unfinished::Members(members)
+            }
+            Model::Dict { dict, .. } => Unfinished::Dict(dict.bind(self.py).copy()?),
+            Model::Nothing => Unfinished::Nothing,
+        })
+    }
+
+    fn look_up(&mut self, model: &Model, name: &Self::Name, member: Want) -> Option<Value<'py>> {
+        match model {
+            Model::Members { stay, .. } => {
+                let value = stay[member.slot()].as_ref();
+                Some(value.map(|value| value.bind(self.py).clone()))
+            }
+            Model::Dict { dict, .. } => dict.bind(self.py).get_item(name.as_ref()?).ok()?.map(Some),
+            Model::Nothing => None,
+        }
+    }
+
+    #[inline(always)]
+    fn nothing(&mut self) -> Value<'py> {
+        None
+    }
+
+    #[inline(always)]
+    fn uses(&self, want: Want) -> bool {
+        !want.has(Want::UNUSED)
+    }
+
+    #[inline(always)]
+    fn is_exact(&self, want: Want) -> bool {
+        want.has(Want::EXACT)
+    }
+
+    fn digits(&mut self, digits: &str, want: Want) -> Result<Value<'py>> {
+        let node = self.plan.node(want);
+        let (way, value) = if digits.contains(['.', 'e', 'E']) {
+            (&node.float, self.py.get_type::<PyFloat>().call1((digits,))?)
+        } else {
+            (&node.whole, self.py.get_type::<PyInt>().call1((digits,))?)
+        };
+        match self.convert(way, &value, Some(digits))? {
+            Some(value) => Ok(Some(value)),
+            None => Err(Problem::Unfit(want)),
+        }
+    }
+
+    #[inline(always)]
+    fn text(&mut self, string: Value<'py>, want: Want) -> Result<Value<'py>> {
+        match string {
+            Some(string) if !want.has(Want::STRING) => {
+                self.other(|node| &node.string, string, want)
+            }
+            string => Ok(string),
+        }
+    }
+
+    #[inline(always)]
+    fn opens(&mut self, want: Want, is_object: bool) -> Result<Want> {
+        if want.has(Want::UNUSED) {
+            return Ok(want);
+        }
+        let node = self.plan.node(want);
+        let fits = match is_object {
+            true => !matches!(node.object, Object::Never),
+            false => !matches!(node.list, List::Never),
+        };
+        if fits { Ok(want) } else { Err(Problem::Unfit(want)) }
+    }
+
+    #[inline(always)]
+    fn item(&mut self, list: Want, index: usize) -> Result<Want> {
+        if list.has(Want::UNUSED) {
+            return Ok(list);
+        }
+        match &self.plan.node(list).list {
+            List::List(item, _) | List::Set(item) | List::FrozenSet(item) | List::Tuple(item) => {
+                Ok(*item)
+            }
+            List::Row { items, .. } => items.get(index).copied().ok_or(Problem::Length(list)),
+            List::Never => Err(Problem::Unfit(list)),
+        }
+    }
+
+    #[inline(always)]
+    fn are_alike(&self, list: Want) -> bool {
+        list.has(Want::UNUSED) || !matches!(self.plan.node(list).list, List::Row { .. })
+    }
+
+    #[inline(always)]
+    fn member(&mut self, object: Want, name: &[u8]) -> Result<Want> {
+        let members = match object.has(Want::UNUSED) {
+            true => None,
+            false => match &self.plan.node(object).object {
+                Object::Class(Class { members, .. })
+                | Object::TypedDict { members, .. }
+                | Object::Named { members, .. } => Some(members),
+                Object::Dict { value, .. } => return Ok(*value),
+                Object::Several(_) => return Ok(self.plan.anything()),
+                Object::Never => None,
+            },
+        };
+        if let Some(member) = members.and_then(|members| members.find(name)) {
+            return Ok(member);
+        }
+        if str::from_utf8(name).is_err() {
+            return Err(Error { kind: ErrorKind::NotUtf8, position: 0 }.into());
+        }
+        Ok(Want::NOBODY)
+    }
+
+    #[inline(always)]
+    fn stays(&self, want: Want) -> bool {
+        !want.has(Want::ALONE)
+    }
+
+    #[inline(always)]
+    fn purpose(&self) -> u64 {
+        self.plan.number()
+    }
+
+    #[inline(always)]
+    fn fails_at(&mut self, place: usize) {
+        self.place = place;
+    }
+}

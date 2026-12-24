@@ -17,6 +17,7 @@ use pyo3::types::{
 
 use crate::errors::{about_input, at_place};
 use crate::memory::{Memories, Own, Pause, copy_of, guarded, memories, no_memory, with_memory};
+use crate::typed;
 
 /// What is remembered from one document to the next.
 type Memory = __open::Memory<Py<PyString>, Py<PyDict>, Py<PyAny>>;
@@ -62,31 +63,32 @@ impl<'py> Maker for Objects<'py> {
     type Name = Py<PyString>;
     type Model = Py<PyDict>;
     type Kept = Py<PyAny>;
+    type Want = ();
     type Error = Problem;
 
     const WIDE: usize = 32;
 
     #[inline(always)]
-    fn null(&mut self) -> Self::Value {
-        PyNone::get(self.py).to_owned().into_any()
+    fn null(&mut self, _: ()) -> Result<Self::Value, Problem> {
+        Ok(self.nothing())
     }
 
     #[inline(always)]
-    fn boolean(&mut self, value: bool) -> Self::Value {
-        PyBool::new(self.py, value).to_owned().into_any()
+    fn boolean(&mut self, value: bool, _: ()) -> Result<Self::Value, Problem> {
+        Ok(PyBool::new(self.py, value).to_owned().into_any())
     }
 
     #[inline(always)]
-    fn whole(&mut self, number: i64) -> Result<Self::Value, Problem> {
+    fn whole(&mut self, number: i64, _: ()) -> Result<Self::Value, Problem> {
         Ok(PyInt::new(self.py, number).into_any())
     }
 
-    fn large(&mut self, digits: &str) -> Result<Self::Value, Problem> {
+    fn large(&mut self, digits: &str, _: ()) -> Result<Self::Value, Problem> {
         Ok(self.py.get_type::<PyInt>().call1((digits,))?)
     }
 
     #[inline(always)]
-    fn float(&mut self, number: f64) -> Result<Self::Value, Problem> {
+    fn float(&mut self, number: f64, _: ()) -> Result<Self::Value, Problem> {
         Ok(PyFloat::new(self.py, number).into_any())
     }
 
@@ -98,13 +100,7 @@ impl<'py> Maker for Objects<'py> {
 
     #[inline(never)]
     fn wide(&mut self, text: Wide<'_>) -> Result<Self::Value, Problem> {
-        // Python has special code for these two, but not for "utf-16-le".
-        let (text, encoding) = match text {
-            Wide::Bytes(text) => (text, c"latin-1"),
-            Wide::Pairs(text) => (text, c"utf-16"),
-        };
-        let bytes = PyBytes::new(self.py, text);
-        Ok(PyString::from_encoded_object(&bytes, Some(encoding), None)?.into_any())
+        Ok(wide_string(self.py, text)?)
     }
 
     #[inline(always)]
@@ -121,24 +117,25 @@ impl<'py> Maker for Objects<'py> {
     fn list(
         &mut self,
         items: impl ExactSizeIterator<Item = Self::Value>,
+        _: (),
     ) -> Result<Self::Value, Problem> {
         self.pause.count();
         Ok(PyList::new(self.py, items)?.into_any())
     }
 
     #[inline(always)]
-    fn floats<const N: usize>(&mut self, numbers: [f64; N]) -> Result<Self::Value, Problem> {
+    fn floats<const N: usize>(&mut self, numbers: [f64; N], _: ()) -> Result<Self::Value, Problem> {
         self.pause.count();
         Ok(PyList::new(self.py, numbers)?.into_any())
     }
 
     #[inline(always)]
-    fn wholes<const N: usize>(&mut self, numbers: [i64; N]) -> Result<Self::Value, Problem> {
+    fn wholes<const N: usize>(&mut self, numbers: [i64; N], _: ()) -> Result<Self::Value, Problem> {
         self.pause.count();
         Ok(PyList::new(self.py, numbers)?.into_any())
     }
 
-    fn name(&mut self, text: &[u8], often: bool) -> Result<Py<PyString>, Problem> {
+    fn name(&mut self, text: &[u8], often: bool, _: ()) -> Result<Py<PyString>, Problem> {
         let mut name = PyString::from_bytes(self.py, text)?;
         if often {
             // Names that Python knows already make it faster to look up a member later.
@@ -148,7 +145,7 @@ impl<'py> Maker for Objects<'py> {
     }
 
     #[inline(always)]
-    fn object(&mut self) -> Result<Self::Object, Problem> {
+    fn object(&mut self, _: ()) -> Result<Self::Object, Problem> {
         self.pause.count();
         Ok(PyDict::new(self.py))
     }
@@ -159,11 +156,12 @@ impl<'py> Maker for Objects<'py> {
         object: &mut Self::Object,
         name: &Py<PyString>,
         value: Self::Value,
+        _: (),
     ) -> Result<(), Problem> {
         Ok(object.set_item(name.bind(self.py), value)?)
     }
 
-    fn get(&mut self, object: &Self::Object, name: &Py<PyString>) -> Option<Self::Value> {
+    fn get(&mut self, object: &Self::Object, name: &Py<PyString>, _: ()) -> Option<Self::Value> {
         object.get_item(name.bind(self.py)).ok()?
     }
 
@@ -172,11 +170,11 @@ impl<'py> Maker for Objects<'py> {
     }
 
     #[inline(always)]
-    fn finish(&mut self, object: Self::Object) -> Self::Value {
-        object.into_any()
+    fn finish(&mut self, object: Self::Object, _: ()) -> Result<Self::Value, Problem> {
+        Ok(object.into_any())
     }
 
-    fn model(&mut self, object: Self::Object) -> Py<PyDict> {
+    fn model(&mut self, object: Self::Object, _: &[(&Py<PyString>, ())]) -> Py<PyDict> {
         // Without the global lock, a table that others use as well has a lock of its own. That takes
         // longer than what sharing it saves.
         if !HAS_LOCK {
@@ -190,13 +188,33 @@ impl<'py> Maker for Objects<'py> {
         self.pause.count();
         Ok(model.bind(self.py).copy()?)
     }
+
+    fn look_up(&mut self, model: &Py<PyDict>, name: &Py<PyString>, _: ()) -> Option<Self::Value> {
+        model.bind(self.py).get_item(name.bind(self.py)).ok()?
+    }
+
+    #[inline(always)]
+    fn nothing(&mut self) -> Self::Value {
+        PyNone::get(self.py).to_owned().into_any()
+    }
+}
+
+#[inline(always)]
+pub(crate) fn wide_string<'py>(py: Python<'py>, text: Wide<'_>) -> PyResult<Bound<'py, PyAny>> {
+    // Python has special code for these two, but not for "utf-16-le".
+    let (text, encoding) = match text {
+        Wide::Bytes(text) => (text, c"latin-1"),
+        Wide::Pairs(text) => (text, c"utf-16"),
+    };
+    let bytes = PyBytes::new(py, text);
+    Ok(PyString::from_encoded_object(&bytes, Some(encoding), None)?.into_any())
 }
 
 /// Makes a dict that is the same as this one, but all copies of it use the same table of names.
 ///
 /// Python has such dicts for the attributes of objects, because they are smaller and faster
 /// to copy. Otherwise, there is no difference.
-fn with_shared_names<'py>(dict: &Bound<'py, PyDict>) -> Option<Bound<'py, PyDict>> {
+pub(crate) fn with_shared_names<'py>(dict: &Bound<'py, PyDict>) -> Option<Bound<'py, PyDict>> {
     // For more names than this, Python does not do it.
     if dict.len() > 29 {
         return None;
@@ -236,8 +254,15 @@ thread_local! {
 /// answers of language models, closes what is still open, and corrects quotes, commas and much
 /// more. Valid documents do not get slower by this.
 #[pyfunction]
-#[pyo3(signature = (data, /, *, repair = false))]
-pub fn loads<'py>(data: &Bound<'py, PyAny>, repair: bool) -> PyResult<Bound<'py, PyAny>> {
+#[pyo3(signature = (data, /, *, r#type = None, repair = false))]
+pub fn loads<'py>(
+    data: &Bound<'py, PyAny>,
+    r#type: Option<&Bound<'py, PyAny>>,
+    repair: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(kind) = r#type {
+        return into_type(data, kind, repair);
+    }
     if let Ok(bytes) = data.cast::<PyBytes>() {
         return read(data.py(), bytes.as_bytes(), repair);
     }
@@ -248,6 +273,21 @@ pub fn loads<'py>(data: &Bound<'py, PyAny>, repair: bool) -> PyResult<Bound<'py,
         };
     }
     read(data.py(), &bytes_of(data)?, repair)
+}
+
+#[inline(never)]
+fn into_type<'py>(
+    data: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    repair: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    if let Ok(bytes) = data.cast::<PyBytes>() {
+        return typed::read(bytes.as_bytes(), kind, repair);
+    }
+    if let Ok(text) = data.cast::<PyString>() {
+        return typed::read(text.to_str()?.as_bytes(), kind, repair);
+    }
+    typed::read(&bytes_of(data)?, kind, repair)
 }
 
 /// Copies the memory that some other object has: a bytearray, a memoryview, an open file.
@@ -347,7 +387,7 @@ fn read_strictly<'py>(
     let mut problem = None;
     let value = with_memory(&OWN, &MEMORIES, Memory::default, |memory| {
         let mut objects = Objects { py, pause: Pause::new(py) };
-        __open::read(document, &mut objects, memory).map_err(|error| problem = Some(error)).ok()
+        __open::read(document, &mut objects, memory, ()).map_err(|error| problem = Some(error)).ok()
     });
     value.flatten().ok_or_else(|| {
         problem.unwrap_or_else(|| {

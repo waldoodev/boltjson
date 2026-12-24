@@ -2,8 +2,9 @@
 
 Usage: python -I tools/py_prof.py [JOB:FILE] [--who NAME] [--ms N] [--top N] [--by LIBRARY]
                                   [--hot N | --asm HEX-HEX] [--python 3.15t]
-JOB is loads, dumps, dumps_sorted, dumps_indented, dumps_both, repair (the last bracket is missing), fresh (writing objects that are new each time) or again
-(writing them once more). FILE is a document, or `=KIND` for one of the kinds of values in py_items.py or py_types.py. LIBRARY makes
+JOB is loads, dumps, dumps_sorted, dumps_indented, dumps_both, repair (the last bracket is missing), fresh (writing objects that are new each time), again
+(writing them once more) or typed (reading into the classes of models.py: `typed:tweets:plain`).
+FILE is a document, or `=KIND` for one of the kinds of values in py_items.py or py_types.py. LIBRARY makes
 the objects that are written; that is json if nothing else is said. --hot shows the N instructions that take the
 longest, --asm shows a part of the machine code. --python takes another version from tools/get_pythons.py, and our
 build for it from tools/pythons.py.
@@ -34,6 +35,12 @@ def child(who, job, file, ms, by):
     sys.path.append(str(ROOT / "bench"))
     import contenders
     special = None
+    if job == "typed":
+        import functools
+
+        import models
+        file, kind = models.model(*file.split(":"))
+        special = functools.partial(contenders.get(who)[0], type=kind)
     if file.startswith("="):
         import random
         import py_items
@@ -57,6 +64,8 @@ def child(who, job, file, ms, by):
     if job.startswith("dumps_"):
         dumps = contenders.styled(who, job.partition("_")[2])
     work, each = (loads, texts) if job == "loads" else (dumps, values)
+    if job == "typed":
+        work, each = special, texts
     if job == "repair":
         work, each = sys.modules["boltjson"].repair, [text.rstrip()[:-1] for text in texts]
     if sum(map(len, texts)) < 4096:

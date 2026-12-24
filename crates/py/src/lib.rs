@@ -6,6 +6,7 @@ mod memory;
 mod options;
 mod read;
 mod stream;
+mod typed;
 mod write;
 
 use pyo3::prelude::*;
