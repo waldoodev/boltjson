@@ -1,10 +1,10 @@
-# Runs on every push and pull request, also if only a text has changed: the tests try what the README says.
+# Runs for every pull request and whatever ends up on main, also if only a text has changed: the tests try what the
+# README says.
 name: ci
 
 on:
   push:
-    # Branches only: a version tag starts the release workflow.
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 # A newer push to the same branch stops the run of the older one.

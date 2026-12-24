@@ -1,0 +1,49 @@
+# Measures the speed on processors that I don't have. It starts by hand from the Actions tab, or with a push to the
+# branch `speed`. The tables are in the log of each job.
+#
+# These computers are shared with others, so only compare what is in the same table.
+name: speed
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [speed]
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            bench/rust
+      - name: The processor
+        shell: bash
+        run: if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string; else lscpu | head -25; fi
+      - run: python -m pip install . --verbose
+      # One after the other, because not all of them have a package for each system.
+      - shell: bash
+        run: |
+          for one in orjson fastsimdjson ssrjson msgspec jiter; do
+            python -m pip install -q --only-binary ":all:" "$(grep "^$one==" bench/requirements.txt | cut -d';' -f1)" \
+              || echo "$one is not there for this system"
+          done
+      - run: python bench/get_data.py
+      - run: python -I bench/py_race.py --rounds 5 --ms 200 --only boltjson,orjson,fastsimdjson,ssrjson,msgspec,jiter,json
+      - run: python -I bench/py_race.py --rounds 5 --ms 200 --only boltjson,boltjson-safe dumps:twitter dumps:canada
+      - run: cd bench/rust && cargo build --release --locked
+      - run: python -I bench/race.py --rounds 5 --ms 200 --only boltjson,Serde,sonic-rs
