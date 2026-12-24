@@ -121,6 +121,15 @@ def parameters(function):
     return names, count, {**dict(zip(names[count - len(defaults):count], defaults)), **(function.__kwdefaults__ or {})}
 
 
+def in_order(function):
+    """The same function, but no parameter needs its name."""
+    code = function.__code__
+    if not code.co_kwonlyargcount:
+        return function
+    code = code.replace(co_argcount=code.co_argcount + code.co_kwonlyargcount, co_kwonlyargcount=0)
+    return types.FunctionType(code, function.__globals__, function.__name__, None, function.__closure__)
+
+
 def only_fills(kind, names):
     """Does the `__init__` of a frozen dataclass do nothing but to put its parameters into the object?
 
@@ -274,8 +283,7 @@ class Plan:
         # There can be something that only `__init__` knows how to make.
         made = [name for name, value in defaults.items() if type(value).__name__ == "_HAS_DEFAULT_FACTORY_CLASS"]
         members = self.members({name: hint for name, hint in members.items() if name in names})
-        return ("class", kind, members, names, count, defaults, made, function if count == len(names) else None,
-                only_fills(kind, names))
+        return ("class", kind, members, names, count, defaults, made, in_order(function), only_fills(kind, names))
 
     def named_tuple(self, kind, args):
         values, hints = variables_of(kind, args)[kind], hints_of(kind)

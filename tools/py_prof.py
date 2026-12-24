@@ -250,7 +250,7 @@ def main():
         else:
             where = lines[i + 1].replace("\\", "/")
             current.append((lines[i], where.split("/")[-1].split(" ")[0] if "/" in where else where,
-                            "boltjson/crates" in where or where.startswith("crates")))
+                            re.search(r"(^|/)crates/(core|derive|peek|py)/", where) is not None))
             i += 2
     if hot:
         # An instruction that has to wait gets the hits, or the one after it.

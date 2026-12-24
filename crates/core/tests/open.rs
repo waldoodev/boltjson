@@ -139,7 +139,7 @@ impl Maker for Simple {
     fn finish(&mut self, object: Members, _: ()) -> Result<Value, Problem> {
         Ok(Value::Object(object))
     }
-    fn model(&mut self, object: Members, _: &[(&Rc<str>, ())]) -> Members {
+    fn model(&mut self, object: Members, _: &[(&Rc<str>, ())], _: ()) -> Members {
         let is_nested = |value: &Value| matches!(value, Value::List(_) | Value::Object(_));
         assert!(!object.iter().any(|(_, value)| is_nested(value)));
         object

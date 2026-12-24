@@ -3,6 +3,7 @@
 use boltjson::__open::{Maker, Wide};
 use boltjson::{Error, ErrorKind};
 use peek::HAS_LOCK;
+use pyo3::Borrowed;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -26,6 +27,9 @@ pub(crate) struct Typed<'py, 'p> {
 
 /// A value. There is none if nobody wants it, or if it is not there yet.
 pub(crate) type Value<'py> = Option<Bound<'py, PyAny>>;
+
+/// What a function is called with.
+type Argument<'a, 'py> = Borrowed<'a, 'py, PyAny>;
 
 /// The members of an object, in the order of the parameters of its class.
 pub(crate) struct Members<'py> {
@@ -67,11 +71,13 @@ pub(crate) enum Unfinished<'py> {
 
 pub(crate) enum Model {
     Members {
+        /// The values that are always the same.
         stay: Box<[Option<Py<PyAny>>]>,
         /// The places of all the others, in the order in which they come.
         change: Box<[u16]>,
-        /// None of them stays the same, and they come in the order of the parameters.
-        is_simple: bool,
+        /// Where all parameters of the class come from. There is nothing if only `object_of` can
+        /// make this object.
+        sources: Option<Box<[Source]>>,
     },
     Dict {
         dict: Py<PyDict>,
@@ -79,6 +85,13 @@ pub(crate) enum Model {
         change: Box<[Py<PyString>]>,
     },
     Nothing,
+}
+
+pub(crate) enum Source {
+    /// The value that comes at this place.
+    Member(u16),
+    /// This one, whatever the values are.
+    Always(Py<PyAny>),
 }
 
 /// Why there is no value.
@@ -196,59 +209,77 @@ impl<'py, 'p> Typed<'py, 'p> {
                 return Ok(Some(object));
             }
         }
-        if class.init.is_none() {
+        let Some(init) = &class.init else {
             return self.called(class, members).map(Some);
-        }
-        let mut values = members.all_mut().iter_mut().map(|value| value.take());
-        self.new_object(class, &mut values)
+        };
+        let none = PyNone::get(py);
+        let all = members.all();
+        let value = |i: usize| match &all[i] {
+            Some(value) => value.as_borrowed(),
+            None => none.as_any().as_borrowed(),
+        };
+        self.new_object(class, init, value).map(Some)
     }
 
     /// Makes an object with these values for all of its parameters.
     #[inline(always)]
-    fn new_object(
+    fn new_object<'a>(
         &self,
         class: &Class,
-        mut values: impl ExactSizeIterator<Item = Value<'py>>,
-    ) -> Result<Value<'py>> {
-        let py = self.py;
+        init: &Py<PyAny>,
+        value: impl Fn(usize) -> Argument<'a, 'py>,
+    ) -> Result<Bound<'py, PyAny>>
+    where
+        'py: 'a,
+    {
+        let (py, count) = (self.py, class.names.len());
+        let none = PyNone::get(py);
+        let none = none.as_any().as_borrowed();
+        let (mut few, mut many) = ([none; FEW], Vec::new());
+        let values = if count > FEW {
+            many.resize(count, none);
+            &mut many
+        } else {
+            &mut few[..count]
+        };
+        for (i, to) in values.iter_mut().enumerate() {
+            *to = value(i);
+        }
         // This is what calling the class does, but without a tuple for the arguments.
         let made = class.new.bind(py).call1(class.only.bind(py)).map_err(Problem::User)?;
         if class.fills {
-            self.filled(class, values, &made)?;
-            return Ok(Some(made));
+            self.fill(class, values, &made)?;
+            return Ok(made);
         }
-        let Some(init) = &class.init else { return Ok(None) };
         let init = init.bind(py);
         macro_rules! with {
-            ($($count:literal: $($value:ident)*;)*) => {
-                match values.len() {
-                    $($count => {
-                        $(let $value = values.next().flatten();)*
-                        init.call1((&made, $($value,)*))
-                    })*
+            ($([$($value:ident)*])*) => {
+                match *values {
+                    $([$($value),*] => init.call1((&made, $($value,)*)),)*
                     _ => {
-                        let all = std::iter::once(Some(made.clone())).chain(values);
-                        init.call1(PyTuple::new(py, all.collect::<Vec<_>>())?)
+                        let this = [made.as_borrowed()];
+                        let all: Vec<_> = this.iter().chain(&*values).collect();
+                        init.call1(PyTuple::new(py, all)?)
                     }
                 }
             };
         }
         let result = with! {
-            0: ;
-            1: a;
-            2: a b;
-            3: a b c;
-            4: a b c d;
-            5: a b c d e;
-            6: a b c d e f;
-            7: a b c d e f g;
-            8: a b c d e f g h;
-            9: a b c d e f g h i;
-            10: a b c d e f g h i j;
-            11: a b c d e f g h i j k;
+            []
+            [a]
+            [a b]
+            [a b c]
+            [a b c d]
+            [a b c d e]
+            [a b c d e f]
+            [a b c d e f g]
+            [a b c d e f g h]
+            [a b c d e f g h i]
+            [a b c d e f g h i j]
+            [a b c d e f g h i j k]
         };
         result.map_err(Problem::User)?;
-        Ok(Some(made))
+        Ok(made)
     }
 
     /// Puts what a parameter is by default where nothing is. If only `__init__` itself can do this,
@@ -294,11 +325,11 @@ impl<'py, 'p> Typed<'py, 'p> {
     }
 
     /// Does what the `__init__` of a frozen class does. See `only_fills` in `types.py`.
-    #[inline(always)]
-    fn filled(
+    #[inline(never)]
+    fn fill(
         &self,
         class: &Class,
-        values: impl Iterator<Item = Value<'py>>,
+        values: &[Argument<'_, 'py>],
         object: &Bound<'py, PyAny>,
     ) -> Result<()> {
         let inside = object.getattr(intern!(self.py, "__dict__"))?.cast_into::<PyDict>();
@@ -624,14 +655,32 @@ impl<'py> Maker for Typed<'py, '_> {
         }
     }
 
-    fn model(&mut self, object: Unfinished<'py>, change: &[(&Self::Name, Want)]) -> Model {
+    fn model(
+        &mut self,
+        object: Unfinished<'py>,
+        change: &[(&Self::Name, Want)],
+        want: Want,
+    ) -> Model {
         match object {
-            Unfinished::Members(mut members) => {
-                let values = members.all_mut().iter_mut();
-                let stay = values.map(|value| value.take().map(Bound::unbind)).collect();
-                let change: Box<_> = change.iter().map(|(_, want)| want.slot() as u16).collect();
-                let is_simple = change.iter().map(|&slot| slot as usize).eq(0..members.count);
-                Model::Members { stay, change, is_simple }
+            Unfinished::Members(members) => {
+                let source = |class: &Class, i: usize| {
+                    if let Some(place) = change.iter().position(|(_, member)| member.slot() == i) {
+                        return Some(Source::Member(place as u16));
+                    }
+                    let default = class.defaults[i].as_ref();
+                    let default = default.filter(|_| !(class.fills && class.only_init[i]));
+                    let always = members.all()[i].as_ref().map(Bound::as_unbound).or(default)?;
+                    Some(Source::Always(always.clone_ref(self.py)))
+                };
+                let sources = match &self.plan.node(want).object {
+                    Object::Class(class) if class.init.is_some() => {
+                        (0..members.count).map(|i| source(class, i)).collect()
+                    }
+                    _ => None,
+                };
+                let stay = members.all().iter().map(|value| value.clone().map(Bound::unbind));
+                let change = change.iter().map(|(_, member)| member.slot() as u16);
+                Model::Members { stay: stay.collect(), change: change.collect(), sources }
             }
             // See the other maker.
             Unfinished::Dict(dict) => {
@@ -652,34 +701,40 @@ impl<'py> Maker for Typed<'py, '_> {
     fn at_once(
         &mut self,
         model: &Model,
-        mut values: impl ExactSizeIterator<Item = Value<'py>>,
+        values: &[(u32, Value<'py>)],
         want: Want,
     ) -> Result<Value<'py>> {
         if want.has(Want::UNUSED) {
             return Ok(None);
         }
         self.pause.count();
+        let py = self.py;
         match (model, &self.plan.node(want).object) {
-            (Model::Members { is_simple: true, .. }, Object::Class(class))
-                if class.init.is_some() =>
-            {
-                self.new_object(class, values)
-            }
-            (Model::Members { stay, change, .. }, Object::Class(class)) => {
-                let mut members = Members::new(stay.len());
-                let all = members.all_mut();
-                for (member, value) in all.iter_mut().zip(stay) {
-                    *member = value.as_ref().map(|value| value.bind(self.py).clone());
+            (Model::Members { stay, change, sources }, Object::Class(class)) => {
+                if let (Some(sources), Some(init)) = (sources, &class.init) {
+                    let none = PyNone::get(py);
+                    let value = |i: usize| match &sources[i] {
+                        Source::Always(value) => value.bind_borrowed(py),
+                        Source::Member(place) => match &values[*place as usize].1 {
+                            Some(value) => value.as_borrowed(),
+                            None => none.as_any().as_borrowed(),
+                        },
+                    };
+                    return self.new_object(class, init, value).map(Some);
                 }
-                for (&slot, value) in change.iter().zip(values) {
-                    all[slot as usize] = value;
+                let mut members = Members::new(stay.len());
+                for (member, value) in members.all_mut().iter_mut().zip(stay) {
+                    *member = value.as_ref().map(|value| value.bind(py).clone());
+                }
+                for (slot, (_, value)) in change.iter().zip(values) {
+                    members.all_mut()[*slot as usize] = value.clone();
                 }
                 self.object_of(class, members)
             }
             (Model::Dict { dict, change }, _) => {
-                let dict = dict.bind(self.py).copy()?;
-                for name in change {
-                    dict.set_item(name, values.next().flatten())?;
+                let dict = dict.bind(py).copy()?;
+                for (name, (_, value)) in change.iter().zip(values) {
+                    dict.set_item(name, value)?;
                 }
                 self.finish(Unfinished::Dict(dict), want)
             }

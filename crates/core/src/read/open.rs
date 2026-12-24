@@ -118,7 +118,12 @@ pub trait Maker {
 
     /// Keeps an object without lists and objects in it, to make copies later. These are the members
     /// that change, in the order in which they come.
-    fn model(&mut self, object: Self::Object, change: &[(&Self::Name, Self::Want)]) -> Self::Model;
+    fn model(
+        &mut self,
+        object: Self::Object,
+        change: &[(&Self::Name, Self::Want)],
+        want: Self::Want,
+    ) -> Self::Model;
     fn copy(&mut self, model: &Self::Model) -> Result<Self::Object, Self::Error>;
     /// The value of a member of a model.
     fn look_up(
@@ -137,7 +142,7 @@ pub trait Maker {
     fn at_once(
         &mut self,
         _: &Self::Model,
-        _: impl ExactSizeIterator<Item = Self::Value>,
+        _: &[(u32, Self::Value)],
         _: Self::Want,
     ) -> Result<Self::Value, Self::Error> {
         Ok(self.nothing())
@@ -238,25 +243,30 @@ struct Step<W> {
     spare: u32,
     /// Where the text before `text` is kept, and how many chunks that is.
     more: u32,
+    /// The step after the value that comes next. If there is none, this is the shape of the object.
+    next: u32,
+    /// Where to look for the shapes of objects in that value.
+    spot: u32,
+    /// What is wanted of that value.
+    want: W,
+    /// The member that it belongs to. At the end, this is how many there are.
+    slot: u16,
     chunks: u8,
     /// How many bytes of `text` are used.
     len: u8,
     /// The object ends after this.
     ends: bool,
-    /// The member whose value comes next. At the end, this is how many there are.
-    slot: u16,
-    /// The step after that value.
-    next: u32,
+    luck: Luck,
+}
+
+/// What nobody has to know about a step as long as its text is there.
+#[derive(Clone, Copy)]
+struct Owner {
     /// The step that is only about the first member of this one. If there is just one, this
     /// is the step itself.
     plain: u32,
     /// The shape that this step belongs to.
     shape: u32,
-    /// Where to look for the shapes of objects in that value.
-    spot: u32,
-    luck: Luck,
-    /// What is wanted of that value.
-    want: W,
 }
 
 /// How often the strings at some place have been there before lately. If this is negative,
@@ -413,6 +423,8 @@ pub struct Memory<N, M, K, W = ()> {
     spots: Vec<Spot<W>>,
     shapes: Vec<Shape<N, M, W>>,
     steps: Vec<Step<W>>,
+    /// The same ones again.
+    owners: Vec<Owner>,
     /// The first parts of longer texts.
     more: Vec<[u8; CHUNK]>,
     nodes: u32,
@@ -441,6 +453,7 @@ impl<N, M, K, W> Default for Memory<N, M, K, W> {
             spots: Vec::new(),
             shapes: Vec::new(),
             steps: Vec::new(),
+            owners: Vec::new(),
             more: Vec::new(),
             nodes: 0,
             scratch: Vec::new(),
@@ -524,7 +537,7 @@ impl<N, M, K, W: Copy + PartialEq + Default> Memory<N, M, K, W> {
     }
 
     /// Adds steps for texts that each have a value or the end after them.
-    fn add_step(&mut self, text: &[u8], step: Step<W>) {
+    fn add_step(&mut self, text: &[u8], owner: Owner, step: Step<W>) {
         // All chunks but the last one are full.
         let chunks = (text.len() - 1) / CHUNK;
         let (first, last) = text.split_at(chunks * CHUNK);
@@ -539,6 +552,7 @@ impl<N, M, K, W: Copy + PartialEq + Default> Memory<N, M, K, W> {
         step.text[..last.len()].copy_from_slice(last);
         self.more.extend_from_slice(first.as_chunks().0);
         self.steps.push(step);
+        self.owners.push(owner);
     }
 
     /// The text of a step.
@@ -583,12 +597,11 @@ impl<N, M, K, W: Copy + PartialEq + Default> Memory<N, M, K, W> {
             let name = shape.names.get(i);
             self.add_step(
                 leg,
+                Owner { plain: at, shape: id },
                 Step {
                     ends: name.is_none(),
                     slot: i as u16,
-                    next: at + 1,
-                    plain: at,
-                    shape: id,
+                    next: if name.is_none() { id } else { at + 1 },
                     spot: name.map_or(ROOT, |name| name.inside),
                     want: name.map_or(W::default(), |name| name.want),
                     ..Step::empty()
@@ -606,16 +619,14 @@ impl<W: Default> Step<W> {
             text: [0; CHUNK],
             spare: 0,
             more: 0,
+            next: NONE,
+            spot: ROOT,
+            want: W::default(),
+            slot: 0,
             chunks: 0,
             len: 0,
             ends: false,
-            slot: 0,
-            next: NONE,
-            plain: NONE,
-            shape: NONE,
-            spot: ROOT,
             luck: Luck::NEW,
-            want: W::default(),
         }
     }
 }
@@ -1488,7 +1499,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 here += len;
                 if step.ends {
                     self.reader.go_to(here);
-                    return self.finish(step.shape, spot, start, base, missed, want);
+                    return self.finish(step.next, spot, start, base, missed, want);
                 }
                 let look = Look::new(simd, window, len);
                 // The value itself has to come next, not more space.
@@ -1532,8 +1543,10 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             && !missed
             && let Some(model) = &known.model
         {
-            let values = self.values.drain(base..).map(|(_, value)| value);
-            return Some(ok!(self, self.maker.at_once(model, values, want)));
+            let values = self.values.get(base..).unwrap_or_default();
+            let value = ok!(self, self.maker.at_once(model, values, want));
+            self.values.truncate(base);
+            return Some(value);
         }
         let mut object = ok!(
             self,
@@ -1566,7 +1579,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         pos: usize,
         want: M::Want,
     ) -> Way<M::Value> {
-        let Step { plain, shape, slot, .. } = self.memory.steps[at as usize];
+        let Owner { plain, shape } = self.memory.owners[at as usize];
+        let slot = self.memory.steps[at as usize].slot;
         if plain != at {
             // Some value is not the same as always. Take the members one by one.
             return Way::Plain(plain);
@@ -1614,6 +1628,9 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         let Some(model) = &known.model else {
             return Some(());
         };
+        if known.same.iter().take(count as usize).all(|same| same.is_none()) {
+            return Some(());
+        }
         let other = other.map(|other| &self.memory.shapes[other as usize]);
         let is_there = |i: usize| match other {
             // Without a model, all values have to be read.
@@ -2015,7 +2032,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             let value = value.unwrap_or_else(|| self.maker.nothing());
             self.maker.set(&mut model, name, value, *want)?;
         }
-        let model = Some(self.maker.model(model, &change));
+        let model = Some(self.maker.model(model, &change, want));
 
         // The new version takes the place of the old one.
         let id = memory.shapes.len() as u32;
@@ -2038,10 +2055,11 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             let start = memory.steps.len() as u32;
             for (k, (text, first, slot)) in texts.iter().enumerate() {
                 let member = memory.steps[plain as usize + slot];
-                let next = start + k as u32 + 1;
+                let at = start + k as u32;
+                let next = if member.ends { id } else { at + 1 };
                 // If it is about one member only, there is no use in trying it again.
-                let again = if first == slot { next - 1 } else { plain + *first as u32 };
-                memory.add_step(text, Step { next, plain: again, ..member });
+                let again = if first == slot { at } else { plain + *first as u32 };
+                memory.add_step(text, Owner { plain: again, shape: id }, Step { next, ..member });
                 memory.steps[plain as usize + slot].next = next;
             }
             memory.shapes[id as usize].first = start;
