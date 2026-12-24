@@ -1,0 +1,5 @@
+# For `python -m mypy.stubtest boltjson --allowlist tests/not_in_stubs.txt`: names that have no type hints.
+# This part is only for the package itself, and mypy does not understand all of its code.
+boltjson\._typed.*
+# The compiled module. `__init__.pyi` has the hints for all that is in it.
+boltjson\.boltjson.*

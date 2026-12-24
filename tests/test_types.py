@@ -707,6 +707,19 @@ class Pairs(enum.Enum):
     A = (1, 2)
 
 
+class Old:
+    """This is what a model of pydantic 1 looks like."""
+    __get_validators__ = None
+
+    def __init__(self, **data):
+        pass
+
+
+class NotSoOld(Old):
+    """And this is one of pydantic 2.0 to 2.9."""
+    __pydantic_validator__ = None
+
+
 @pytest.mark.parametrize("kind, message", [
     (bytes, "boltjson cannot read the type bytes"), (list[complex], "boltjson cannot read the type complex"), (5, "boltjson cannot read the type 5"),
     (Loose, "boltjson cannot read the type Loose"), (Untyped, "boltjson cannot read the type Untyped, because its __init__ does not say what `a` is"), (type, "boltjson cannot read the type type"),
@@ -717,6 +730,8 @@ class Pairs(enum.Enum):
     (list[int] | set[int], "boltjson cannot read the type list[int] | set[int], because nobody can tell which kind of list is meant"),
     (dict[str, int] | dict[str, str], "boltjson cannot read the type dict[str, int] | dict[str, str], because nobody can tell which kind of dict is meant"),
     ("User", "the type has to be a class, not only its name: 'User'"),
+    (list[Old], "boltjson cannot read the type Old, because it was made with pydantic 1"),
+    (dict[str, NotSoOld], "boltjson cannot read the type NotSoOld, because that needs pydantic 2.10 or a newer one"),
 ])
 def test_types_that_cannot_be_read(kind, message):
     for text in ("{}", "[", b"\xff"):

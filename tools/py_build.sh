@@ -28,13 +28,14 @@ if [ "$1" = "--safe" ]; then
   BUILT=target/safe
   shift
 fi
-mkdir -p "$WHERE"
 cargo build --release -p boltjson-python $FEATURES --target $TARGET --target-dir $BUILT --color never >bench/out/py_build.txt 2>&1 || {
   grep -E "^(error|warning)" -A 14 bench/out/py_build.txt | head -90
   exit 1
 }
 grep -E "^warning" -A 9 bench/out/py_build.txt | head -40
-cp $BUILT/$TARGET/release/boltjson.dll "$WHERE/boltjson.pyd"
-if [ -n "$1" ]; then
-  mkdir -p "bench/out/py_kept/$1" && cp $BUILT/$TARGET/release/boltjson.dll "bench/out/py_kept/$1/boltjson.pyd"
-fi
+for place in "$WHERE" ${1:+"bench/out/py_kept/$1"}; do
+  rm -rf "$place"
+  mkdir -p "$place"
+  cp -r python/boltjson "$place/boltjson"
+  cp $BUILT/$TARGET/release/boltjson.dll "$place/boltjson/boltjson.pyd"
+done

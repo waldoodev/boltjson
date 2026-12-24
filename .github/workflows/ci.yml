@@ -121,7 +121,7 @@ jobs:
       - run: python tools/third_party.py --check
       # The type hints have to say what is really there.
       - run: python -m pip install . mypy
-      - run: python -m mypy.stubtest boltjson --ignore-missing-stub
+      - run: python -m mypy.stubtest boltjson --allowlist tests/not_in_stubs.txt
       - run: python -m mypy --strict tests/hints.py
 
   # Some of the code is only there for some versions of Python.

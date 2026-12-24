@@ -349,8 +349,9 @@ def build(copy, target, python):
     if subprocess.run(command, cwd=copy, env=env, capture_output=True).returncode:
         return None
     place = copy / "place"
-    place.mkdir(exist_ok=True)
-    shutil.copyfile(built, place / name)
+    shutil.rmtree(place, ignore_errors=True)
+    shutil.copytree(copy / "python/boltjson", place / "boltjson")
+    shutil.copyfile(built, place / "boltjson" / name)
     return place
 
 
@@ -408,9 +409,10 @@ def work(number, left, unnoticed, version):
             file, wrong, old, new = left.get_nowait()
         except queue.Empty:
             return
-        shutil.rmtree(copy / "crates", ignore_errors=True)
-        # Cargo looks at the times of the files, so they have to be new ones.
-        shutil.copytree(ROOT / "crates", copy / "crates", copy_function=shutil.copyfile)
+        for folder in ("crates", "python"):
+            shutil.rmtree(copy / folder, ignore_errors=True)
+            # Cargo looks at the times of the files, so they have to be new ones.
+            shutil.copytree(ROOT / folder, copy / folder, copy_function=shutil.copyfile, ignore=shutil.ignore_patterns("__pycache__"))
         for other in ("Cargo.toml", "Cargo.lock", "README.md"):
             shutil.copyfile(ROOT / other, copy / other)
         path = copy / file

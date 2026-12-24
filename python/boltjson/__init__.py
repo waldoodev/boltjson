@@ -51,3 +51,9 @@ __all__ = [
     "loads",
     "repair",
 ]
+
+
+def _with_types():
+    """The part for `loads(..., type=...)` that is written in Python. It is only imported when somebody needs it."""
+    from . import _typed
+    return _typed

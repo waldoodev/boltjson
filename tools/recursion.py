@@ -70,7 +70,7 @@ def circles(calls):
 
 def main():
     args = [arg for arg in sys.argv[1:] if arg != "--all"]
-    calls = calls_of(args[0] if args else str(ROOT / "bench/out/py/boltjson.pyd"))
+    calls = calls_of(args[0] if args else str(ROOT / "bench/out/py/boltjson/boltjson.pyd"))
     count = 0
     for group in circles(calls):
         grows = any(calls[name].get(other) for name in group for other in group)

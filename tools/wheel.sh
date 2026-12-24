@@ -21,8 +21,7 @@ $PYTHON -m venv "$WHERE/venv"
 NEW="$WHERE/venv/Scripts/python.exe"
 $NEW -m pip install -q --disable-pip-version-check "$WHERE"/*.whl pytest orjson numpy pytz python-dateutil tzdata mypy
 echo "type hints:"
-# The compiled module inside of the package has none of its own.
-$NEW -m mypy.stubtest boltjson --ignore-missing-stub
+$NEW -m mypy.stubtest boltjson --allowlist tests/not_in_stubs.txt
 $NEW -m mypy --strict tests/hints.py
 echo "tests:"
 $NEW -m pytest tests -q -p no:cacheprovider | tail -3

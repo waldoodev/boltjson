@@ -111,8 +111,8 @@ What boltjson remembers also belongs to one interpreter. Some programs have more
 | `crates/core/src/live.rs` | reading a document that is still coming in |
 | `crates/derive` | `#[derive(FromJson, ToJson)]` |
 | `crates/peek` | what was said above |
-| `crates/py` | the functions for Python. `typed` is for reading into classes: `types.py` makes the plan, `maker.rs` follows it |
-| `python/boltjson` | the package itself, with the types for your editor |
+| `crates/py` | the functions for Python. `typed` is for reading into classes: it follows a plan that `python/boltjson/_typed` has made |
+| `python/boltjson` | the package itself, with the types for your editor. `_typed` works out what your classes look like |
 | `tests` | the tests for Python, those for Rust are in `crates/core/tests` |
 | `fuzz` | random documents for the reader, the writer, the repair and the stream |
 | `bench` | everything behind [the numbers](benchmarks.md) |

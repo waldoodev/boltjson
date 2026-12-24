@@ -54,8 +54,8 @@ def build(kind, version, python):
     if done.returncode:
         sys.exit(f"{kind}: it does not compile\n{done.stdout[-4000:]}")
     place = copy / "place"
-    place.mkdir()
-    shutil.copyfile(built, place / name)
+    shutil.copytree(ROOT / "python/boltjson", place / "boltjson")
+    shutil.copyfile(built, place / "boltjson" / name)
     return place
 
 

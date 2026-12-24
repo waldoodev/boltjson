@@ -102,8 +102,8 @@ fn read_as<'py>(
     value?.map(|value| value.unwrap_or_else(|| py.None().into_bound(py)))
 }
 
-/// The same for text that somebody has found inside of a string, for `types.py`.
-#[pyfunction]
+/// The same for text that somebody has found inside of a string, for `boltjson/_typed`.
+#[pyfunction(name = "_read_loosely")]
 pub(crate) fn read_loosely<'py>(
     text: &str,
     kind: &Bound<'py, PyAny>,

@@ -1,6 +1,6 @@
 //! What a type of Python says about JSON.
 //!
-//! This is worked out once for each type, by `types.py`, and then kept.
+//! This is worked out once for each type, by the package `boltjson._typed`, and then kept.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -10,7 +10,7 @@ use pyo3::exceptions::{PyMemoryError, PyTypeError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyList, PyMappingProxy, PyModule, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyMappingProxy, PyString, PyTuple};
 
 /// What a value has to become: a node of the plan. A member of an object also has a place there.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -286,13 +286,13 @@ pub(crate) struct Class {
     pub defaults: Box<[Option<Py<PyAny>>]>,
     /// So many of them come without their names.
     pub count: usize,
-    /// This is a frozen dataclass whose members can be put into its `__dict__`, see `types.py`.
+    /// This is a frozen dataclass whose members can be put into its `__dict__`, see `only_fills` in `hints.py`.
     pub fills: bool,
     /// Only `__init__` knows what to do if one of these parameters is missing.
     pub only_init: Box<[bool]>,
 }
 
-/// How to make a model of pydantic, see `Core` in `types.py`.
+/// How to make a model of pydantic, see `Core` in `models.py`.
 pub(crate) struct Pydantic {
     /// Pydantic itself, but only the last step of what it does. This gets the `__dict__` of the
     /// model, a dict with the members that it does not know if it keeps them, and a set with the names
@@ -566,18 +566,14 @@ impl Plan {
     }
 }
 
-/// The module with the code in `types.py`.
-pub(crate) fn types(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
-    static TYPES: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
-    let module = TYPES.get_or_try_init(py, || {
-        let code = c_str(include_str!("types.py"))?;
-        let module = PyModule::from_code(py, &code, c"boltjson/types.py", c"boltjson.types")?;
-        module.add_function(wrap_pyfunction!(crate::read::loads, &module)?)?;
-        module.add_function(wrap_pyfunction!(crate::write::dumps, &module)?)?;
-        module.add_function(wrap_pyfunction!(super::read_loosely, &module)?)?;
-        PyResult::Ok(module.unbind())
+/// The package `boltjson._typed`.
+pub(crate) fn types(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+    static TYPES: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    let package = TYPES.get_or_try_init(py, || {
+        let package = py.import("boltjson")?.call_method0("_with_types")?;
+        PyResult::Ok(package.unbind())
     })?;
-    Ok(module.bind(py))
+    Ok(package.bind(py))
 }
 
 /// Takes so many numbers that nobody had before. Returns the first one of them.
@@ -586,10 +582,6 @@ fn numbers_for(count: usize) -> Option<u32> {
     let first = *all;
     *all = first.checked_add(u32::try_from(count).ok()?).filter(|&next| next < u32::MAX)?;
     Some(first)
-}
-
-fn c_str(text: &str) -> PyResult<std::ffi::CString> {
-    std::ffi::CString::new(text).map_err(|_| PyTypeError::new_err("there is a zero in the code"))
 }
 
 /// What the maker can do without looking at the node.

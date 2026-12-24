@@ -13,7 +13,7 @@ while "--top" in args or "--like" in args:
     i = next(i for i, arg in enumerate(args) if arg in ("--top", "--like"))
     top, like = (int(args[i + 1]), like) if args[i] == "--top" else (top, args[i + 1])
     del args[i:i + 2]
-file = args[0] if args else str(ROOT / "bench/out/py/boltjson.pyd")
+file = args[0] if args else str(ROOT / "bench/out/py/boltjson/boltjson.pyd")
 objdump = next((ROOT / "bench/tools/llvm").glob("*/bin/llvm-objdump.exe"))
 text = subprocess.run([str(objdump), "-d", "--no-show-raw-insn", "--demangle", file], capture_output=True, text=True,
                       encoding="utf-8", errors="replace").stdout

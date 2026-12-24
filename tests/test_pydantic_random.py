@@ -10,13 +10,13 @@ import ipaddress
 import pathlib
 import random
 import re
-import sys
 import typing
 import uuid
 
 import pytest
 
 import boltjson
+from boltjson._typed import describe
 from things import ROUNDS, SEED, newer
 
 pydantic = pytest.importorskip("pydantic", minversion="2.10")
@@ -493,8 +493,7 @@ def test_unions(part):
 
 
 def is_made_here(kind):
-    boltjson.loads("5", type=int)  # This makes the module.
-    return sys.modules["boltjson.types"].describe(kind, "strict")[3]
+    return describe(kind, "strict")[3]
 
 
 def random_models(rng, count):

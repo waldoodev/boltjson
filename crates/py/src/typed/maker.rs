@@ -490,7 +490,7 @@ impl<'py, 'p> Typed<'py, 'p> {
         of.call(args, Some(&named)).map_err(user)
     }
 
-    /// Does what the `__init__` of a frozen class does. See `only_fills` in `types.py`.
+    /// Does what the `__init__` of a frozen class does. See `only_fills` in `hints.py`.
     #[inline(never)]
     fn fill(
         &self,

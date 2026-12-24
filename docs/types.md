@@ -96,7 +96,7 @@ Your error is the `__cause__` of this one. That goes for a `ValueError`, a `Type
 
 ## Pydantic
 
-If you have models of Pydantic, you can keep them:
+If you have models of Pydantic, 2.10 or newer, you can keep them:
 
 ```python
 >>> from pydantic import BaseModel, Field

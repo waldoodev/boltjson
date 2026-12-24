@@ -37,7 +37,7 @@ def finish(lines):
 
 def functions(name):
     """The instructions of each function."""
-    path = ROOT / "bench/out/py_kept" / name / "boltjson.pyd"
+    path = ROOT / "bench/out/py_kept" / name / "boltjson/boltjson.pyd"
     if not path.exists():
         sys.exit(f"there is no build with the name {name}")
     command = [str(OBJDUMP), "-d", "--no-show-raw-insn", "-M", "intel", str(path)]

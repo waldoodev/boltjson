@@ -1,6 +1,6 @@
 """Builds the package for other versions of Python and runs all tests with them.
 
-Usage: python -I tools/pythons.py [3.13 3.14t ...] [--checked] [--only-tests] [-k WHAT]
+Usage: python -I tools/pythons.py [3.13 3.14t ...] [--checked] [--only-builds | --only-tests] [-k WHAT]
 
 The versions come from tools/get_pythons.py, and the builds end up in bench/out/py_VERSION. Those that are `--checked`
 stop at each overflow, and they end up in bench/out/py_checked_VERSION.
@@ -22,6 +22,7 @@ PACKAGES = ["pytest", "orjson", "msgspec", "jiter", "numpy", "pytz", "python-dat
 parser = argparse.ArgumentParser()
 parser.add_argument("versions", nargs="*", default=["3.10", "3.11", "3.13", "3.14", "3.15"])
 parser.add_argument("--checked", action="store_true")
+parser.add_argument("--only-builds", action="store_true")
 parser.add_argument("--only-tests", action="store_true")
 parser.add_argument("-k", default="")
 args = parser.parse_args()
@@ -63,8 +64,9 @@ def build(version):
     if code:
         return text[-3000:]
     place = ROOT / "bench/out" / f"py_{KIND}{version}"
-    place.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(target / TARGET / "release/boltjson.dll", place / "boltjson.pyd")
+    shutil.rmtree(place, ignore_errors=True)
+    shutil.copytree(ROOT / "python/boltjson", place / "boltjson")
+    shutil.copyfile(target / TARGET / "release/boltjson.dll", place / "boltjson/boltjson.pyd")
 
 
 def test(version):
@@ -80,6 +82,8 @@ def work(version):
     failure = None if args.only_tests else build(version)
     if failure:
         return version, f"does not build\n{failure}"
+    if args.only_builds:
+        return version, f"built ({time.time() - start:.0f} s)"
     code, text = test(version)
     lines = text.strip().splitlines()
     result = f"{lines[-1] if lines else code}   ({time.time() - start:.0f} s)"

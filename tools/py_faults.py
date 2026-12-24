@@ -5,7 +5,6 @@ Usage: python -I tools/py_faults.py [loads:FILE|dumps:FILE ...]
 import ctypes
 import importlib
 import json
-import statistics
 import sys
 import time
 from pathlib import Path
