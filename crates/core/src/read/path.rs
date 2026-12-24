@@ -26,13 +26,48 @@ pub struct Found<'t> {
     pub around: usize,
 }
 
+/// A list or an object that has not ended yet.
+enum Open {
+    /// Where the name of the last member is, with its quotes.
+    Object(Range<usize>),
+    List(usize),
+}
+
+impl Open {
+    /// The step to the last value in it.
+    fn step<'t>(&self, text: &'t str) -> Option<Step<'t>> {
+        let name = match self {
+            Open::List(count) => return Some(Step::Item(*count)),
+            Open::Object(name) => name.clone(),
+        };
+        let raw = text.get(name)?;
+        let plain = raw.get(1..raw.len().checked_sub(1)?)?;
+        Some(Step::Name(match plain.contains('\\') {
+            true => Cow::Owned(crate::from_str::<String>(raw).ok()?),
+            false => Cow::Borrowed(plain),
+        }))
+    }
+}
+
 /// Finds the value that starts or ends at this place. The text has to be valid JSON.
 pub fn path(text: &str, place: usize) -> Option<Found<'_>> {
-    enum Open {
-        /// Where the name of the last member is, with its quotes.
-        Object(Range<usize>),
-        List(usize),
-    }
+    find(text, |part, _| part.start == place || part.end == place)
+}
+
+/// Finds the value at the end of this way, or only the bracket at its start. If there are several
+/// members with the same name, this is about the first one.
+pub fn follow(text: &str, way: &[Step<'_>]) -> Option<Range<usize>> {
+    let is_it = |open: &[(usize, Open)]| {
+        let mut steps = open.iter().zip(way);
+        open.len() == way.len()
+            && steps.all(|((_, open), step)| open.step(text).as_ref() == Some(step))
+    };
+    find(text, |_, open| is_it(open)).map(|found| found.part)
+}
+
+/// Goes through all values, and stops at the first one that is right. Lists and objects come twice:
+/// first only with their start, and then as a whole.
+fn find(text: &str, is_it: impl Fn(&Range<usize>, &[(usize, Open)]) -> bool) -> Option<Found<'_>> {
     let bytes = text.as_bytes();
     // All lists and objects that have not ended yet, and where they start.
     let mut open: Vec<(usize, Open)> = Vec::new();
@@ -51,7 +86,8 @@ pub fn path(text: &str, place: usize) -> Option<Found<'_>> {
                 continue;
             }
             b'[' | b'{' => {
-                if start == place {
+                // Nobody knows yet where it ends.
+                if is_it(&(start..start), &open) {
                     break start..at;
                 }
                 is_name = first == b'{';
@@ -80,24 +116,13 @@ pub fn path(text: &str, place: usize) -> Option<Found<'_>> {
                 start..at
             }
         };
-        if part.start == place || part.end == place {
+        if is_it(&part, &open) {
             break part;
         }
     };
-    let step = |(_, open): &(usize, Open)| match open {
-        Open::List(count) => Some(Step::Item(*count)),
-        Open::Object(name) => {
-            let raw = text.get(name.clone())?;
-            let plain = raw.get(1..raw.len().checked_sub(1)?)?;
-            let name = match plain.contains('\\') {
-                true => Cow::Owned(crate::from_str::<String>(raw).ok()?),
-                false => Cow::Borrowed(plain),
-            };
-            Some(Step::Name(name))
-        }
-    };
     let around = open.last().map_or(0, |(start, _)| *start);
-    Some(Found { way: open.iter().map(step).collect::<Option<_>>()?, part, around })
+    let way = open.iter().map(|(_, open)| open.step(text)).collect::<Option<_>>()?;
+    Some(Found { way, part, around })
 }
 
 #[cfg(test)]
@@ -143,6 +168,22 @@ mod tests {
             ]
             .map(|(way, part)| (way.to_owned(), part))
         );
+    }
+
+    #[test]
+    fn each_way_leads_back() {
+        let text = r#" {"a": [1, {"b\"\u00e9": null}, []], "c": {"a": 5}, "a": 1} "#;
+        for place in 0..text.len() {
+            let Some(found) = path(text, place) else { continue };
+            let part = follow(text, &found.way).unwrap();
+            // For lists and objects, it can be the other bracket. And the second `a` is another one.
+            let is_second = text[found.part.clone()] == *"1" && found.way.len() == 1;
+            assert!(is_second || part.start == found.part.start, "{place}: {found:?}, {part:?}");
+        }
+        assert_eq!(follow(text, &[]), Some(1..2));
+        assert_eq!(follow(text, &[Step::Name("c".into()), Step::Name("b".into())]), None);
+        assert_eq!(follow(text, &[Step::Item(0)]), None);
+        assert_eq!(follow(text, &[Step::Name("a".into()), Step::Item(3)]), None);
     }
 
     #[test]

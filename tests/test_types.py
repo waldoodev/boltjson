@@ -433,6 +433,40 @@ def test_code_of_the_user_runs(make):
             boltjson.loads(text, type=kind)
 
 
+def test_parameters_that_are_no_fields():
+    """If somebody has written the `__init__` of a dataclass, its parameters can have other names and types."""
+    kind = typing.TypeVar("kind")
+
+    @dataclasses.dataclass(init=False)
+    class Span:
+        days: int
+
+        def __init__(self, start: datetime.date, end: datetime.date, *, weeks: bool = False):
+            self.days = (end - start).days // (7 if weeks else 1)
+
+    @dataclasses.dataclass
+    class Day(typing.Generic[kind]):
+        when: datetime.date
+        note: str = ""
+
+        def __init__(self, when: str, note="", more: list[kind] = ()):
+            self.when, self.note = datetime.date.fromisoformat(when), note + "".join(map(repr, more))
+
+    @dataclasses.dataclass
+    class Child(Day[int]):
+        pass
+
+    dates = '"start": "2026-12-01", "end": "2026-12-24"'
+    result = boltjson.loads(f'[{{{dates}}}, {{{dates}, "weeks": true}}, {{{dates}, "days": 5}}]', type=list[Span])
+    assert [one.days for one in result] == [23, 3, 23]
+    for text, repair in [('{"when": "2026-12-24", "note": "a", "more": [1.0, 2.5]}', False), ('{"When": "2026-12-24", "note": "a", "more": ["1", "2.5"]}', True)]:
+        assert boltjson.loads(text, type=Day[float], repair=repair) == Day("2026-12-24", "a", [1.0, 2.5])
+    with pytest.raises(boltjson.ValidationError, match=re.escape("note should be a str, but this is 5")):
+        boltjson.loads('{"when": "2026-12-24", "note": 5}', type=Day[int])
+    # This one is written by `dataclasses` again.
+    assert boltjson.loads('{"when": "2026-12-24", "note": "a", "more": [1]}', type=Child) == Child(datetime.date(2026, 12, 24), "a")
+
+
 def test_frozen_classes():
     calls = []
 
@@ -633,10 +667,10 @@ class Pairs(enum.Enum):
 
 @pytest.mark.parametrize("kind, message", [
     (bytes, "boltjson cannot read the type bytes"), (list[complex], "boltjson cannot read the type complex"), (5, "boltjson cannot read the type 5"),
-    (Loose, "boltjson cannot read the type Loose"), (Untyped, "boltjson cannot read the type Untyped"), (type, "boltjson cannot read the type type"),
+    (Loose, "boltjson cannot read the type Loose"), (Untyped, "boltjson cannot read the type Untyped, because its __init__ does not say what `a` is"), (type, "boltjson cannot read the type type"),
     (typing.Callable[[int], int], "boltjson cannot read the type typing.Callable[[int], int]"), (datetime.timedelta, "boltjson cannot read the type timedelta"),
     (Album, "Photo.data: boltjson cannot read the type bytes"), (list[Album] | None, "Photo.data: boltjson cannot read the type bytes"),
-    (Strange, "boltjson cannot read the type Strange, because its __init__ needs `other`, and that is no field of it"),
+    (Strange, "boltjson cannot read the type Strange, because its __init__ does not say what `other` is"),
     (Pairs, "boltjson cannot read the type Pairs, because its values are no JSON"),
     (list[int] | set[int], "boltjson cannot read the type list[int] | set[int], because nobody can tell which kind of list is meant"),
     (dict[str, int] | dict[str, str], "boltjson cannot read the type dict[str, int] | dict[str, str], because nobody can tell which kind of dict is meant"),

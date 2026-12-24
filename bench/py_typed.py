@@ -2,7 +2,7 @@
 
 Usage: python -I bench/py_typed.py [CASE:STYLE ...] [--rounds N] [--ms N] [--only NAME,NAME] [--python 3.15] [--save FILE]
 
-STYLE is plain (dataclasses), slots, frozen or dict (TypedDict). msgspec-struct always uses its own classes.
+STYLE is plain (dataclasses), slots, frozen, dict (TypedDict) or model (pydantic). msgspec-struct always uses its own classes.
 """
 import json
 import os
@@ -16,16 +16,27 @@ import contenders  # noqa: E402
 import machine  # noqa: E402
 import models  # noqa: E402
 
-ALL = ["boltjson", "fastsimdjson", "ssrjson", "msgspec", "msgspec-struct"]
+ALL = ["boltjson", "fastsimdjson", "ssrjson", "msgspec", "msgspec-struct", "pydantic"]
+# For models of pydantic. The last one reads the JSON first and then makes the model of the dicts, as many programs do.
+MODELS = ["boltjson", "pydantic", "orjson+pydantic"]
 
 
 def reader(who, case, style):
     """Returns the document and how to read it."""
+    if "pydantic" in who or style == "model":
+        sys.path.append(str(ROOT / "bench/rivals/py_more/pydantic"))
     file, kind = models.model(case, "struct" if who == "msgspec-struct" else style)
     text = (ROOT / "bench/data" / f"{file}.json").read_bytes()
     if who.startswith("msgspec"):
         import msgspec
         return text, msgspec.json.Decoder(kind).decode
+    if who.endswith("pydantic"):
+        import pydantic
+        adapter = pydantic.TypeAdapter(kind)
+        if who == "pydantic":
+            return text, adapter.validate_json
+        loads = contenders.get(who.split("+")[0])[0]
+        return text, lambda data: adapter.validate_python(loads(data))
     if who == "untyped":
         # Not into classes at all.
         return text, contenders.get("boltjson")[0]
@@ -71,7 +82,7 @@ def main():
     jobs = jobs or [(case, "plain") for case in models.CASES]
     saved = {}
     for case, style in jobs:
-        field = only or ALL
+        field = only or (MODELS if style == "model" else ALL)
         results = {who: [] for who in field}
         for i in range(rounds):
             for who in field[i % len(field):] + field[:i % len(field)]:

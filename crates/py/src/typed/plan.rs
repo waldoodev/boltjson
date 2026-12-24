@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use boltjson::__open::hash;
 use pyo3::exceptions::{PyMemoryError, PyTypeError};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyList, PyModule, PyString, PyTuple};
@@ -40,6 +41,12 @@ impl Want {
     pub const LEFT_OUT: u16 = 1 << 9;
     /// The name of this member is in another style than the one in the class.
     pub const LOOSE: u16 = 1 << 10;
+    /// It can be a list, or an object.
+    pub const LIST: u16 = 1 << 11;
+    pub const OBJECT: u16 = 1 << 12;
+    /// Somebody has to look at such a list or object before it is read.
+    pub const LIST_FIRST: u16 = 1 << 13;
+    pub const OBJECT_FIRST: u16 = 1 << 14;
 
     pub const NOBODY: Want = Want { node: u32::MAX, slot: 0, ways: Want::UNUSED };
 
@@ -51,6 +58,17 @@ impl Want {
     #[inline(always)]
     pub fn slot(self) -> usize {
         self.slot as usize
+    }
+
+    /// The same, but nobody wants it. It still is known what it is about.
+    pub fn unused(self) -> Want {
+        Want { ways: Want::UNUSED, ..self }
+    }
+
+    /// Is this about nothing at all?
+    #[inline(always)]
+    pub fn is_nobody(self) -> bool {
+        self.node == u32::MAX
     }
 }
 
@@ -94,6 +112,12 @@ pub(crate) enum List {
         needed: usize,
         class: Option<Py<PyAny>>,
     },
+    /// Somebody else reads this list. The function gets its text. There is one item for all of them
+    /// or one for each, and they are only here to find names in another style.
+    Raw {
+        read: Py<PyAny>,
+        items: Box<[Want]>,
+    },
 }
 
 pub(crate) enum Object {
@@ -119,6 +143,19 @@ pub(crate) enum Object {
     },
     /// The members tell which class this is.
     Several(Several),
+    /// The same as for a list. If it takes any name, `other` is what the members with all other
+    /// names are.
+    Raw {
+        read: Py<PyAny>,
+        members: Names,
+        other: Option<Want>,
+    },
+    /// This becomes a dict where the members that are known have a type. The function gets it.
+    Open {
+        members: Names,
+        other: Want,
+        then: Option<Py<PyAny>>,
+    },
 }
 
 /// The classes that an object can be for.
@@ -139,8 +176,9 @@ pub(crate) struct Choice {
     pub want: Want,
     /// The names of its members. The slot is the number of the member.
     pub members: Names,
-    /// Which kinds of values each of them takes, one bit for each kind.
-    pub kinds: Box<[u8]>,
+    /// Which kinds of values each of them takes, one bit for each kind. The second ones are those
+    /// that something can be made of with `repair=True`.
+    pub kinds: Box<[(u8, u8)]>,
     /// One bit for each member that has to be there. With `repair=True`, only those of the second
     /// ones are really needed.
     pub needed: Box<[u64]>,
@@ -155,13 +193,13 @@ impl Several {
         mode: Mode,
         want: &impl Fn(usize) -> Want,
     ) -> PyResult<Self> {
-        type Members = Vec<(String, u8)>;
+        type Members = Vec<(String, u8, u8)>;
         type Choices = Vec<(usize, Members, Vec<String>, Vec<(String, Vec<String>)>, Vec<String>)>;
         type Tag = (String, Vec<(String, usize)>);
         let choices = several.get_item(1)?.extract::<Choices>()?;
         let words = choices.iter().map(|choice| choice.1.len().div_ceil(64)).max().unwrap_or(0);
         let choice = |(node, members, needed, values, at_least): (usize, Members, _, Vec<_>, _)| {
-            let place = |name: &String| members.iter().position(|(member, _)| member == name);
+            let place = |name: &String| members.iter().position(|(member, ..)| member == name);
             let bits = |names: Vec<String>| {
                 let mut bits = vec![0; words];
                 for slot in names.iter().filter_map(place) {
@@ -172,9 +210,10 @@ impl Several {
             let values =
                 values.into_iter().filter_map(|(name, texts)| Some((place(&name)?, texts)));
             let (values, needed, at_least) = (values.collect(), bits(needed), bits(at_least));
-            let kinds = members.iter().map(|(_, kinds)| *kinds).collect();
-            let slot = |(i, (name, _))| (name, Want { slot: i as u16, ..want(node) });
-            let members = Names::new(members.into_iter().enumerate().map(slot).collect(), mode)?;
+            let kinds = members.iter().map(|(_, fit, possible)| (*fit, *possible)).collect();
+            let names = members.into_iter().map(|(name, ..)| name).enumerate();
+            let slot = |(i, name)| (name, Want { slot: i as u16, ..want(node) });
+            let members = Names::new(names.map(slot).collect(), mode)?;
             PyResult::Ok(Choice { want: want(node), members, kinds, needed, at_least, values })
         };
         let tag = several.get_item(3)?.extract::<Option<Tag>>()?.map(|(name, values)| {
@@ -292,6 +331,16 @@ impl Names {
         Ok(Names { all: all.collect(), table, plain: plain.transpose()? })
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// How many there are.
+    #[inline(always)]
+    pub fn count(&self) -> usize {
+        self.all.len()
+    }
+
     /// All of them, in the order of the class.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.all.iter().map(|(name, _)| &**name)
@@ -348,18 +397,14 @@ impl Plan {
     #[cold]
     #[inline(never)]
     fn new(kind: &Bound<'_, PyAny>, mode: Mode) -> PyResult<Self> {
-        static DESCRIBE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
         let py = kind.py();
-        let describe = DESCRIBE.get_or_try_init(py, || {
-            let code = c_str(include_str!("types.py"))?;
-            let module = PyModule::from_code(py, &code, c"boltjson/types.py", c"boltjson.types")?;
-            PyResult::Ok(module.getattr("describe")?.unbind())
-        })?;
-        // Strings can have more JSON in them.
-        let is_loose = mode == Mode::Loose;
-        let loads = is_loose.then(|| wrap_pyfunction!(crate::read::loads, py)).transpose()?;
-        let (nodes, root, is_quiet) =
-            describe.bind(py).call1((kind, loads))?.extract::<(Bound<PyList>, usize, bool)>()?;
+        let name = match mode {
+            Mode::Strict => "strict",
+            Mode::Careful => "careful",
+            Mode::Loose => "loose",
+        };
+        let described = types(py)?.call_method1(intern!(py, "describe"), (kind, name))?;
+        let (nodes, root, is_quiet) = described.extract::<(Bound<PyList>, usize, bool)>()?;
         let first = numbers_for(nodes.len())
             .ok_or_else(|| PyMemoryError::new_err("there have been too many types"))?;
         // What can be done with each node has to be known before the others can say it.
@@ -388,6 +433,20 @@ impl Plan {
     }
 }
 
+/// The module with the code in `types.py`.
+pub(crate) fn types(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
+    static TYPES: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+    let module = TYPES.get_or_try_init(py, || {
+        let code = c_str(include_str!("types.py"))?;
+        let module = PyModule::from_code(py, &code, c"boltjson/types.py", c"boltjson.types")?;
+        module.add_function(wrap_pyfunction!(crate::read::loads, &module)?)?;
+        module.add_function(wrap_pyfunction!(crate::write::dumps, &module)?)?;
+        module.add_function(wrap_pyfunction!(super::read_loosely, &module)?)?;
+        PyResult::Ok(module.unbind())
+    })?;
+    Ok(module.bind(py))
+}
+
 /// Takes so many numbers that nobody had before. Returns the first one of them.
 fn numbers_for(count: usize) -> Option<u32> {
     let mut all = NODES.lock().ok()?;
@@ -408,6 +467,16 @@ fn ways_of(node: &Bound<'_, PyAny>) -> PyResult<u16> {
         let way = node.get_item(1 + i)?;
         if !way.is_none() {
             all |= bits_of(&way, keep)?;
+        }
+    }
+    let kinds = [(6, Want::LIST, Want::LIST_FIRST), (7, Want::OBJECT, Want::OBJECT_FIRST)];
+    for (i, fits, first) in kinds {
+        let kind = node.get_item(i)?;
+        if !kind.is_none() {
+            all |= match kind.get_item(0)?.extract::<String>()?.as_str() {
+                "raw" | "several" => fits | first,
+                _ => fits,
+            };
         }
     }
     Ok(all)
@@ -498,6 +567,10 @@ impl List {
                 let needed = get(2)?.extract()?;
                 List::Row { items: items.collect(), needed, class: optional(get(3)?) }
             }
+            "raw" => {
+                let items = get(2)?.extract::<Vec<usize>>()?.into_iter().map(want);
+                List::Raw { read: get(1)?.unbind(), items: items.collect() }
+            }
             other => return Err(PyTypeError::new_err(format!("what is `{other}`?"))),
         })
     }
@@ -535,6 +608,24 @@ impl Object {
                 needed: names(3)?,
             },
             "several" => Object::Several(Several::new(object, mode, want)?),
+            "raw" => Object::Raw {
+                read: get(1)?.unbind(),
+                members: plain(members(2)?)?,
+                other: get(3)?.extract::<Option<usize>>()?.map(want),
+            },
+            "open" => {
+                let left_out = get(3)?.extract::<Vec<String>>()?;
+                let of = |(name, node): (String, usize)| {
+                    let mut want = want(node);
+                    if left_out.contains(&name) {
+                        want.ways |= Want::LEFT_OUT;
+                    }
+                    (name, want)
+                };
+                let members = members(1)?.into_iter().map(of).collect();
+                let members = Names::new(members, mode)?;
+                Object::Open { members, other: want(0), then: optional(get(2)?) }
+            }
             "class" => {
                 let texts = get(3)?.extract::<Vec<String>>()?;
                 let defaults = get(5)?.cast_into::<PyDict>()?;
@@ -555,7 +646,7 @@ impl Object {
                 let class = get(1)?;
                 Object::Class(Class {
                     init: optional(get(7)?),
-                    new: class.getattr("__new__")?.unbind(),
+                    new: class.getattr(intern!(class.py(), "__new__"))?.unbind(),
                     only: PyTuple::new(class.py(), [&class])?.unbind(),
                     class: class.unbind(),
                     members: Names::new(wants, mode)?,

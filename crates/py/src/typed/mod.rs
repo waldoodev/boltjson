@@ -63,7 +63,7 @@ fn read_as<'py>(
     let mut spaces = Spaces::new();
     let document = Document::new(text, &mut spaces);
     let value = with_memory(&OWN, &MEMORIES, Memory::default, |memory| {
-        let mut maker = Typed::new(py, plan);
+        let mut maker = Typed::new(py, plan, text);
         let value = __open::read(&document, &mut maker, memory, plan.root);
         value.map_err(|problem| *failure = Some((problem, maker.place))).ok()
     });
@@ -73,6 +73,15 @@ fn read_as<'py>(
     }
     // The document itself is always used, so there is a value.
     value?.map(|value| value.unwrap_or_else(|| py.None().into_bound(py)))
+}
+
+/// The same for text that somebody has found inside of a string, for `types.py`.
+#[pyfunction]
+pub(crate) fn read_loosely<'py>(
+    text: &str,
+    kind: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    guarded(|| read_again(text.as_bytes(), kind))
 }
 
 /// Reads a document that does not fit. It can be broken, or its values can be written in another

@@ -207,7 +207,12 @@ def struct(kind, hints):
     return msgspec.defstruct(kind.__name__, list(hints.items()))
 
 
-STYLES = {"plain": None, "slots": with_slots, "frozen": frozen, "dict": typed_dict, "struct": struct}
+def pydantic_model(kind, hints):
+    import pydantic
+    return pydantic.create_model(kind.__name__, **{name: (hint, ...) for name, hint in hints.items()})
+
+
+STYLES = {"plain": None, "slots": with_slots, "frozen": frozen, "dict": typed_dict, "struct": struct, "model": pydantic_model}
 
 
 def model(case, style):

@@ -174,15 +174,21 @@ pub trait Maker {
     fn opens(&mut self, want: Self::Want, _is_object: bool) -> Result<Self::Want, Self::Error> {
         Ok(want)
     }
-    /// Can an object be one of several kinds?
+    /// Are there lists or objects that it has to look at before they are read? For example, an
+    /// object can be one of several kinds.
     const CHOOSES: bool = false;
     /// Is this the case here?
     #[inline(always)]
-    fn is_open(&self, _: Self::Want) -> bool {
+    fn is_open(&self, _: Self::Want, _is_object: bool) -> bool {
         false
     }
-    /// Finds out which one it is.
-    fn choose(&mut self, want: Self::Want, _: &mut dyn Ahead) -> Result<Self::Want, Self::Error> {
+    /// Finds out what is wanted of it.
+    fn choose(
+        &mut self,
+        want: Self::Want,
+        _is_object: bool,
+        _: &mut dyn Ahead,
+    ) -> Result<Self::Want, Self::Error> {
         Ok(want)
     }
     /// What is wanted of an item in a list, and if this is the same for all of them.
@@ -216,11 +222,13 @@ pub trait Maker {
     fn fails_at(&mut self, _position: usize) {}
 }
 
-/// The members of an object that has not been read yet.
+/// A list or an object that has not been read yet.
 pub trait Ahead {
-    /// Goes to the next one. Returns its name and the text of its value. There is nothing at the
-    /// end, or if the text is not JSON.
+    /// Goes to the next member of an object. Returns its name and the text of its value. There is
+    /// nothing at the end, or if the text is not JSON.
     fn member(&mut self) -> Option<(&[u8], &[u8])>;
+    /// Where all of it is in the document. There is nothing if it does not end.
+    fn whole(&mut self) -> Option<Range<usize>>;
 }
 
 /// So many values can be inside of each other.
@@ -826,15 +834,15 @@ impl Looks {
     }
 }
 
-/// Looks at the members of an object without reading them.
+/// Looks at a list or an object without reading it.
 struct LookAhead<'r, 'a, S: Simd> {
     reader: &'r mut Reader<'a, S>,
     looks: &'r mut Looks,
     /// For names with escapes.
     scratch: &'r mut Vec<u8>,
-    /// Where it goes on.
+    /// Where it starts, and where it goes on.
+    start: usize,
     at: usize,
-    is_first: bool,
 }
 
 impl<S: Simd> Ahead for LookAhead<'_, '_, S> {
@@ -842,7 +850,7 @@ impl<S: Simd> Ahead for LookAhead<'_, '_, S> {
         let text = self.reader.text();
         self.reader.go_to(self.at);
         self.reader.space();
-        if !std::mem::take(&mut self.is_first) {
+        if self.at != self.start + 1 {
             self.reader.expect(b',').ok()?;
             self.reader.space();
         }
@@ -865,6 +873,15 @@ impl<S: Simd> Ahead for LookAhead<'_, '_, S> {
             return Some((&self.scratch[..resolved.len], value));
         }
         Some((text.get(start + 1..name.after() - 1)?, value))
+    }
+
+    fn whole(&mut self) -> Option<Range<usize>> {
+        let end = match self.looks.end(self.start) {
+            Some(end) => end,
+            None => self.reader.place(self.start)?.after(),
+        };
+        self.looks.note(self.reader.text(), end - self.start);
+        Some(self.start..end)
     }
 }
 
@@ -1141,8 +1158,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     #[inline(always)]
     fn opens(&mut self, pos: usize, want: M::Want, is_object: bool) -> Option<M::Want> {
         match self.maker.opens(want, is_object) {
-            Ok(want) if M::CHOOSES && is_object && self.maker.is_open(want) => {
-                self.choose(pos, want)
+            Ok(want) if M::CHOOSES && self.maker.is_open(want, is_object) => {
+                self.choose(pos, want, is_object)
             }
             Ok(want) => Some(want),
             Err(error) => {
@@ -1152,9 +1169,9 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         }
     }
 
-    /// The object at `pos` can be one of several kinds. Finds out which one it is.
+    /// Lets the maker look at the list or object at `pos` first.
     #[inline(never)]
-    fn choose(&mut self, pos: usize, want: M::Want) -> Option<M::Want> {
+    fn choose(&mut self, pos: usize, want: M::Want, is_object: bool) -> Option<M::Want> {
         self.reader.simd().vectorize(
             #[inline(always)]
             || {
@@ -1162,10 +1179,10 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                     reader: &mut self.reader,
                     looks: &mut self.looks,
                     scratch: &mut self.memory.scratch,
+                    start: pos,
                     at: pos + 1,
-                    is_first: true,
                 };
-                let choice = self.maker.choose(want, &mut ahead);
+                let choice = self.maker.choose(want, is_object, &mut ahead);
                 self.reader.go_to(pos);
                 Some(ok!(self, choice))
             },

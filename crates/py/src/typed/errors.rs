@@ -2,7 +2,8 @@
 
 use std::fmt::Write;
 
-use boltjson::__open::{Found, Step, mistake, path};
+use boltjson::__open::{Found, Step, follow, mistake, path};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -10,7 +11,7 @@ use crate::errors::{JSONDecodeError, at_place};
 use crate::read;
 use crate::typed::Failure;
 use crate::typed::maker::{Problem, is_about_value};
-use crate::typed::plan::{Object, Plan};
+use crate::typed::plan::{Object, Plan, types};
 
 pyo3::create_exception!(
     boltjson,
@@ -84,10 +85,32 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
             let says = &plan.node(want).says;
             format!("the name {} in {} should be {says}", Short(&name), Place(&way))
         }
+        Problem::User(error) if error.value(py).hasattr(intern!(py, "errors")).unwrap_or(false) => {
+            // This comes from pydantic, and that knows more about it.
+            let of = (&text[part.clone()], error.value(py));
+            let found = types(py).and_then(|types| types.call_method1(intern!(py, "explain"), of));
+            type Explained = (Vec<String>, Vec<Option<usize>>, String);
+            let message = match found.and_then(|found| found.extract::<Explained>()) {
+                Ok((names, items, reason)) => {
+                    way.extend(names.into_iter().zip(items).map(|(name, item)| match item {
+                        Some(item) => Step::Item(item),
+                        None => Step::Name(name.into()),
+                    }));
+                    part = follow(text, &way).unwrap_or(part);
+                    match reason.is_empty() {
+                        true => format!("{} is missing", Place(&way)),
+                        false => format!("{}: {reason}", Place(&way)),
+                    }
+                }
+                Err(_) => format!("{}: {}", Place(&way), error.value(py)),
+            };
+            cause = Some(error);
+            message
+        }
         Problem::User(error) => {
             // If this was JSON inside of a string, then the place in there is of no use here.
             let value = error.value(py);
-            let reason = value.getattr_opt("msg").ok().flatten();
+            let reason = value.getattr_opt(intern!(py, "msg")).ok().flatten();
             let reason = reason.filter(|_| error.is_instance_of::<ValidationError>(py));
             let message = format!("{}: {}", Place(&way), reason.as_ref().unwrap_or(value));
             cause = Some(error);
@@ -97,7 +120,7 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
     };
     let place = text[..part.start].chars().count();
     let new = ValidationError::new_err((message, text.to_owned(), place));
-    let add_way = || new.value(py).setattr("path", way_of(py, &way)?);
+    let add_way = || new.value(py).setattr(intern!(py, "path"), way_of(py, &way)?);
     if let Err(error) = add_way() {
         return error;
     }

@@ -183,6 +183,91 @@ def test_values_that_fit_never_change():
             assert difference(result, (value, *right) if after else (*right, value)) is None
 
 
+@dataclasses.dataclass
+class Total:
+    """Nothing has to be there, so any object would be fine."""
+    number: str | None = None
+    total: float | None = None
+
+
+@dataclasses.dataclass(init=False)
+class OwnTotal:
+    """The same, but only calling the class can make one."""
+    number: str | None
+    total: float | None
+
+    def __new__(cls, number=None, total=None):
+        self = super().__new__(cls)
+        self.number, self.total = number, total
+        return self
+
+    def __init__(self, number: str | None = None, total: float | None = None):
+        pass
+
+
+class NamedTotal(typing.NamedTuple):
+    number: str | None = None
+    total: float | None = None
+
+
+class DictTotal(newer.TypedDict, total=False):
+    number: str | None
+    total: float | None
+
+
+@pytest.mark.parametrize("kind", [Total, OwnTotal, NamedTotal, DictTotal])
+def test_nothing_in_an_object_is_known(kind):
+    """Maybe there is another one in it, and that is the right one."""
+    def make(**members):
+        return members if kind is DictTotal else kind(**members)
+
+    for text, right in [
+        ('{"invoice": {"number": "A1", "total": 5}}', make(number="A1", total=5.0)), ('{"invoice": {"Number": "A1", "total": "5"}}', make(number="A1", total=5.0)),
+        ('{"result": {"invoice": {"total": 5}}}', make(total=5.0)), ('{"other": {"x": 5}}', make()), ('{"other": 5}', make()), ("{}", make()), ('{"number": 5}', make(number="5")), ('{"TOTAL": 5}', make(total=5.0)),
+    ]:
+        first = boltjson.loads(text, type=kind, repair=True)
+        assert difference(first, right) is None, text
+        # Many of them in a row are read in a faster way.
+        many = f'[{", ".join(["{}", *[text] * 9, *["{}"] * 3])}]'
+        assert difference(boltjson.loads(many, type=list[kind], repair=True), [make(), *[right] * 9, *[make()] * 3]) is None, text
+    # Without `repair=True`, members that nobody knows are left out.
+    assert boltjson.loads('{"invoice": {"number": "A1"}}', type=kind) == ({} if kind is DictTotal else kind())
+
+
+def test_the_class_that_knows_more():
+    @dataclasses.dataclass
+    class First:
+        text: str = ""
+        first_size: int = 0
+
+    @dataclasses.dataclass
+    class Second:
+        text: str = ""
+        second_size: int = 0
+
+    @dataclasses.dataclass
+    class Fine:
+        status: str
+        data: dict
+
+    @dataclasses.dataclass
+    class Broken:
+        status: str
+        data: None
+        error: str
+
+    for text, kind, value in [
+        # All that `First` knows is exactly right, but it does not know the size. That must not get lost.
+        ('{"text": "x", "secondSize": 1}', First | Second, Second("x", 1)), ('{"text": "x", "second_size": "1"}', First | Second, Second("x", 1)), ('{"text": "x", "firstSize": 1}', Second | First, First("x", 1)),
+        ('{"text": "x", "second_size": 1}', First | Second, Second("x", 1)), ('{"text": 5, "SecondSize": "1"}', First | Second, Second("5", 1)),
+        # Here, the class that knows more is not possible.
+        ('{"status": "ok", "data": {"a": 1}, "error": null}', Fine | Broken, Fine("ok", {"a": 1})), ('{"status": "no", "data": null, "error": "x"}', Fine | Broken, Broken("no", None, "x")),
+        ('{"Status": "ok", "data": {"a": 1}, "error": null}', Fine | Broken, Fine("ok", {"a": 1})),
+    ]:
+        for kind, text, value in [(kind, text, value), (list[kind], f"[{text}, {text}]", [value] * 2), (dict[str, kind], f'{{"a": {text}}}', {"a": value})]:
+            assert difference(boltjson.loads(text, type=kind, repair=True), value) is None, text
+
+
 def test_names_that_are_nearly_the_same():
     @dataclasses.dataclass
     class Both:
@@ -233,8 +318,10 @@ def test_types_inside_of_themselves():
 
 def scramble(value, rng):
     """Writes a value like a careless language model does. What it means stays the same."""
-    if dataclasses.is_dataclass(value):
-        members = [(field.name, getattr(value, field.name)) for field in dataclasses.fields(value)]
+    # Models of pydantic come here as well.
+    fields = getattr(value, "__pydantic_fields__", None) or getattr(value, "__dataclass_fields__", None)
+    if fields:
+        members = [(name, getattr(value, name)) for name in fields]
         rng.shuffle(members)
         parts = []
         for name, inside in members:

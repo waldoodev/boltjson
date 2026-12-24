@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
+use std::ops::Range;
 
 use boltjson::__open::{Ahead, Maker, Wide, mistake};
 use boltjson::{Error, ErrorKind};
@@ -11,8 +12,8 @@ use pyo3::exceptions::{PyArithmeticError, PyTypeError, PyUnicodeDecodeError, PyV
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyNone, PyNotImplemented, PySet, PyString,
-    PyTuple,
+    PyBool, PyBytes, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyNone, PyNotImplemented, PySet,
+    PyString, PyTuple,
 };
 
 use crate::memory::Pause;
@@ -25,6 +26,9 @@ use crate::typed::times;
 pub(crate) struct Typed<'py, 'p> {
     py: Python<'py>,
     plan: &'p Plan,
+    text: &'p [u8],
+    /// Where the last list or object is in the text that somebody else reads.
+    raw: Range<usize>,
     pause: Pause<'py>,
     /// Where it went wrong.
     pub place: usize,
@@ -162,10 +166,10 @@ impl Problem {
 }
 
 impl<'py, 'p> Typed<'py, 'p> {
-    pub fn new(py: Python<'py>, plan: &'p Plan) -> Self {
+    pub fn new(py: Python<'py>, plan: &'p Plan, text: &'p [u8]) -> Self {
         // Whatever the user's code does with the garbage collector has to stay as it is.
         let pause = if plan.is_quiet { Pause::new(py) } else { Pause::never(py) };
-        Typed { py, plan, pause, place: 0 }
+        Typed { py, plan, text, raw: 0..0, pause, place: 0 }
     }
 
     /// A value that does not just stay as it is.
@@ -257,11 +261,16 @@ impl<'py, 'p> Typed<'py, 'p> {
 
     /// Makes an object of a class.
     #[inline(always)]
-    fn object_of(&mut self, class: &Class, mut members: Members<'py>) -> Result<Value<'py>> {
+    fn object_of(
+        &mut self,
+        class: &Class,
+        mut members: Members<'py>,
+        want: Want,
+    ) -> Result<Value<'py>> {
         let py = self.py;
         if members.all().iter().any(|value| value.is_none()) {
             // Most objects have all of their members.
-            if let Some(object) = self.fill_up(class, &mut members)? {
+            if let Some(object) = self.fill_up(class, &mut members, want)? {
                 return Ok(Some(object));
             }
         }
@@ -345,7 +354,12 @@ impl<'py, 'p> Typed<'py, 'p> {
         &self,
         class: &Class,
         members: &mut Members<'py>,
+        want: Want,
     ) -> Result<Option<Bound<'py, PyAny>>> {
+        if self.plan.mode == Mode::Careful && members.all().iter().all(|value| value.is_none()) {
+            // It could be that the right object is inside of this one.
+            return unfit(want);
+        }
         let mut is_unusual = false;
         for (i, value) in members.all_mut().iter_mut().enumerate() {
             if value.is_none() {
@@ -397,12 +411,118 @@ impl<'py, 'p> Typed<'py, 'p> {
         Ok(())
     }
 
+    /// Lets somebody else read the list or the object that has just ended.
+    #[inline(never)]
+    fn read_raw(&self, read: &Py<PyAny>) -> Result<Value<'py>> {
+        let text = self.text.get(self.raw.clone()).unwrap_or_default();
+        call(read.bind(self.py), PyBytes::new(self.py, text)).map(Some)
+    }
+
+    /// Everything that is going to be in this dict is there.
+    #[inline(always)]
+    fn finish_dict(&self, dict: Bound<'py, PyDict>, want: Want) -> Result<Value<'py>> {
+        match &self.plan.node(want).object {
+            Object::Dict { name: None, then: None, .. } => Ok(Some(dict.into_any())),
+            // Only names that it knows are in there, so none of them is missing.
+            Object::TypedDict { members, .. } if dict.len() == members.count() => {
+                Ok(Some(dict.into_any()))
+            }
+            _ => self.finish_other(dict, want),
+        }
+    }
+
+    /// The same for everything that needs more work.
+    #[inline(never)]
+    fn finish_other(&self, dict: Bound<'py, PyDict>, want: Want) -> Result<Value<'py>> {
+        let py = self.py;
+        let is_missing = |name: &&Py<PyString>| !dict.contains(name).unwrap_or(true);
+        match &self.plan.node(want).object {
+            Object::Dict { name, then, .. } => {
+                let dict = match name {
+                    Some(name) => self.renamed(&dict, *name)?,
+                    None => dict,
+                };
+                match then {
+                    Some(then) => call(then.bind(py), dict).map(Some),
+                    None => Ok(Some(dict.into_any())),
+                }
+            }
+            Object::Open { then: Some(then), .. } => call(then.bind(py), dict).map(Some),
+            Object::Open { then: None, .. } => Ok(Some(dict.into_any())),
+            Object::TypedDict { .. } | Object::Named { .. }
+                if self.plan.mode == Mode::Careful && dict.is_empty() =>
+            {
+                // It could be that the right object is inside of this one.
+                unfit(want)
+            }
+            Object::TypedDict { needed, .. } => match needed.iter().find(is_missing) {
+                Some(name) => Err(Problem::Missing(name.clone_ref(py)).into()),
+                None => Ok(Some(dict.into_any())),
+            },
+            Object::Named { class, needed, .. } => {
+                class.bind(py).call((), Some(&dict)).map(Some).map_err(|error| {
+                    match needed.iter().find(is_missing) {
+                        Some(name) if error.is_instance_of::<PyTypeError>(py) => {
+                            Problem::Missing(name.clone_ref(py)).into()
+                        }
+                        _ => user(error),
+                    }
+                })
+            }
+            _ => unfit(want),
+        }
+    }
+
+    /// Nothing was made of this object, because somebody else reads it.
+    #[inline(never)]
+    fn finish_raw(&self, want: Want) -> Result<Value<'py>> {
+        match &self.plan.node(want).object {
+            Object::Raw { read, .. } => self.read_raw(read),
+            _ => unfit(want),
+        }
+    }
+
+    /// The same as `member`, but nobody uses this object, or somebody else reads it. There still can
+    /// be a name in another style in it, and nobody else would notice that.
+    #[cold]
+    #[inline(never)]
+    fn unused_member(&self, object: Want, name: &[u8]) -> Result<Option<Want>> {
+        let (members, other) = match &self.plan.node(object).object {
+            Object::Raw { members, other, .. } => (members, *other),
+            Object::Open { members, .. } => (members, None),
+            Object::Dict { value, .. } => return Ok(Some(value.unused())),
+            _ => return Ok(None),
+        };
+        match members.find(name) {
+            Some(member) if member.has(Want::LOOSE) && self.plan.mode == Mode::Careful => {
+                unfit(object)
+            }
+            member => Ok(member.or(other).map(Want::unused)),
+        }
+    }
+
+    /// The same for the items of a list.
+    #[cold]
+    #[inline(never)]
+    fn unused_item(&self, list: Want, index: usize) -> Want {
+        let item = match &self.plan.node(list).list {
+            List::Usual(item, _) => Some(item),
+            List::Raw { items, .. } | List::Row { items, .. } => {
+                items.get(index).or(items.first().filter(|_| items.len() == 1))
+            }
+            _ => None,
+        };
+        item.map_or(Want::NOBODY, |item| item.unused())
+    }
+
     /// Finds out which class an object is for.
     fn class_of(&self, several: &Several, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
         let (choices, words) = (&several.choices, several.words);
-        // Which members are there, and is everything about them exactly as it should be?
+        // Which members are there, is everything about them exactly as it should be, and if not, is
+        // it possible at all?
         let mut seen = vec![0_u64; words * choices.len()];
-        let mut is_exact = vec![true; choices.len()];
+        let (mut is_exact, mut is_possible) =
+            (vec![true; choices.len()], vec![true; choices.len()]);
         let (mut count, mut kinds, mut first) = (0, 0, None);
         while let Some((name, value)) = ahead.member() {
             let value = without_escapes(value);
@@ -425,8 +545,10 @@ impl<'py, 'p> Typed<'py, 'p> {
                 seen[i * words + slot / 64] |= 1 << (slot % 64);
                 let is_one =
                     |texts: &Vec<String>| texts.iter().any(|text| text.as_bytes() == &*value);
+                let (fit, possible) = choice.kinds[slot];
+                is_possible[i] &= possible & kind != 0;
                 is_exact[i] &= !member.has(Want::LOOSE)
-                    && choice.kinds[slot] & kind != 0
+                    && fit & kind != 0
                     && choice.values.iter().all(|(at, texts)| *at != slot || is_one(texts));
             }
         }
@@ -449,8 +571,10 @@ impl<'py, 'p> Typed<'py, 'p> {
                 |needed: &[u64]| seen.iter().zip(needed).all(|(seen, bits)| seen & bits == *bits);
             let count = seen.iter().map(|word| word.count_ones()).sum::<u32>();
             let is_exact = is_exact[i] && has(&choice.needed);
-            if is_exact || self.plan.mode == Mode::Loose && has(&choice.at_least) {
-                let rank = (is_exact, count, Reverse(choice.kinds.len()));
+            // A class that needs nothing is fine with any object, but this one has nothing for it.
+            let is_empty = count == 0 && around.is_some();
+            if !is_empty && (is_exact || self.plan.mode == Mode::Loose && has(&choice.at_least)) {
+                let rank = (is_possible[i], count, is_exact, Reverse(choice.kinds.len()));
                 if best.is_none_or(|(best, _)| rank > best) {
                     best = Some((rank, choice.want));
                 }
@@ -461,6 +585,13 @@ impl<'py, 'p> Typed<'py, 'p> {
                 closest.1 = None;
             }
         }
+        if self.plan.mode == Mode::Careful
+            && let Some(((_, count, ..), _)) = best
+            && count < closest.0
+        {
+            // Another class knows more of the members, but not all about them is as it should be.
+            return unfit(want);
+        }
         let only = match &**choices {
             [only] if !wants_list => Some(only.want),
             _ => None,
@@ -468,7 +599,7 @@ impl<'py, 'p> Typed<'py, 'p> {
         let dict = several.other.map(|(want, _)| want);
         let is_dict = several.other.is_some_and(|(_, takes)| kinds & !takes == 0);
         let best = match best {
-            Some(((false, ..), _)) if is_dict => dict,
+            Some(((_, _, false, _), _)) if is_dict => dict,
             best => best.map(|(_, want)| want),
         };
         let found = best.or(around).or(dict).or(closest.1).or(only);
@@ -701,6 +832,7 @@ impl<'py> Maker for Typed<'py, '_> {
                     _ => unfit(want),
                 };
             }
+            List::Raw { read, .. } => return self.read_raw(read),
             List::Never => return unfit(want),
         }))
     }
@@ -757,6 +889,7 @@ impl<'py> Maker for Typed<'py, '_> {
         }
         Ok(match &self.plan.node(want).object {
             Object::Class(class) => Unfinished::Members(Members::new(class.names.len())),
+            Object::Raw { .. } => Unfinished::Nothing,
             _ => Unfinished::Dict(PyDict::new(self.py)),
         })
     }
@@ -806,49 +939,14 @@ impl<'py> Maker for Typed<'py, '_> {
 
     #[inline(always)]
     fn finish(&mut self, object: Unfinished<'py>, want: Want) -> Result<Value<'py>> {
-        let py = self.py;
-        let dict = match object {
-            Unfinished::Nothing => return Ok(None),
-            Unfinished::Dict(dict) => dict,
-            Unfinished::Members(members) => {
-                let Object::Class(class) = &self.plan.node(want).object else {
-                    return unfit(want);
-                };
-                return self.object_of(class, members);
-            }
-        };
-        match &self.plan.node(want).object {
-            Object::Dict { name: None, then: None, .. } => Ok(Some(dict.into_any())),
-            Object::Dict { name, then, .. } => {
-                let dict = match name {
-                    Some(name) => self.renamed(&dict, *name)?,
-                    None => dict,
-                };
-                match then {
-                    Some(then) => call(then.bind(py), dict).map(Some),
-                    None => Ok(Some(dict.into_any())),
-                }
-            }
-            Object::TypedDict { needed, .. } => {
-                for name in needed {
-                    if !dict.contains(name)? {
-                        return Err(Problem::Missing(name.clone_ref(py)).into());
-                    }
-                }
-                Ok(Some(dict.into_any()))
-            }
-            Object::Named { class, needed, .. } => {
-                class.bind(py).call((), Some(&dict)).map(Some).map_err(|error| {
-                    let is_missing = |name: &&Py<PyString>| !dict.contains(name).unwrap_or(true);
-                    match needed.iter().find(is_missing) {
-                        Some(name) if error.is_instance_of::<PyTypeError>(py) => {
-                            Problem::Missing(name.clone_ref(py)).into()
-                        }
-                        _ => user(error),
-                    }
-                })
-            }
-            Object::Several(_) | Object::Class(_) | Object::Never => unfit(want),
+        match object {
+            Unfinished::Members(members) => match &self.plan.node(want).object {
+                Object::Class(class) => self.object_of(class, members, want),
+                _ => unfit(want),
+            },
+            Unfinished::Dict(dict) => self.finish_dict(dict, want),
+            Unfinished::Nothing if want.has(Want::UNUSED) => Ok(None),
+            Unfinished::Nothing => self.finish_raw(want),
         }
     }
 
@@ -869,8 +967,12 @@ impl<'py> Maker for Typed<'py, '_> {
                     let always = members.all()[i].as_ref().map(Bound::as_unbound).or(default)?;
                     Some(Source::Always(always.clone_ref(self.py)))
                 };
+                // See `fill_up`.
+                let is_known = self.plan.mode != Mode::Careful
+                    || !change.is_empty()
+                    || members.all().iter().any(|value| value.is_some());
                 let sources = match &self.plan.node(want).object {
-                    Object::Class(class) if class.init.is_some() => {
+                    Object::Class(class) if class.init.is_some() && is_known => {
                         (0..members.count).map(|i| source(class, i)).collect()
                     }
                     _ => None,
@@ -926,16 +1028,16 @@ impl<'py> Maker for Typed<'py, '_> {
                 for (slot, (_, value)) in change.iter().zip(values) {
                     members.all_mut()[*slot as usize] = value.clone();
                 }
-                self.object_of(class, members)
+                self.object_of(class, members, want)
             }
             (Model::Dict { dict, change }, _) => {
                 let dict = dict.bind(py).copy()?;
                 for (name, (_, value)) in change.iter().zip(values) {
                     dict.set_item(name, value)?;
                 }
-                self.finish(Unfinished::Dict(dict), want)
+                self.finish_dict(dict, want)
             }
-            _ => Ok(None),
+            _ => self.finish_raw(want),
         }
     }
 
@@ -1006,35 +1108,47 @@ impl<'py> Maker for Typed<'py, '_> {
 
     #[inline(always)]
     fn opens(&mut self, want: Want, is_object: bool) -> Result<Want> {
-        if want.has(Want::UNUSED) {
-            return Ok(want);
-        }
-        let node = self.plan.node(want);
-        let fits = match is_object {
-            true => !matches!(node.object, Object::Never),
-            false => !matches!(node.list, List::Never),
-        };
-        if fits { Ok(want) } else { unfit(want) }
+        let fits = if is_object { Want::OBJECT } else { Want::LIST };
+        if want.has(fits | Want::UNUSED) { Ok(want) } else { unfit(want) }
     }
 
     const CHOOSES: bool = true;
 
     #[inline(always)]
-    fn is_open(&self, want: Want) -> bool {
-        !want.has(Want::UNUSED) && matches!(self.plan.node(want).object, Object::Several(_))
+    fn is_open(&self, want: Want, is_object: bool) -> bool {
+        want.has(if is_object { Want::OBJECT_FIRST } else { Want::LIST_FIRST })
     }
 
-    fn choose(&mut self, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
-        match &self.plan.node(want).object {
-            Object::Several(several) => self.class_of(several, want, ahead),
-            _ => Ok(want),
+    fn choose(&mut self, want: Want, is_object: bool, ahead: &mut dyn Ahead) -> Result<Want> {
+        if !is_object {
+            self.raw = ahead.whole().unwrap_or_default();
+            return Ok(want);
         }
+        let want = match &self.plan.node(want).object {
+            Object::Several(several) => self.class_of(several, want, ahead)?,
+            _ => want,
+        };
+        if let Object::Raw { members, other, .. } = &self.plan.node(want).object {
+            let is_first = self.plan.mode == Mode::Careful && !members.is_empty();
+            let mut is_new = is_first && other.is_none();
+            let mut count = 0;
+            while is_new && let Some((name, _)) = ahead.member() {
+                is_new = members.find(name).is_none();
+                count += 1;
+            }
+            if is_new && count > 0 {
+                // It could be that the right object is inside of this one.
+                return unfit(want);
+            }
+            self.raw = ahead.whole().unwrap_or_default();
+        }
+        Ok(want)
     }
 
     #[inline(always)]
     fn item(&mut self, list: Want, index: usize) -> Result<Want> {
         if list.has(Want::UNUSED) {
-            return Ok(list);
+            return Ok(if list.is_nobody() { list } else { self.unused_item(list, index) });
         }
         match &self.plan.node(list).list {
             List::Usual(item, _) | List::Set(item) | List::FrozenSet(item) | List::Tuple(item) => {
@@ -1046,25 +1160,41 @@ impl<'py> Maker for Typed<'py, '_> {
             },
             // If there is more than one, it does not matter any more what they are.
             List::Only(item) => Ok(if index == 0 { *item } else { Want::NOBODY }),
+            List::Raw { .. } => Ok(self.unused_item(list, index)),
             List::Never => unfit(list),
         }
     }
 
     #[inline(always)]
     fn are_alike(&self, list: Want) -> bool {
-        list.has(Want::UNUSED)
-            || !matches!(self.plan.node(list).list, List::Row { .. } | List::Only(_))
+        list.is_nobody()
+            || match &self.plan.node(list).list {
+                List::Row { .. } | List::Only(_) => false,
+                List::Raw { items, .. } => items.len() < 2,
+                _ => true,
+            }
     }
 
     #[inline(always)]
     fn member(&mut self, object: Want, name: &[u8]) -> Result<Want> {
         let members = match object.has(Want::UNUSED) {
-            true => None,
+            true if object.is_nobody() => None,
+            true => match self.unused_member(object, name)? {
+                Some(member) => return Ok(member),
+                None => None,
+            },
             false => match &self.plan.node(object).object {
                 Object::Class(Class { members, .. })
                 | Object::TypedDict { members, .. }
                 | Object::Named { members, .. } => Some(members),
                 Object::Dict { value, .. } => return Ok(*value),
+                Object::Open { members, other, .. } => {
+                    return Ok(members.find(name).unwrap_or(*other));
+                }
+                Object::Raw { .. } => match self.unused_member(object, name)? {
+                    Some(member) => return Ok(member),
+                    None => None,
+                },
                 // It is clear already which one of them it is.
                 Object::Several(_) | Object::Never => None,
             },
