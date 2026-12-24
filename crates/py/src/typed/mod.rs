@@ -16,7 +16,7 @@ use crate::read::{self, as_text};
 use crate::typed::errors::as_error;
 pub(crate) use crate::typed::errors::{ValidationError, add_to};
 use crate::typed::maker::{Model, Problem, Typed};
-use crate::typed::plan::{Plan, Want};
+use crate::typed::plan::{Mode, Plan, Want};
 
 /// What is remembered from one document to the next, of whatever type they are.
 type Memory = __open::Memory<Option<Py<PyString>>, Model, Py<PyAny>, Want>;
@@ -36,7 +36,8 @@ pub(crate) fn read<'py>(
     repair: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     guarded(|| {
-        let (py, plan) = (kind.py(), Plan::of(kind, false)?);
+        let mode = if repair { Mode::Careful } else { Mode::Strict };
+        let (py, plan) = (kind.py(), Plan::of(kind, mode)?);
         let mut failure = None;
         if let Some(value) = read_as(py, text, plan.get(), &mut failure) {
             return Ok(value);
@@ -79,7 +80,7 @@ fn read_as<'py>(
 #[cold]
 #[inline(never)]
 fn read_again<'py>(text: &[u8], kind: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let (py, plan) = (kind.py(), Plan::of(kind, true)?);
+    let (py, plan) = (kind.py(), Plan::of(kind, Mode::Loose)?);
     let mut failure = None;
     if mistake(text).is_none() {
         if let Some(value) = read_as(py, text, plan.get(), &mut failure) {

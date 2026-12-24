@@ -22,7 +22,8 @@ enum Value {
     Object(Vec<(Rc<str>, Value)>),
 }
 
-struct Simple;
+/// It can make objects whose shape is known in two ways.
+struct Simple<const AT_ONCE: bool>;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Problem {
@@ -45,11 +46,27 @@ impl From<std::str::Utf8Error> for Problem {
 
 type Members = Vec<(Rc<str>, Value)>;
 
-impl Maker for Simple {
+struct Model {
+    members: Members,
+    /// The names of those that do not always stay the same.
+    change: Vec<Rc<str>>,
+}
+
+/// What is known from earlier documents.
+type Known = Memory<Rc<str>, Model, Value>;
+
+/// The same for each way of making objects.
+#[derive(Default)]
+struct Both {
+    usual: Known,
+    at_once: Known,
+}
+
+impl<const AT_ONCE: bool> Maker for Simple<AT_ONCE> {
     type Value = Value;
     type Object = Members;
     type Name = Rc<str>;
-    type Model = Members;
+    type Model = Model;
     type Kept = Value;
     type Want = ();
     type Error = Problem;
@@ -139,16 +156,25 @@ impl Maker for Simple {
     fn finish(&mut self, object: Members, _: ()) -> Result<Value, Problem> {
         Ok(Value::Object(object))
     }
-    fn model(&mut self, object: Members, _: &[(&Rc<str>, ())], _: ()) -> Members {
+    fn model(&mut self, object: Members, change: &[(&Rc<str>, ())], _: ()) -> Model {
         let is_nested = |value: &Value| matches!(value, Value::List(_) | Value::Object(_));
         assert!(!object.iter().any(|(_, value)| is_nested(value)));
-        object
+        Model { members: object, change: change.iter().map(|(name, _)| (*name).clone()).collect() }
     }
-    fn copy(&mut self, model: &Members) -> Result<Members, Problem> {
-        Ok(model.clone())
+    fn copy(&mut self, model: &Model) -> Result<Members, Problem> {
+        Ok(model.members.clone())
     }
-    fn look_up(&mut self, model: &Members, name: &Rc<str>, _: ()) -> Option<Value> {
-        self.get(model, name, ())
+    fn look_up(&mut self, model: &Model, name: &Rc<str>, _: ()) -> Option<Value> {
+        self.get(&model.members, name, ())
+    }
+    const AT_ONCE: bool = AT_ONCE;
+    fn at_once(&mut self, model: &Model, values: &[(u32, Value)], _: ()) -> Result<Value, Problem> {
+        assert_eq!(values.len(), model.change.len());
+        let mut object = model.members.clone();
+        for (name, (_, value)) in model.change.iter().zip(values) {
+            self.set(&mut object, name, value.clone(), ())?;
+        }
+        Ok(Value::Object(object))
     }
     fn nothing(&mut self) -> Value {
         Value::Null
@@ -529,7 +555,7 @@ fn setting(name: &str, usual: u64) -> u64 {
 }
 
 /// Reads a document alone, or also inside of so many others that this is done in another way.
-fn check(text: &[u8], memory: &mut Memory<Rc<str>, Members, Value>) -> bool {
+fn check(text: &[u8], memory: &mut Both) -> bool {
     let around = [
         ("", "", 0),
         ("[", "]", 40),
@@ -544,14 +570,20 @@ fn check(text: &[u8], memory: &mut Memory<Rc<str>, Members, Value>) -> bool {
     compare(text, memory)
 }
 
+/// Reads a document without knowing anything from earlier ones.
+fn read(text: &[u8]) -> Result<Value, Problem> {
+    open_with(Level::new(), text, &mut Simple::<false>, &mut Known::default(), ())
+}
+
 /// Reads a document in all ways there are and compares the results.
-fn compare(text: &[u8], memory: &mut Memory<Rc<str>, Members, Value>) -> bool {
+fn compare(text: &[u8], memory: &mut Both) -> bool {
     let theirs: Result<serde_json::Value, _> = serde_json::from_slice(text);
     let show = || String::from_utf8_lossy(text).into_owned();
-    let warm = open_with(Level::new(), text, &mut Simple, memory, ());
-    let cold = open_with(Level::new(), text, &mut Simple, &mut Memory::default(), ());
-    let slow = open_with(Level::baseline(), text, &mut Simple, &mut Memory::default(), ());
-    for (ours, how) in [(&warm, "warm"), (&cold, "cold"), (&slow, "slow")] {
+    let warm = open_with(Level::new(), text, &mut Simple::<false>, &mut memory.usual, ());
+    let quick = open_with(Level::new(), text, &mut Simple::<true>, &mut memory.at_once, ());
+    let cold = read(text);
+    let slow = open_with(Level::baseline(), text, &mut Simple::<false>, &mut Known::default(), ());
+    for (ours, how) in [(&warm, "warm"), (&quick, "quick"), (&cold, "cold"), (&slow, "slow")] {
         match (ours, &theirs) {
             (Ok(ours), Ok(theirs)) => {
                 assert!(is_same(ours, theirs), "{how}\n{}\n{ours:?}\n{theirs:?}", show());
@@ -572,13 +604,13 @@ fn documents_are_read_like_serde_does() {
     let mut dice = Dice(setting("BOLTJSON_SEED", 1));
     let (mut fine, mut broken) = (0, 0);
     // One memory for everything, and one that is new for each kind of document.
-    let mut old = Memory::default();
+    let mut old = Both::default();
     for _ in 0..150 * setting("BOLTJSON_ROUNDS", 1) {
         let root = match dice.below(3) {
             0 => object(&mut dice, 0),
             _ => Kind::List(Box::new(object(&mut dice, 1))),
         };
-        let mut new = Memory::default();
+        let mut new = Both::default();
         for _ in 0..12 {
             let mut writer = writer(&mut dice);
             writer.value(&root);
@@ -614,7 +646,7 @@ fn documents_are_read_like_serde_does() {
 
 #[test]
 fn small_documents() {
-    let mut memory = Memory::default();
+    let mut memory = Both::default();
     let texts = [
         "{}",
         "[]",
@@ -697,7 +729,7 @@ fn shapes_can_change_while_they_are_in_use() {
     }
     let mut dice = Dice(setting("BOLTJSON_SEED", 1));
     for _ in 0..40 {
-        let mut memory = Memory::default();
+        let mut memory = Both::default();
         for _ in 0..60 {
             let mut text = String::new();
             nested(&mut dice, 12, &mut text);
@@ -716,7 +748,7 @@ fn names_can_come_twice() {
         |i| format!(r#"{{"a":{i},"b":0,"a":1,"a":{i},"b":true}}"#),
     ];
     for kind in kinds {
-        let mut memory = Memory::default();
+        let mut memory = Both::default();
         let all: Vec<_> = (0..60).map(kind).collect();
         for text in &all {
             assert!(check(text.as_bytes(), &mut memory));
@@ -734,15 +766,13 @@ fn much_can_stay_the_same() {
     for more in 0..32 {
         let object = format!("{{{members}\"last\":\"{}\"}}", "}".repeat(more));
         let text = format!("[{}]", vec![object; 20].join(","));
-        assert!(check(text.as_bytes(), &mut Memory::default()));
+        assert!(check(text.as_bytes(), &mut Both::default()));
     }
 }
 
 #[test]
 fn there_is_a_limit_for_the_depth() {
-    let read = |text: &str| {
-        open_with(Level::new(), text.as_bytes(), &mut Simple, &mut Memory::default(), ())
-    };
+    let read = |text: &str| read(text.as_bytes());
     let lists = |count| "[".repeat(count) + "1" + &"]".repeat(count);
     let objects = |count| "{\"a\":".repeat(count) + "1" + &"}".repeat(count);
     let both = |count| "[{\"a\":".repeat(count) + "[]" + &"}]".repeat(count);
@@ -770,8 +800,7 @@ fn deep_documents_need_little_of_the_stack() {
         let thread =
             std::thread::Builder::new().stack_size(setting("BOLTJSON_STACK", 112) as usize * 1024);
         let read = move || {
-            let result =
-                open_with(Level::new(), text.as_bytes(), &mut Simple, &mut Memory::default(), ());
+            let result = read(text.as_bytes());
             let is_fine = result.is_ok();
             // This is what would take most of it.
             std::mem::forget(result);

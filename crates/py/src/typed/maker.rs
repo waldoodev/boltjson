@@ -1,6 +1,7 @@
 //! Making objects of the user's classes while a document is being read.
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 
 use boltjson::__open::{Ahead, Maker, Wide};
 use boltjson::{Error, ErrorKind};
@@ -17,7 +18,7 @@ use pyo3::types::{
 use crate::memory::Pause;
 use crate::read::{wide_string, with_shared_names};
 use crate::typed::errors::ValidationError;
-use crate::typed::plan::{Class, List, Node, Object, Plan, Several, Want, Way, plain};
+use crate::typed::plan::{Class, List, Mode, Node, Object, Plan, Several, Want, Way};
 use crate::typed::times;
 
 /// Makes what a plan says.
@@ -378,9 +379,10 @@ impl<'py, 'p> Typed<'py, 'p> {
 
     /// Finds out which class an object is for.
     fn class_of(&self, several: &Several, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
-        let words = several.words;
-        let mut seen = vec![0_u64; words * several.choices.len()];
-        let mut fits = vec![true; several.choices.len()];
+        let (choices, words) = (&several.choices, several.words);
+        // Which members are there, and is everything about them exactly as it should be?
+        let mut seen = vec![0_u64; words * choices.len()];
+        let mut is_exact = vec![true; choices.len()];
         let (mut count, mut first) = (0, 0);
         while let Some((name, value)) = ahead.member() {
             let value = without_escapes(value);
@@ -393,39 +395,41 @@ impl<'py, 'p> Typed<'py, 'p> {
                     Problem::NoneFits(want, Some((text(name), text(&value))))
                 });
             }
-            for (i, choice) in several.choices.iter().enumerate() {
+            for (i, choice) in choices.iter().enumerate() {
                 let Some(member) = choice.members.find(name) else { continue };
                 let slot = member.slot();
                 seen[i * words + slot / 64] |= 1 << (slot % 64);
-                if let Some((_, texts)) = choice.values.iter().find(|(at, _)| *at == slot) {
-                    let is_it = |text: &String| match several.around {
-                        Some(_) => {
-                            str::from_utf8(&value).is_ok_and(|value| plain(value) == plain(text))
-                        }
-                        None => text.as_bytes() == &*value,
-                    };
-                    fits[i] &= texts.iter().any(is_it);
-                }
+                let is_one =
+                    |texts: &Vec<String>| texts.iter().any(|text| text.as_bytes() == &*value);
+                is_exact[i] &= !member.has(Want::LOOSE)
+                    && choice.kinds[slot] & kind_of(&value) != 0
+                    && choice.values.iter().all(|(at, texts)| *at != slot || is_one(texts));
             }
         }
-        // Is this object only there for the one value in it?
+        // Is this object only there for the one value in it? If a list is wanted, there is no other
+        // way to see this.
         let around = several.around.filter(|(_, bracket)| {
             count == 1 && first == *bracket && seen.iter().all(|bits| *bits == 0)
         });
-        let is_list = several.around.is_some_and(|(_, bracket)| bracket == b'[');
-        if let Some((inside, _)) = around.filter(|_| is_list) {
+        let around = around.and_then(|(inside, _)| inside);
+        let wants_list = several.around.is_some_and(|(_, bracket)| bracket == b'[');
+        if let Some(inside) = around.filter(|_| wants_list) {
             return Ok(inside);
         }
-        // The one with the most members, and the first one of those. If none of them has all that
-        // it needs, then the error is about the one that comes closest.
-        let (mut best, mut closest) = ((0, None), (0, None));
-        for (i, choice) in several.choices.iter().enumerate() {
+        // The best one has most of the members, and as few others as possible. If there is none, the
+        // error is about the one that comes closest.
+        let (mut best, mut closest) = (None, (0, None));
+        for (i, choice) in choices.iter().enumerate() {
             let seen = &seen[i * words..][..words];
-            let has_all =
-                seen.iter().zip(&choice.needed).all(|(seen, needed)| seen & needed == *needed);
+            let has =
+                |needed: &[u64]| seen.iter().zip(needed).all(|(seen, bits)| seen & bits == *bits);
             let count = seen.iter().map(|word| word.count_ones()).sum::<u32>();
-            if fits[i] && has_all && count + 1 > best.0 {
-                best = (count + 1, Some(choice.want));
+            let is_exact = is_exact[i] && has(&choice.needed);
+            if is_exact || self.plan.mode == Mode::Loose && has(&choice.at_least) {
+                let rank = (is_exact, count, Reverse(choice.kinds.len()));
+                if best.is_none_or(|(best, _)| rank > best) {
+                    best = Some((rank, choice.want));
+                }
             }
             if count > closest.0 {
                 closest = (count, Some(choice.want));
@@ -433,13 +437,13 @@ impl<'py, 'p> Typed<'py, 'p> {
                 closest.1 = None;
             }
         }
-        let only = match &*several.choices {
-            [only] if !is_list => Some(only.want),
+        let only = match &**choices {
+            [only] if !wants_list => Some(only.want),
             _ => None,
         };
-        let around = around.map(|(inside, _)| inside);
-        let found = best.1.or(around).or(several.other).or(closest.1).or(only);
-        found.ok_or(if is_list { Problem::Unfit(want) } else { Problem::NoneFits(want, None) })
+        let best = best.map(|(_, want)| want);
+        let found = best.or(around).or(several.other).or(closest.1).or(only);
+        found.ok_or(if wants_list { Problem::Unfit(want) } else { Problem::NoneFits(want, None) })
     }
 
     /// A list where each item has a type of its own.
@@ -488,6 +492,19 @@ impl<'py, 'p> Typed<'py, 'p> {
             _ => (&node.whole, self.py.get_type::<PyInt>().call1((text,))?),
         };
         self.convert(way, &value, Some(text))?.ok_or_else(unfit)
+    }
+}
+
+/// Which kind of value this is, as one of the bits in `Choice::kinds`.
+fn kind_of(value: &[u8]) -> u8 {
+    match value.first() {
+        Some(b'n') => 1,
+        Some(b't' | b'f') => 1 << 1,
+        Some(b'"') => 1 << 4,
+        Some(b'[') => 1 << 5,
+        Some(b'{') => 1 << 6,
+        _ if value.iter().any(|byte| matches!(byte, b'.' | b'e' | b'E')) => 1 << 3,
+        _ => 1 << 2,
     }
 }
 
@@ -712,7 +729,13 @@ impl<'py> Maker for Typed<'py, '_> {
         member: Want,
     ) -> Result<()> {
         match (object, name) {
-            (Unfinished::Members(members), _) => members.all_mut()[member.slot()] = value,
+            (Unfinished::Members(members), _) => {
+                let place = &mut members.all_mut()[member.slot()];
+                // If there is also one with the exact name, then that is the right one.
+                if !member.has(Want::LOOSE) || place.is_none() {
+                    *place = value;
+                }
+            }
             (Unfinished::Dict(dict), Some(name)) => dict.set_item(name, value)?,
             _ => {}
         }
@@ -995,6 +1018,9 @@ impl<'py> Maker for Typed<'py, '_> {
             },
         };
         if let Some(member) = members.and_then(|members| members.find(name)) {
+            if member.has(Want::LOOSE) && self.plan.mode == Mode::Careful {
+                return Err(Problem::Unfit(object));
+            }
             return Ok(member);
         }
         if str::from_utf8(name).is_err() {

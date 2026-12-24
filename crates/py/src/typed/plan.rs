@@ -38,6 +38,8 @@ impl Want {
     pub const ALONE: u16 = 1 << 8;
     /// If this member is null, it is taken as if it is not there.
     pub const LEFT_OUT: u16 = 1 << 9;
+    /// The name of this member is in another style than the one in the class.
+    pub const LOOSE: u16 = 1 << 10;
 
     pub const NOBODY: Want = Want { node: u32::MAX, slot: 0, ways: Want::UNUSED };
 
@@ -124,9 +126,9 @@ pub(crate) struct Several {
     pub other: Option<Want>,
     /// A member that is in all of them, and which of its values is for which class.
     pub tag: Option<(Names, Names)>,
-    /// The object can also be there only for one value in it. This is what that value is for, and
-    /// the bracket that it starts with.
-    pub around: Option<(Want, u8)>,
+    /// With `repair=True`, the object can also be there only for one value in it, which starts with
+    /// this bracket. This is what the object is for then, if that is possible here.
+    pub around: Option<(Option<Want>, u8)>,
     /// So many numbers are needed to have a bit for each member of a class.
     pub words: usize,
 }
@@ -135,45 +137,55 @@ pub(crate) struct Choice {
     pub want: Want,
     /// The names of its members. The slot is the number of the member.
     pub members: Names,
-    /// One bit for each member that has to be there.
+    /// Which kinds of values each of them takes, one bit for each kind.
+    pub kinds: Box<[u8]>,
+    /// One bit for each member that has to be there. With `repair=True`, only those of the second
+    /// ones are really needed.
     pub needed: Box<[u64]>,
+    pub at_least: Box<[u64]>,
     /// The members that can only have a few values, and how these are written.
     pub values: Box<[(usize, Vec<String>)]>,
 }
 
 impl Several {
-    fn new(several: &Bound<'_, PyAny>, want: &impl Fn(usize) -> Want) -> PyResult<Self> {
-        type Option_ = (usize, Vec<String>, Vec<String>, Vec<(String, Vec<String>)>);
+    fn new(
+        several: &Bound<'_, PyAny>,
+        mode: Mode,
+        want: &impl Fn(usize) -> Want,
+    ) -> PyResult<Self> {
+        type Members = Vec<(String, u8)>;
+        type Choices = Vec<(usize, Members, Vec<String>, Vec<(String, Vec<String>)>, Vec<String>)>;
         type Tag = (String, Vec<(String, usize)>);
-        let options = several.get_item(1)?.extract::<Vec<Option_>>()?;
-        let around = several.get_item(4)?.extract::<Option<(usize, char)>>()?;
-        let is_loose = is_loose(several)?;
-        let words = options.iter().map(|option| option.1.len().div_ceil(64)).max().unwrap_or(0);
-        let choice = |(node, members, needed, values): Option_| {
-            let place = |name: &String| members.iter().position(|member| member == name);
-            let mut bits = vec![0; words];
-            for slot in needed.iter().filter_map(place) {
-                bits[slot / 64] |= 1 << (slot % 64);
-            }
+        let choices = several.get_item(1)?.extract::<Choices>()?;
+        let words = choices.iter().map(|choice| choice.1.len().div_ceil(64)).max().unwrap_or(0);
+        let choice = |(node, members, needed, values, at_least): (usize, Members, _, Vec<_>, _)| {
+            let place = |name: &String| members.iter().position(|(member, _)| member == name);
+            let bits = |names: Vec<String>| {
+                let mut bits = vec![0; words];
+                for slot in names.iter().filter_map(place) {
+                    bits[slot / 64] |= 1 << (slot % 64);
+                }
+                bits.into_boxed_slice()
+            };
             let values =
                 values.into_iter().filter_map(|(name, texts)| Some((place(&name)?, texts)));
-            let values = values.collect();
-            let slots = members.iter().enumerate();
-            let slots =
-                slots.map(|(i, name)| (name.clone(), Want { slot: i as u16, ..want(node) }));
-            let members = Names::new(slots.collect(), is_loose)?;
-            PyResult::Ok(Choice { want: want(node), members, needed: bits.into(), values })
+            let (values, needed, at_least) = (values.collect(), bits(needed), bits(at_least));
+            let kinds = members.iter().map(|(_, kinds)| *kinds).collect();
+            let slot = |(i, (name, _))| (name, Want { slot: i as u16, ..want(node) });
+            let members = Names::new(members.into_iter().enumerate().map(slot).collect(), mode)?;
+            PyResult::Ok(Choice { want: want(node), members, kinds, needed, at_least, values })
         };
         let tag = several.get_item(3)?.extract::<Option<Tag>>()?.map(|(name, values)| {
             let values = values.into_iter().map(|(text, node)| (text, want(node)));
-            let name = Names::new(vec![(name, Want::default())], is_loose)?;
-            PyResult::Ok((name, Names::new(values.collect(), is_loose)?))
+            let name = Names::new(vec![(name, Want::default())], mode)?;
+            PyResult::Ok((name, Names::new(values.collect(), mode)?))
         });
+        let around = several.get_item(4)?.extract::<Option<(Option<usize>, char)>>()?;
         Ok(Several {
-            choices: options.into_iter().map(choice).collect::<PyResult<_>>()?,
+            choices: choices.into_iter().map(choice).collect::<PyResult<_>>()?,
             other: several.get_item(2)?.extract::<Option<usize>>()?.map(want),
             tag: tag.transpose()?,
-            around: around.map(|(node, bracket)| (want(node), bracket as u8)),
+            around: around.map(|(node, bracket)| (node.map(want), bracket as u8)),
             words,
         })
     }
@@ -211,8 +223,21 @@ pub(crate) struct Node {
     pub object: Object,
 }
 
+/// What a plan is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mode {
+    /// All values have to be what the type says.
+    Strict,
+    /// The same, but it is an error if an unknown name is a known one in another style. This is the
+    /// first try with `repair=True`. Without it, nobody would notice that such a member is not used.
+    Careful,
+    /// The second try. Values can also be written in another way.
+    Loose,
+}
+
 #[pyclass(frozen)]
 pub(crate) struct Plan {
+    pub mode: Mode,
     nodes: Box<[Node]>,
     /// The number of the first node.
     first: u32,
@@ -224,7 +249,7 @@ pub(crate) struct Names {
     all: Box<[(Box<str>, Want)]>,
     /// Where they are in `all`, by their hash. Free places have a number that is too large.
     table: Box<[u16]>,
-    /// The same without anything that is only about the style, if that does not matter here.
+    /// The same without anything that is only about the style, except for `Mode::Strict`.
     plain: Option<Box<Names>>,
 }
 
@@ -234,19 +259,20 @@ pub(crate) fn plain(name: &str) -> String {
 }
 
 impl Names {
-    fn new(all: Vec<(String, Want)>, is_loose: bool) -> PyResult<Self> {
+    fn new(all: Vec<(String, Want)>, mode: Mode) -> PyResult<Self> {
         if all.len() >= u16::MAX as usize {
             return Err(PyTypeError::new_err("boltjson cannot read a type with so many members"));
         }
-        let plain = is_loose.then(|| {
+        let plain = (mode != Mode::Strict).then(|| {
             let mut names = HashMap::new();
             for (name, want) in &all {
                 // If two of them are the same then, nobody can tell which one is meant.
-                names.entry(plain(name)).and_modify(|want| *want = None).or_insert(Some(*want));
+                let loose = Want { ways: want.ways | Want::LOOSE, ..*want };
+                names.entry(plain(name)).and_modify(|want| *want = None).or_insert(Some(loose));
             }
             names.remove("");
             let names = names.into_iter().filter_map(|(name, want)| Some((name, want?)));
-            Names::new(names.collect(), false).map(Box::new)
+            Names::new(names.collect(), Mode::Strict).map(Box::new)
         });
         let size = (2 * all.len()).next_power_of_two().max(2);
         let mut table = vec![u16::MAX; size].into_boxed_slice();
@@ -291,20 +317,20 @@ impl Names {
 static NODES: Mutex<u32> = Mutex::new(1);
 
 impl Plan {
-    /// Finds the plan for a type, or makes one. There is another one for `repair=True`.
+    /// Finds the plan for a type, or makes one.
     #[inline(always)]
-    pub fn of<'py>(kind: &Bound<'py, PyAny>, repair: bool) -> PyResult<Bound<'py, Plan>> {
-        static PLANS: [PyOnceLock<Py<PyDict>>; 2] = [const { PyOnceLock::new() }; 2];
+    pub fn of<'py>(kind: &Bound<'py, PyAny>, mode: Mode) -> PyResult<Bound<'py, Plan>> {
+        static PLANS: [PyOnceLock<Py<PyDict>>; 3] = [const { PyOnceLock::new() }; 3];
         /// If somebody makes new types all the time, they do not stay forever.
         const MOST: usize = 1024;
         let py = kind.py();
-        let plans = PLANS[repair as usize].get_or_init(py, || PyDict::new(py).unbind()).bind(py);
+        let plans = PLANS[mode as usize].get_or_init(py, || PyDict::new(py).unbind()).bind(py);
         // Some types have something in them that cannot be a key.
         let known = plans.get_item(kind);
         if let Ok(Some(plan)) = &known {
             return Ok(plan.cast::<Plan>()?.clone());
         }
-        let plan = Bound::new(py, Plan::new(kind, repair)?)?;
+        let plan = Bound::new(py, Plan::new(kind, mode)?)?;
         if known.is_ok() {
             if plans.len() >= MOST {
                 plans.clear();
@@ -316,7 +342,7 @@ impl Plan {
 
     #[cold]
     #[inline(never)]
-    fn new(kind: &Bound<'_, PyAny>, repair: bool) -> PyResult<Self> {
+    fn new(kind: &Bound<'_, PyAny>, mode: Mode) -> PyResult<Self> {
         static DESCRIBE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
         let py = kind.py();
         let describe = DESCRIBE.get_or_try_init(py, || {
@@ -325,7 +351,8 @@ impl Plan {
             PyResult::Ok(module.getattr("describe")?.unbind())
         })?;
         // Strings can have more JSON in them.
-        let loads = repair.then(|| wrap_pyfunction!(crate::read::loads, py)).transpose()?;
+        let is_loose = mode == Mode::Loose;
+        let loads = is_loose.then(|| wrap_pyfunction!(crate::read::loads, py)).transpose()?;
         let (nodes, root) =
             describe.bind(py).call1((kind, loads))?.extract::<(Bound<PyList>, usize)>()?;
         let first = numbers_for(nodes.len())
@@ -334,8 +361,8 @@ impl Plan {
         let ways = nodes.iter().map(|node| ways_of(&node)).collect::<PyResult<Vec<_>>>()?;
         let want =
             |number: usize| Want { node: first + number as u32, slot: 0, ways: ways[number] };
-        let nodes = nodes.iter().map(|node| Node::new(&node, &want)).collect::<PyResult<_>>()?;
-        Ok(Plan { nodes, first, root: want(root) })
+        let nodes = nodes.iter().map(|node| Node::new(&node, mode, &want));
+        Ok(Plan { mode, nodes: nodes.collect::<PyResult<_>>()?, first, root: want(root) })
     }
 
     #[inline(always)]
@@ -398,18 +425,13 @@ fn bits_of(way: &Bound<'_, PyAny>, keep: u16) -> PyResult<u16> {
     })
 }
 
-/// Does the description of an object say that this is for `repair=True`?
-fn is_loose(object: &Bound<'_, PyAny>) -> PyResult<bool> {
-    object.get_item(object.len()? - 1)?.is_truthy()
-}
-
 /// A function or a class, or nothing if this is None.
 fn optional(value: Bound<'_, PyAny>) -> Option<Py<PyAny>> {
     (!value.is_none()).then(|| value.unbind())
 }
 
 impl Node {
-    fn new(node: &Bound<'_, PyAny>, want: &impl Fn(usize) -> Want) -> PyResult<Self> {
+    fn new(node: &Bound<'_, PyAny>, mode: Mode, want: &impl Fn(usize) -> Want) -> PyResult<Self> {
         let get = |i: usize| node.get_item(i);
         Ok(Node {
             says: get(0)?.extract()?,
@@ -419,7 +441,7 @@ impl Node {
             float: Way::new(&get(4)?)?,
             string: Way::new(&get(5)?)?,
             list: List::new(&get(6)?, want)?,
-            object: Object::new(&get(7)?, want)?,
+            object: Object::new(&get(7)?, mode, want)?,
         })
     }
 }
@@ -477,7 +499,7 @@ impl List {
 }
 
 impl Object {
-    fn new(object: &Bound<'_, PyAny>, want: &impl Fn(usize) -> Want) -> PyResult<Self> {
+    fn new(object: &Bound<'_, PyAny>, mode: Mode, want: &impl Fn(usize) -> Want) -> PyResult<Self> {
         if object.is_none() {
             return Ok(Object::Never);
         }
@@ -493,7 +515,7 @@ impl Object {
             names.into_iter().map(intern).collect::<PyResult<Box<[_]>>>()
         };
         let plain = |members: Vec<(String, usize)>| {
-            Names::new(members.into_iter().map(|(name, node)| (name, want(node))).collect(), false)
+            Names::new(members.into_iter().map(|(name, node)| (name, want(node))).collect(), mode)
         };
         Ok(match get(0)?.extract::<String>()?.as_str() {
             "dict" => Object::Dict {
@@ -503,16 +525,16 @@ impl Object {
             },
             "typed dict" => Object::TypedDict { members: plain(members(1)?)?, needed: names(2)? },
             "named" => Object::Named { class: get(1)?.unbind(), members: plain(members(2)?)? },
-            "several" => Object::Several(Several::new(object, want)?),
+            "several" => Object::Several(Several::new(object, mode, want)?),
             "class" => {
                 let texts = get(3)?.extract::<Vec<String>>()?;
                 let defaults = get(5)?.cast_into::<PyDict>()?;
-                let is_loose = is_loose(object)?;
+                let left_out = get(9)?.extract::<Vec<String>>()?;
                 let mut wants = Vec::new();
                 for (name, node) in members(2)? {
                     let slot = texts.iter().position(|text| *text == name).unwrap_or(0) as u16;
                     let mut want = Want { slot, ..want(node) };
-                    if is_loose && defaults.contains(&name)? {
+                    if left_out.contains(&name) {
                         want.ways |= Want::LEFT_OUT;
                     }
                     wants.push((name, want));
@@ -527,7 +549,7 @@ impl Object {
                     new: class.getattr("__new__")?.unbind(),
                     only: PyTuple::new(class.py(), [&class])?.unbind(),
                     class: class.unbind(),
-                    members: Names::new(wants, is_loose)?,
+                    members: Names::new(wants, mode)?,
                     names: names(3)?,
                     defaults: texts.iter().map(default).collect::<PyResult<_>>()?,
                     count: get(4)?.extract()?,

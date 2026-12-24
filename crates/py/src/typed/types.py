@@ -156,6 +156,10 @@ class Node:
     def all(self):
         return (self.says, *(getattr(self, kind) for kind in self.KINDS))
 
+    def bits(self):
+        """The kinds of values that this can be, one bit for each."""
+        return sum(1 << i for i, kind in enumerate(self.KINDS) if getattr(self, kind))
+
     def way(self, kind):
         """All ways for a kind of value, one after the other."""
         first = getattr(self, kind)
@@ -203,6 +207,10 @@ def describe(kind, loads=None):
         raise TypeError(f"the type has to be a class, not only its name: {kind!r}")
     plan = Plan()
     number = plan.add(kind)
+    # How to choose between classes can only be said when all of their members are known.
+    for node in plan.nodes:
+        if node.object and node.object[0] == "several":
+            node.object = plan.choice(*node.object[1:])
     nodes = Loose(plan, loads).nodes if loads else plan.nodes
     return [node.all() for node in nodes], number
 
@@ -211,33 +219,40 @@ def unknown(kind, why=""):
     return TypeError(f"boltjson cannot read the type {kind.__qualname__ if isinstance(kind, type) else kind}{why}")
 
 
-def hints_of(kind):
-    """The types of all members of a class."""
+def hints_of(kind, function=None):
+    """The types of all members of a class, or of all parameters of a function in it."""
     try:
-        return typing.get_type_hints(kind, include_extras=True)
+        return typing.get_type_hints(function or kind, include_extras=True)
     except NameError:
         # A class inside of a function does not find itself by its name.
-        return typing.get_type_hints(kind, localns={**vars(kind), kind.__name__: kind}, include_extras=True)
+        return typing.get_type_hints(function or kind, None, {**vars(kind), kind.__name__: kind}, include_extras=True)
 
 
 def filled(hint, values):
-    """Puts types where the variables are that stand for them."""
-    if isinstance(hint, typing.TypeVar):
-        return values.get(hint, hint)
-    inside = getattr(hint, "__parameters__", None)
-    if not inside or typing.get_origin(hint) is None:
+    """Puts types where something else stands for them: variables, and `Self`."""
+    if isinstance(hint, typing.TypeVar) or name_of(hint) == "Self":
+        return values.get(getattr(hint, "__name__", "Self") if name_of(hint) == "Self" else hint, hint)
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if not args or name_of(origin) == "Literal":
         return hint
-    return hint[tuple(values.get(variable, variable) for variable in inside)]
+    if origin is typing.Annotated:
+        return origin[(filled(args[0], values), *args[1:])]
+    new = tuple(filled(arg, values) for arg in args)
+    if all(a is b for a, b in zip(args, new)):
+        return hint
+    if origin is types.UnionType:
+        origin = typing.Union
+    return origin[new if len(new) > 1 else new[0]]
 
 
 def variables_of(kind, args):
     """Which types the variables of a class stand for, and those of all its bases."""
-    values, todo = {}, [(kind, args)]
+    values, todo, itself = {}, [(kind, args)], {"Self": kind[args] if args else kind}
     while todo:
         kind, args = todo.pop()
         if kind in values:
             continue
-        values[kind] = dict(zip(getattr(kind, "__parameters__", ()), args))
+        values[kind] = {**itself, **dict(zip(getattr(kind, "__parameters__", ()), args))}
         for base in vars(kind).get("__orig_bases__", kind.__bases__):
             origin = typing.get_origin(base) or base
             if isinstance(origin, type):
@@ -391,6 +406,14 @@ class Plan:
         if hasattr(base, "model_validate"):
             node = self.anything(call(kind.model_validate), kind.model_validate)
             return node if getattr(base, "__pydantic_root_model__", False) else Node(says, object=node.object)
+        function = base.__init__
+        if parameters(function) and base.__new__ is object.__new__:
+            # Any other class, if it says which types its parameters have.
+            owner = [one for one in base.__mro__ if "__init__" in vars(one)][0]
+            values = variables_of(base, args).get(owner, {})
+            hints = {name: filled(hint, values) for name, hint in hints_of(base, function).items()}
+            if all(name in hints for name in parameters(function)[0]):
+                return Node(says, object=self.object(base, function, hints))
         # Somebody's own kind of number or text.
         if issubclass(base, int):
             return Node("an int", whole=call(base), more=more(2, attempt(chained(as_int, base)), "float", "string"))
@@ -417,6 +440,8 @@ class Plan:
         """How to make an object of these members. It is the same as if somebody calls the class."""
         known = parameters(function)
         if known is None or kind.__new__ is not object.__new__ or type(kind).__call__ is not type.__call__:
+            if not hasattr(kind, "__dataclass_fields__"):
+                raise unknown(kind)
             fields, missing = kind.__dataclass_fields__, sys.modules["dataclasses"].MISSING
             needed = [name for name in members if fields[name].default is fields[name].default_factory is missing]
             return ("named", kind, self.members(members), needed)
@@ -427,7 +452,7 @@ class Plan:
         # There can be something that only `__init__` knows how to make.
         made = [name for name, value in defaults.items() if type(value).__name__ == "_HAS_DEFAULT_FACTORY_CLASS"]
         members = self.members({name: hint for name, hint in members.items() if name in names})
-        return ("class", kind, members, names, count, defaults, made, in_order(function), only_fills(kind, names), False)
+        return ("class", kind, members, names, count, defaults, made, in_order(function), only_fills(kind, names), [])
 
     def named_tuple(self, kind, args):
         values, hints = variables_of(kind, args)[kind], hints_of(kind)
@@ -435,7 +460,7 @@ class Plan:
         members = self.members({name: filled(hints.get(name, typing.Any), values) for name in names})
         return Node(f"a list ({kind.__qualname__})",
                     list=("row", [number for _, number in members], len(names) - len(defaults), kind),
-                    object=("class", kind, members, names, len(names), defaults, [], None, False, False))
+                    object=("class", kind, members, names, len(names), defaults, [], None, False, []))
 
     def typed_dict(self, kind, args):
         values, hints = variables_of(kind, args)[kind], hints_of(kind)
@@ -489,26 +514,29 @@ class Plan:
                     **{name: table(values, others) for name, values in tables.items()})
 
     def union(self, kinds, kind):
-        """Each kind of value can only be for one of them, or nobody could tell which one is meant."""
+        """Each kind of value can only be for one of them, or nobody could tell which one is meant.
+
+        The order does not matter: Python thinks that `int | str` is the same as `str | int`, and mixes them up."""
         nodes = [self.node(one) for one in kinds]
         says = [node.says for node in nodes if node.says != "null"]
         new = Node(" or ".join(dict.fromkeys(says + ["null"] * (len(says) < len(nodes)))))
+        pairs = sorted(zip(kinds, nodes), key=lambda pair: str(pair[0]))
         for name in Node.SCALARS:
             ways = []
-            for way in (getattr(node, name) for node in nodes):
-                if way and way not in ways:
-                    ways.append(way)
-            # An int stays an int, also if it could become a float.
-            ways.sort(key=lambda way: way[0] in ("float", "digits"))
+            for _, node in pairs:
+                way = getattr(node, name)
+                ways += [way for way in (way[1] if way and way[0] == "first" else [way]) if way and way not in ways]
+            ways.sort(key=lambda way: self.rank(name, way))
             if KEEP in ways:
-                del ways[ways.index(KEEP) + 1:]
+                # An enum can have a null as well, but nobody expects that instead of None.
+                ways = [KEEP] if name == "null" else ways[:ways.index(KEEP) + 1]
             setattr(new, name, ways[0] if len(ways) == 1 else ("first", ways) if ways else None)
-            new.more[name] = [pair for node in nodes for pair in node.more.get(name, ())]
+            new.more[name] = [pair for _, node in pairs for pair in node.more.get(name, ())]
         lists = [node.list for node in nodes if node.list]
         if len(lists) > 1:
             raise unknown(kind, ", because nobody can tell which kind of list is meant")
         new.list = lists[0] if lists else None
-        objects = [(one, node.object) for one, node in zip(kinds, nodes) if node.object]
+        objects = [(one, node.object) for one, node in pairs if node.object]
         if len(objects) == 1:
             new.object = objects[0][1]
         elif any(hasattr(one, "model_validate") for one, _ in objects):
@@ -519,30 +547,29 @@ class Plan:
             new.object = self.several([(self.add(one), object) for one, object in objects], kind)
         return new
 
-    def option(self, number, object):
-        """What the members say about a class: which ones there are, which ones are needed, and which values they can have
-        if these are only a few."""
-        if object[0] == "class":
-            members = object[2]
-            needed = [name for name, _ in members if name not in object[5]]
-        else:
-            members, needed = object[-2:]
-        texts = [(name, self.nodes[at].texts) for name, at in members if self.nodes[at] and self.nodes[at].texts]
-        return number, [name for name, _ in members], needed, texts
+    @staticmethod
+    def rank(name, way):
+        """Those that take less come first, like an enum before a str. An int stays an int, also if there is a float."""
+        how = "call" if name == "float" and way[0] == "digits" else way[0]
+        return ("table", "datetime", "date", "time", "uuid", "number", "call", "keep", "digits", "float").index(how)
 
-    def several(self, objects, kind):
-        """The members of an object tell which class it is for."""
+    @staticmethod
+    def several(objects, kind):
+        """The object can be for one of these classes, or for a dict if it is for none of them."""
         options, others = [], []
         for number, object in objects:
             if object[0] == "several":
                 options += object[1]
                 others += [object[2]] if object[2] is not None else []
-            elif object[0] == "dict":
-                others.append(number)
             else:
-                options.append(self.option(number, object))
+                (others if object[0] == "dict" else options).append(number)
         if len(others) > 1:
             raise unknown(kind, ", because nobody can tell which kind of dict is meant")
+        return "several", list(dict.fromkeys(options)), others[0] if others else None
+
+    def choice(self, options, other):
+        """How the members of an object tell which class it is for."""
+        options = [self.option(number) for number in options]
         # Best is a member that is in all of them, with other values in each.
         tag = None
         for name, _ in options[0][3] if options else ():
@@ -551,7 +578,20 @@ class Plan:
             if is_in_all and len({text for text, _ in pairs}) == len(pairs):
                 tag = (name, pairs)
                 break
-        return ("several", options, others[0] if others else None, tag, None, False)
+        return "several", options, other, tag, None
+
+    def option(self, number):
+        """What the members say about a class: their names, which kinds of values they take, which ones are needed, and which
+        values they can have if these are only a few."""
+        object = self.nodes[number].object
+        if object[0] == "class":
+            members = object[2]
+            needed = [name for name, _ in members if name not in object[5]]
+        else:
+            members, needed = object[-2:]
+        texts = [(name, self.nodes[at].texts) for name, at in members if self.nodes[at].texts]
+        members = [(name, self.nodes[at].bits()) for name, at in members]
+        return number, members, needed, texts, needed
 
 
 class Missing:
@@ -561,6 +601,13 @@ class Missing:
 def dict_of(names, make):
     """Puts the members into a dict, but only those that are there."""
     return lambda *values: make({name: value for name, value in zip(names, values) if value is not Missing})
+
+
+def when_null(way):
+    """What null becomes, if this is always the same."""
+    if way == KEEP:
+        return None
+    return way[1].get(None, Missing) if way and way[0] == "table" else Missing
 
 
 def itself(value):
@@ -607,7 +654,7 @@ class Loose:
                     also(7, then(item.way(name), lambda value: pack([value])), name)
             also(8, attempt(lambda _: pack([])), "null")
             if not old.object:
-                new.object = self.opened(number, item.object, "[", lambda value: pack([value]))
+                new.object = self.opened(number, old.list[1], lambda value: pack([value]))
         elif not old.list:
             new.list = ("only", number)
         if old.object and old.object[0] == "dict":
@@ -615,7 +662,7 @@ class Loose:
             if isinstance(end, type):
                 also(8, attempt(lambda _: end()), "null")
         elif old.object:
-            new.object = self.opened(number, old.object, "{")
+            new.object = self.opened(number, number)
         for name in Node.SCALARS:
             setattr(new, name, new.way(name))
         return new
@@ -647,35 +694,35 @@ class Loose:
                 return NotImplemented
         return read
 
-    def opened(self, number, object, first, pack=None):
-        """An object whose names can be in another style. It can also be the only value of another object. Then `first` is
-        how that value starts. If a list is wanted here, `pack` makes one."""
-        options, other, tag = [], None, None
-        if object is None:
-            pass
-        elif object[0] == "dict":
-            other = self.packed(object, pack)
-        elif object[0] == "several":
-            _, options, other, tag, *_ = object
-            other = other if other is None else self.packed(self.old[other].object, pack)
-        else:
-            options = [self.plan.option(number, object)]
-        new = {option[0]: self.maker(option[0], object if len(options) == 1 else None, pack) for option in options}
-        options = [(at, names, [name for name in names if name not in self.nodes[at].object[5]], texts)
-                   for at, names, texts in ((new[at], names, texts) for at, names, _, texts in options)]
+    def opened(self, number, source, pack=None):
+        """An object for the classes of the node `source`, whose names can be in another style.
+
+        If a list is wanted here, `pack` makes one with nothing else in it. The object can also be there only for one value
+        in it, like `{"users": [...]}`. If that is what is wanted here, then this takes it out."""
+        object = self.old[source].object
+        options, other, tag, values = [], None, None, None
+        if object and object[0] == "several":
+            _, options, other, tag, _ = object
+        elif object and object[0] == "dict":
+            other = source
+        elif object:
+            options = [self.plan.option(source)]
+        if other is not None:
+            _, values, name, end = self.old[other].object
+            if pack:
+                other = self.add("an object", ("dict", values, name, chained(end or itself, pack)))
+        new = {number: self.maker(number, pack) for number, *_ in options}
+        options = [(new[at], members, needed, texts, [name for name, _ in members if name not in self.nodes[new[at]].object[5]])
+                   for at, members, needed, texts, _ in options]
         tag = tag and (tag[0], [(text, new[at]) for text, at in tag[1]])
-        around = None
-        if other is None or pack and not self.old[object[1]].list or pack and object[1] == 0:
-            around = self.add(self.old[number].says, ("dict", number, None, only_value)), first
-        return ("several", options, other, tag, around, True)
+        # If it could just as well be a dict with this one value, then it is one.
+        is_clear = values is None or pack and (values == 0 or not self.old[values].list)
+        around = self.add(self.old[number].says, ("dict", number, None, only_value)) if is_clear else None
+        return "several", options, other, tag, (around, "[" if pack else "{")
 
-    def packed(self, object, pack):
-        _, value, name, end = object
-        return self.add("an object", ("dict", value, name, chained(end or itself, pack) if pack else end))
-
-    def maker(self, number, object, pack):
+    def maker(self, number, pack):
         """A node only for the objects of one class."""
-        how, *rest = object if object and object[0] != "several" else self.old[number].object
+        how, *rest = self.old[number].object
         if how == "class":
             make, members, names, count, defaults, made, init, fills, _ = rest
         else:
@@ -683,8 +730,10 @@ class Loose:
             names = [name for name, _ in members]
             count, defaults, made = len(names), {name: Missing for name in names if name not in needed}, []
             make, init, fills = dict_of(names, (lambda values, kind=make: kind(**values)) if make else itself), None, False
-        # What can be null can also be missing.
-        defaults = {**{name: None for name, at in members if at and self.old[at].null}, **defaults}
+        # What can be null can also be missing. And if there is something else for what is missing, null is the same.
+        nulls = {name: when_null(self.old[at].null) for name, at in members if at}
+        defaults = {**{name: value for name, value in nulls.items() if value is not Missing}, **defaults}
+        left_out = [name for name, at in members if name in defaults and not self.old[at].null]
         if pack:
             make, init, fills = (lambda *values, kind=make, **named: pack(kind(*values, **named))), None, False
-        return self.add(self.old[number].says, ("class", make, members, names, count, defaults, made, init, fills, True))
+        return self.add(self.old[number].says, ("class", make, members, names, count, defaults, made, init, fills, left_out))

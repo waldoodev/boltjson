@@ -137,7 +137,7 @@ pub trait Maker {
 
     /// Can it make the copy of a model at once, with everything that changes already in it?
     const AT_ONCE: bool = false;
-    /// The values are those of all members that change, in the order of `model`.
+    /// The values are those of all members that change and no others, in the order of `model`.
     #[inline(always)]
     fn at_once(
         &mut self,
@@ -947,6 +947,17 @@ enum Unfinished<M: Maker> {
     Object(M::Object, Option<(M::Name, M::Want)>, M::Want),
 }
 
+/// Which values of an object are there after going through it.
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    /// Only those that do not always stay the same.
+    Changes,
+    /// Some of the others as well, because the object started like one with another shape.
+    More,
+    /// The same, because one of them did not stay the same.
+    Missed,
+}
+
 /// What to do if a text is another one than expected.
 enum Way<V> {
     /// Go on with this step of the same shape.
@@ -1379,6 +1390,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         let mut luck = rows::Luck::new(length);
         let are_alike = self.maker.are_alike(want);
         let mut item = self.item(want, 0)?;
+        // Many numbers at once come without their digits.
+        let at_once = are_alike && !self.maker.is_exact(item);
         loop {
             let value = self.next_value(items, &mut strings, item)?;
             self.add(0, value)?;
@@ -1389,7 +1402,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             }
             self.reader.space();
             let count = self.values.len() - base;
-            if are_alike && luck.tries(count) {
+            if at_once && luck.tries(count) {
                 self.numbers(item)?;
                 // After them, there can be more space than usual.
                 self.reader.space();
@@ -1620,7 +1633,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         // Where the text of the next step belongs.
         let mut pos = start;
         let mut at = self.memory.spots[spot as usize].step;
-        let mut missed = false;
+        let mut read = Read::Changes;
         loop {
             let look = 'same: {
                 let Some(step) = self.memory.steps.get(at as usize) else {
@@ -1645,7 +1658,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 here += len;
                 if step.ends {
                     self.reader.go_to(here);
-                    return self.finish(step.next, spot, start, base, missed, want);
+                    return self.finish(step.next, spot, start, base, read, want);
                 }
                 let look = Look::new(simd, window, len);
                 // The value itself has to come next, not more space.
@@ -1653,8 +1666,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             };
             let Some((look, here, step)) = look else {
                 match self.differ(spot, start, base, at, pos, want) {
-                    Way::Plain(step) => (at, missed) = (step, true),
-                    Way::Other(step) => (at, missed) = (step, false),
+                    Way::Plain(step) => (at, read) = (step, Read::Missed),
+                    Way::Other(step) => (at, read) = (step, Read::More),
                     Way::Done(value) => return value,
                 }
                 continue;
@@ -1680,13 +1693,13 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         spot: u32,
         start: usize,
         base: usize,
-        missed: bool,
+        read: Read,
         want: M::Want,
     ) -> Option<M::Value> {
         let known = &mut self.memory.shapes[shape as usize];
         known.uses += 1;
         if M::AT_ONCE
-            && !missed
+            && read == Read::Changes
             && let Some(model) = &known.model
         {
             let values = self.values.get(base..).unwrap_or_default();
@@ -1708,7 +1721,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 return None;
             }
         }
-        if missed || known.looks > 0 {
+        if read == Read::Missed || known.looks > 0 {
             self.review(shape, spot, start, &object, want);
         }
         Some(ok!(self, self.maker.finish(object, want)))
