@@ -1,19 +1,23 @@
 //! Making objects of the user's classes while a document is being read.
 
-use boltjson::__open::{Maker, Wide};
+use std::borrow::Cow;
+
+use boltjson::__open::{Ahead, Maker, Wide};
 use boltjson::{Error, ErrorKind};
 use peek::HAS_LOCK;
 use pyo3::Borrowed;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyArithmeticError, PyTypeError, PyUnicodeDecodeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyNone, PySet, PyString, PyTuple,
+    PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyNone, PyNotImplemented, PySet, PyString,
+    PyTuple,
 };
 
 use crate::memory::Pause;
 use crate::read::{wide_string, with_shared_names};
-use crate::typed::plan::{Class, List, Node, Object, Plan, Want, Way};
+use crate::typed::errors::ValidationError;
+use crate::typed::plan::{Class, List, Node, Object, Plan, Several, Want, Way, plain};
 use crate::typed::times;
 
 /// Makes what a plan says.
@@ -105,8 +109,14 @@ pub(crate) enum Problem {
     Unfit(Want),
     /// The object at this node has no such member.
     Missing(Py<PyString>),
-    /// A list with a fixed length has more items or less.
-    Length(Want),
+    /// A list with a fixed length has less items than it should have, or more if there is no
+    /// number.
+    Length(Want, Option<usize>),
+    /// The name of a member is not what the names of this dict should be.
+    Key(Want, String),
+    /// The object is for none of the classes at this node. If one of its members should tell which
+    /// one it is, this is its name with the text of its value.
+    NoneFits(Want, Option<(String, String)>),
 }
 
 impl From<Error> for Problem {
@@ -122,6 +132,19 @@ impl From<PyErr> for Problem {
 }
 
 type Result<T> = std::result::Result<T, Problem>;
+
+impl Problem {
+    /// Is it possible that this is no problem any more if the document is written in another way?
+    #[cold]
+    pub fn is_in_text(&self, py: Python<'_>) -> bool {
+        match self {
+            Problem::Json(error) => error.kind != ErrorKind::NoMemory,
+            Problem::Python(error) => error.is_instance_of::<PyUnicodeDecodeError>(py),
+            Problem::User(error) => is_about_value(py, error),
+            _ => true,
+        }
+    }
+}
 
 impl<'py, 'p> Typed<'py, 'p> {
     pub fn new(py: Python<'py>, plan: &'p Plan) -> Self {
@@ -151,8 +174,12 @@ impl<'py, 'p> Typed<'py, 'p> {
     ) -> Result<Value<'py>> {
         let py = self.py;
         let text = || value.cast::<PyString>().ok()?.to_str().ok();
+        let not_implemented = PyNotImplemented::get(py);
+        let fits = |value: &Bound<'py, PyAny>| !value.is(&*not_implemented);
         Ok(match way {
             Way::Never => None,
+            // If all digits count, nobody has looked yet if this is too large.
+            Way::Keep if value.extract::<f64>().is_ok_and(f64::is_infinite) => None,
             Way::Keep => Some(value.clone()),
             Way::Float => {
                 // Whole numbers can be too large for this.
@@ -169,6 +196,11 @@ impl<'py, 'p> Typed<'py, 'p> {
                 (None, None) => None,
             },
             Way::Call(function) => Some(call(function.bind(py), value)?),
+            Way::Try(function) => Some(call(function.bind(py), value)?).filter(fits),
+            Way::Then(way, function) => match self.convert(way, value, digits)? {
+                Some(value) => Some(call(function.bind(py), value)?).filter(fits),
+                None => None,
+            },
             Way::Number(function) => match text() {
                 Some(text) if times::is_number(text) => Some(call(function.bind(py), value)?),
                 _ => None,
@@ -177,15 +209,19 @@ impl<'py, 'p> Typed<'py, 'p> {
                 Some(text) if times::is_uuid(text) => Some(call(function.bind(py), value)?),
                 _ => None,
             },
-            Way::DateTime(_) => text().and_then(|text| times::date_time(py, text)),
-            Way::Date(_) => text().and_then(|text| times::date(py, text)),
-            Way::Time(_) => text().and_then(|text| times::time(py, text)),
+            Way::DateTime => text().and_then(|text| times::date_time(py, text)),
+            Way::Date => text().and_then(|text| times::date(py, text)),
+            Way::Time => text().and_then(|text| times::time(py, text)),
             Way::First(ways) => {
                 let mut last = None;
                 for way in ways {
                     match self.convert(way, value, digits) {
                         Ok(None) => {}
-                        Err(Problem::User(error)) if is_about_value(py, &error) => {
+                        // If this was JSON in a string, then it is clear what it should be.
+                        Err(Problem::User(error))
+                            if is_about_value(py, &error)
+                                && !error.is_instance_of::<ValidationError>(py) =>
+                        {
                             last = Some(error);
                         }
                         other => return other,
@@ -340,6 +376,72 @@ impl<'py, 'p> Typed<'py, 'p> {
         Ok(())
     }
 
+    /// Finds out which class an object is for.
+    fn class_of(&self, several: &Several, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
+        let words = several.words;
+        let mut seen = vec![0_u64; words * several.choices.len()];
+        let mut fits = vec![true; several.choices.len()];
+        let (mut count, mut first) = (0, 0);
+        while let Some((name, value)) = ahead.member() {
+            let value = without_escapes(value);
+            (count, first) = (count + 1, value.first().copied().unwrap_or(0));
+            if let Some((tag, classes)) = &several.tag
+                && tag.find(name).is_some()
+            {
+                return classes.find(&value).ok_or_else(|| {
+                    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                    Problem::NoneFits(want, Some((text(name), text(&value))))
+                });
+            }
+            for (i, choice) in several.choices.iter().enumerate() {
+                let Some(member) = choice.members.find(name) else { continue };
+                let slot = member.slot();
+                seen[i * words + slot / 64] |= 1 << (slot % 64);
+                if let Some((_, texts)) = choice.values.iter().find(|(at, _)| *at == slot) {
+                    let is_it = |text: &String| match several.around {
+                        Some(_) => {
+                            str::from_utf8(&value).is_ok_and(|value| plain(value) == plain(text))
+                        }
+                        None => text.as_bytes() == &*value,
+                    };
+                    fits[i] &= texts.iter().any(is_it);
+                }
+            }
+        }
+        // Is this object only there for the one value in it?
+        let around = several.around.filter(|(_, bracket)| {
+            count == 1 && first == *bracket && seen.iter().all(|bits| *bits == 0)
+        });
+        let is_list = several.around.is_some_and(|(_, bracket)| bracket == b'[');
+        if let Some((inside, _)) = around.filter(|_| is_list) {
+            return Ok(inside);
+        }
+        // The one with the most members, and the first one of those. If none of them has all that
+        // it needs, then the error is about the one that comes closest.
+        let (mut best, mut closest) = ((0, None), (0, None));
+        for (i, choice) in several.choices.iter().enumerate() {
+            let seen = &seen[i * words..][..words];
+            let has_all =
+                seen.iter().zip(&choice.needed).all(|(seen, needed)| seen & needed == *needed);
+            let count = seen.iter().map(|word| word.count_ones()).sum::<u32>();
+            if fits[i] && has_all && count + 1 > best.0 {
+                best = (count + 1, Some(choice.want));
+            }
+            if count > closest.0 {
+                closest = (count, Some(choice.want));
+            } else if count == closest.0 {
+                closest.1 = None;
+            }
+        }
+        let only = match &*several.choices {
+            [only] if !is_list => Some(only.want),
+            _ => None,
+        };
+        let around = around.map(|(inside, _)| inside);
+        let found = best.1.or(around).or(several.other).or(closest.1).or(only);
+        found.ok_or(if is_list { Problem::Unfit(want) } else { Problem::NoneFits(want, None) })
+    }
+
     /// A list where each item has a type of its own.
     fn row(
         &self,
@@ -349,7 +451,7 @@ impl<'py, 'p> Typed<'py, 'p> {
         want: Want,
     ) -> Result<Value<'py>> {
         if items.len() < needed {
-            return Err(Problem::Length(want));
+            return Err(Problem::Length(want, Some(items.len())));
         }
         let row = PyTuple::new(self.py, items)?;
         match class {
@@ -374,7 +476,7 @@ impl<'py, 'p> Typed<'py, 'p> {
             return Ok(name);
         }
         let text = name.cast::<PyString>().map_err(PyErr::from)?.to_str()?;
-        let unfit = || Problem::Unfit(want);
+        let unfit = || Problem::Key(want, format!("{text:?}"));
         let (way, value) = match text {
             "true" | "false" => {
                 (&node.boolean, PyBool::new(self.py, text == "true").to_owned().into_any())
@@ -389,6 +491,17 @@ impl<'py, 'p> Typed<'py, 'p> {
     }
 }
 
+/// The text of a value as somebody would write it who only uses the escapes that are needed.
+fn without_escapes(value: &[u8]) -> Cow<'_, [u8]> {
+    if value.first() == Some(&b'"')
+        && value.contains(&b'\\')
+        && let Ok(text) = boltjson::from_slice::<String>(value)
+    {
+        return Cow::Owned(format!("\"{text}\"").into_bytes());
+    }
+    Cow::Borrowed(value)
+}
+
 /// Calls something that belongs to the user.
 #[inline(always)]
 fn call<'py>(
@@ -400,7 +513,9 @@ fn call<'py>(
 
 /// Is this what Python raises if a value is not right?
 pub(crate) fn is_about_value(py: Python<'_>, error: &PyErr) -> bool {
-    error.is_instance_of::<PyValueError>(py) || error.is_instance_of::<PyTypeError>(py)
+    error.is_instance_of::<PyValueError>(py)
+        || error.is_instance_of::<PyTypeError>(py)
+        || error.is_instance_of::<PyArithmeticError>(py)
 }
 
 impl<'py> Maker for Typed<'py, '_> {
@@ -422,6 +537,9 @@ impl<'py> Maker for Typed<'py, '_> {
         let none = PyNone::get(self.py).to_owned().into_any();
         if want.has(Want::NULL) {
             return Ok(Some(none));
+        }
+        if want.has(Want::LEFT_OUT) {
+            return Ok(None);
         }
         self.other(|node| &node.null, none, want)
     }
@@ -517,6 +635,13 @@ impl<'py> Maker for Typed<'py, '_> {
             List::Tuple(_) => PyTuple::new(py, items)?.into_any(),
             List::Row { needed, class, .. } => {
                 return self.row(items, *needed, class.as_ref(), want);
+            }
+            List::Only(_) => {
+                let mut items = items;
+                return match (items.next(), items.next()) {
+                    (Some(Some(value)), None) => Ok(Some(value)),
+                    _ => Err(Problem::Unfit(want)),
+                };
             }
             List::Never => return Err(Problem::Unfit(want)),
         }))
@@ -820,6 +945,20 @@ impl<'py> Maker for Typed<'py, '_> {
         if fits { Ok(want) } else { Err(Problem::Unfit(want)) }
     }
 
+    const CHOOSES: bool = true;
+
+    #[inline(always)]
+    fn is_open(&self, want: Want) -> bool {
+        !want.has(Want::UNUSED) && matches!(self.plan.node(want).object, Object::Several(_))
+    }
+
+    fn choose(&mut self, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
+        match &self.plan.node(want).object {
+            Object::Several(several) => self.class_of(several, want, ahead),
+            _ => Ok(want),
+        }
+    }
+
     #[inline(always)]
     fn item(&mut self, list: Want, index: usize) -> Result<Want> {
         if list.has(Want::UNUSED) {
@@ -829,14 +968,17 @@ impl<'py> Maker for Typed<'py, '_> {
             List::List(item, _) | List::Set(item) | List::FrozenSet(item) | List::Tuple(item) => {
                 Ok(*item)
             }
-            List::Row { items, .. } => items.get(index).copied().ok_or(Problem::Length(list)),
+            List::Row { items, .. } => items.get(index).copied().ok_or(Problem::Length(list, None)),
+            // If there is more than one, it does not matter any more what they are.
+            List::Only(item) => Ok(if index == 0 { *item } else { Want::NOBODY }),
             List::Never => Err(Problem::Unfit(list)),
         }
     }
 
     #[inline(always)]
     fn are_alike(&self, list: Want) -> bool {
-        list.has(Want::UNUSED) || !matches!(self.plan.node(list).list, List::Row { .. })
+        list.has(Want::UNUSED)
+            || !matches!(self.plan.node(list).list, List::Row { .. } | List::Only(_))
     }
 
     #[inline(always)]
@@ -848,8 +990,8 @@ impl<'py> Maker for Typed<'py, '_> {
                 | Object::TypedDict { members, .. }
                 | Object::Named { members, .. } => Some(members),
                 Object::Dict { value, .. } => return Ok(*value),
-                Object::Several(_) => return Ok(self.plan.anything()),
-                Object::Never => None,
+                // It is clear already which one of them it is.
+                Object::Several(_) | Object::Never => None,
             },
         };
         if let Some(member) = members.and_then(|members| members.find(name)) {

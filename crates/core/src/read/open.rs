@@ -174,6 +174,17 @@ pub trait Maker {
     fn opens(&mut self, want: Self::Want, _is_object: bool) -> Result<Self::Want, Self::Error> {
         Ok(want)
     }
+    /// Can an object be one of several kinds?
+    const CHOOSES: bool = false;
+    /// Is this the case here?
+    #[inline(always)]
+    fn is_open(&self, _: Self::Want) -> bool {
+        false
+    }
+    /// Finds out which one it is.
+    fn choose(&mut self, want: Self::Want, _: &mut dyn Ahead) -> Result<Self::Want, Self::Error> {
+        Ok(want)
+    }
     /// What is wanted of an item in a list, and if this is the same for all of them.
     #[inline(always)]
     fn item(&mut self, list: Self::Want, _index: usize) -> Result<Self::Want, Self::Error> {
@@ -203,6 +214,13 @@ pub trait Maker {
     /// about the value that ends here.
     #[inline(always)]
     fn fails_at(&mut self, _position: usize) {}
+}
+
+/// The members of an object that has not been read yet.
+pub trait Ahead {
+    /// Goes to the next one. Returns its name and the text of its value. There is nothing at the
+    /// end, or if the text is not JSON.
+    fn member(&mut self) -> Option<(&[u8], &[u8])>;
 }
 
 /// So many values can be inside of each other.
@@ -698,7 +716,8 @@ pub(crate) fn read_with<M: Maker>(
     ) -> Result<M::Value, Failure<M::Error>> {
         let reader = Reader::new(simd, document.text, None).with_room(document.room);
         let values = recycled(std::mem::take(&mut memory.values));
-        let mut open = Open { reader, maker, memory, values, depth: 0, failure: Failure::None };
+        let (failure, looks) = (Failure::None, Looks::default());
+        let mut open = Open { reader, maker, memory, values, depth: 0, failure, looks };
         let value = open.document(want);
         if value.is_none() {
             open.maker.fails_at(open.reader.position());
@@ -743,6 +762,110 @@ struct Open<'r, 'a, S: Simd, M: Maker> {
     values: Vec<(u32, M::Value)>,
     depth: usize,
     failure: Failure<M::Error>,
+    looks: Looks,
+}
+
+/// Looking ahead is only quick if it is not done over and over again for the same text.
+///
+/// If many objects are inside of each other and each of them has to be looked at first, then the
+/// innermost ones would be stepped over each time. So once it was too much, it is written down where
+/// all lists and objects end.
+#[derive(Default)]
+struct Looks {
+    /// So many bytes have been stepped over.
+    bytes: usize,
+    /// Where each list and object starts and ends, in the order of the text.
+    ends: Vec<(usize, usize)>,
+}
+
+impl Looks {
+    /// This is too much, as a multiple of the document.
+    const MOST: usize = 8;
+
+    /// The end of the value that starts at this place, if it is a list or an object, and if this is
+    /// known.
+    fn end(&self, start: usize) -> Option<usize> {
+        let at = self.ends.binary_search_by_key(&start, |&(start, _)| start).ok()?;
+        Some(self.ends[at].1)
+    }
+
+    /// Another list or object was stepped over.
+    fn note(&mut self, text: &[u8], count: usize) {
+        self.bytes += count;
+        if self.bytes / Looks::MOST > text.len() && self.ends.is_empty() {
+            self.write_down(text);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn write_down(&mut self, text: &[u8]) {
+        let (mut open, mut at) = (Vec::new(), 0);
+        while let Some(byte) = text.get(at) {
+            match byte {
+                b'"' => {
+                    at += 1;
+                    while text.get(at).is_some_and(|&byte| byte != b'"') {
+                        at += 1 + (text[at] == b'\\') as usize;
+                    }
+                }
+                b'[' | b'{' => {
+                    open.push(self.ends.len());
+                    self.ends.push((at, 0));
+                }
+                b']' | b'}' => match open.pop() {
+                    Some(start) => self.ends[start].1 = at + 1,
+                    None => break,
+                },
+                _ => {}
+            }
+            at += 1;
+        }
+        // Those that do not end are not in here.
+        self.ends.retain(|&(_, end)| end != 0);
+    }
+}
+
+/// Looks at the members of an object without reading them.
+struct LookAhead<'r, 'a, S: Simd> {
+    reader: &'r mut Reader<'a, S>,
+    looks: &'r mut Looks,
+    /// For names with escapes.
+    scratch: &'r mut Vec<u8>,
+    /// Where it goes on.
+    at: usize,
+    is_first: bool,
+}
+
+impl<S: Simd> Ahead for LookAhead<'_, '_, S> {
+    fn member(&mut self) -> Option<(&[u8], &[u8])> {
+        let text = self.reader.text();
+        self.reader.go_to(self.at);
+        self.reader.space();
+        if !std::mem::take(&mut self.is_first) {
+            self.reader.expect(b',').ok()?;
+            self.reader.space();
+        }
+        let start = self.reader.position();
+        if text.get(start) != Some(&b'"') {
+            return None;
+        }
+        let name = self.reader.place(start)?;
+        let value = after_colon(text, name.after())?;
+        self.at = match self.looks.end(value) {
+            Some(end) => end,
+            None => self.reader.place(value)?.after(),
+        };
+        if matches!(text.get(value), Some(b'{' | b'[')) {
+            self.looks.note(text, self.at - value);
+        }
+        let value = text.get(value..self.at)?;
+        if name.has_escapes() {
+            let resolved = resolve(self.reader.simd(), text, start + 1, self.scratch).ok()?;
+            return Some((&self.scratch[..resolved.len], value));
+        }
+        Some((text.get(start + 1..name.after() - 1)?, value))
+    }
 }
 
 /// The start of a value.
@@ -1007,12 +1130,35 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     #[inline(always)]
     fn opens(&mut self, pos: usize, want: M::Want, is_object: bool) -> Option<M::Want> {
         match self.maker.opens(want, is_object) {
+            Ok(want) if M::CHOOSES && is_object && self.maker.is_open(want) => {
+                self.choose(pos, want)
+            }
             Ok(want) => Some(want),
             Err(error) => {
                 self.reader.go_to(pos);
                 self.fail(Failure::Maker(error))
             }
         }
+    }
+
+    /// The object at `pos` can be one of several kinds. Finds out which one it is.
+    #[inline(never)]
+    fn choose(&mut self, pos: usize, want: M::Want) -> Option<M::Want> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || {
+                let mut ahead = LookAhead {
+                    reader: &mut self.reader,
+                    looks: &mut self.looks,
+                    scratch: &mut self.memory.scratch,
+                    at: pos + 1,
+                    is_first: true,
+                };
+                let choice = self.maker.choose(want, &mut ahead);
+                self.reader.go_to(pos);
+                Some(ok!(self, choice))
+            },
+        )
     }
 
     /// A string that nobody uses. It only has to be UTF-8, and this is only in question if it is

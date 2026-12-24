@@ -269,7 +269,7 @@ pub fn loads<'py>(
     if let Ok(text) = data.cast::<PyString>() {
         return match text.to_str() {
             Ok(text) => read(data.py(), text.as_bytes(), repair),
-            Err(error) => without_utf8(text, error, repair),
+            Err(error) => read(data.py(), without_utf8(text, error, repair)?.as_bytes(), true),
         };
     }
     read(data.py(), &bytes_of(data)?, repair)
@@ -285,7 +285,10 @@ fn into_type<'py>(
         return typed::read(bytes.as_bytes(), kind, repair);
     }
     if let Ok(text) = data.cast::<PyString>() {
-        return typed::read(text.to_str()?.as_bytes(), kind, repair);
+        return match text.to_str() {
+            Ok(text) => typed::read(text.as_bytes(), kind, repair),
+            Err(error) => typed::read(without_utf8(text, error, repair)?.as_bytes(), kind, true),
+        };
     }
     typed::read(&bytes_of(data)?, kind, repair)
 }
@@ -301,20 +304,17 @@ pub(crate) fn bytes_of(data: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
     })
 }
 
-/// A str can have characters that are only one half, and that is not allowed in UTF-8.
+/// A str can have characters that are only one half, and that is not allowed in UTF-8. This is the
+/// same text without them, if it may be repaired.
 #[cold]
-fn without_utf8<'py>(
-    text: &Bound<'py, PyString>,
-    error: PyErr,
-    repair: bool,
-) -> PyResult<Bound<'py, PyAny>> {
+fn without_utf8(text: &Bound<'_, PyString>, error: PyErr, repair: bool) -> PyResult<String> {
     if !error.is_instance_of::<PyUnicodeEncodeError>(text.py()) {
         return Err(error);
     }
     if !repair {
         return Err(about_input("str is not valid UTF-8: surrogates not allowed"));
     }
-    read(text.py(), with_whole_characters(text)?.as_bytes(), true)
+    with_whole_characters(text)
 }
 
 /// Puts the two halves of a character together, and replaces those that are alone.
@@ -415,7 +415,7 @@ fn read_broken<'py>(py: Python<'py>, text: &[u8]) -> PyResult<Option<Bound<'py, 
 }
 
 /// Text that is not valid UTF-8 can be repaired as well.
-fn as_text(text: &[u8]) -> PyResult<Cow<'_, str>> {
+pub(crate) fn as_text(text: &[u8]) -> PyResult<Cow<'_, str>> {
     if let Ok(text) = str::from_utf8(text) {
         return Ok(Cow::Borrowed(text));
     }

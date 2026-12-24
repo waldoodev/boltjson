@@ -1,17 +1,20 @@
 //! Reading documents right into the classes of the user.
 
+mod errors;
 mod maker;
 mod plan;
 mod times;
 
-use boltjson::__open::{self, Document, Spaces};
-use pyo3::exceptions::{PyRecursionError, PyUnicodeDecodeError};
+use boltjson::__open::{self, Document, Spaces, mistake, repair_broken};
+use boltjson::ErrorKind;
+use pyo3::exceptions::PyRecursionError;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 
-use crate::errors::about_input;
 use crate::memory::{Memories, Own, guarded, memories, with_memory};
-use crate::read;
+use crate::read::{self, as_text};
+use crate::typed::errors::as_error;
+pub(crate) use crate::typed::errors::{ValidationError, add_to};
 use crate::typed::maker::{Model, Problem, Typed};
 use crate::typed::plan::{Plan, Want};
 
@@ -24,45 +27,84 @@ thread_local! {
 }
 
 /// Reads a document into this type.
+///
+/// A document that fits is always read in the same way. Only if there is something wrong with it,
+/// `repair` gives it another chance.
 pub(crate) fn read<'py>(
     text: &[u8],
     kind: &Bound<'py, PyAny>,
-    _repair: bool,
+    repair: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let py = kind.py();
-    let plan = Plan::of(kind)?;
-    let plan = plan.get();
-    let mut spaces = Spaces::new();
-    let document = Document::new(text, &mut spaces);
     guarded(|| {
-        let mut problem = None;
-        let value = with_memory(&OWN, &MEMORIES, Memory::default, |memory| {
-            let mut maker = Typed::new(py, plan);
-            let value = __open::read(&document, &mut maker, memory, plan.root);
-            value.map_err(|error| problem = Some((error, maker.place))).ok()
-        });
-        match value {
-            None => Err(PyRecursionError::new_err("too many calls of loads inside of each other")),
-            Some(Some(Some(value))) => Ok(value),
-            Some(Some(None)) => Ok(py.None().into_bound(py)),
-            Some(None) => Err(problem.map_or_else(
-                || about_input("there is nothing"),
-                |(problem, place)| as_error(py, text, problem, place),
-            )),
+        let (py, plan) = (kind.py(), Plan::of(kind, false)?);
+        let mut failure = None;
+        if let Some(value) = read_as(py, text, plan.get(), &mut failure) {
+            return Ok(value);
+        }
+        match failure {
+            Some((problem, _)) if repair && problem.is_in_text(py) => read_again(text, kind),
+            failure => Err(as_error(py, text, plan.get(), failure)),
         }
     })
 }
 
+/// The place is where a list or an object starts, or where any other value ends.
+pub(crate) type Failure = Option<(Problem, usize)>;
+
+/// If this returns nothing, then `failure` says why.
+#[inline(always)]
+fn read_as<'py>(
+    py: Python<'py>,
+    text: &[u8],
+    plan: &Plan,
+    failure: &mut Failure,
+) -> Option<Bound<'py, PyAny>> {
+    let mut spaces = Spaces::new();
+    let document = Document::new(text, &mut spaces);
+    let value = with_memory(&OWN, &MEMORIES, Memory::default, |memory| {
+        let mut maker = Typed::new(py, plan);
+        let value = __open::read(&document, &mut maker, memory, plan.root);
+        value.map_err(|problem| *failure = Some((problem, maker.place))).ok()
+    });
+    if value.is_none() {
+        let error = PyRecursionError::new_err("too many calls of loads inside of each other");
+        *failure = Some((Problem::Python(error), 0));
+    }
+    // The document itself is always used, so there is a value.
+    value?.map(|value| value.unwrap_or_else(|| py.None().into_bound(py)))
+}
+
+/// Reads a document that does not fit. It can be broken, or its values can be written in another
+/// way than they should be.
 #[cold]
-fn as_error(py: Python<'_>, text: &[u8], problem: Problem, place: usize) -> PyErr {
-    match problem {
-        Problem::Json(error) => read::as_error(py, text, read::Problem::Json(error)),
-        Problem::Python(error) if error.is_instance_of::<PyUnicodeDecodeError>(py) => {
-            read::as_error(py, text, read::Problem::Python(error))
+#[inline(never)]
+fn read_again<'py>(text: &[u8], kind: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let (py, plan) = (kind.py(), Plan::of(kind, true)?);
+    let mut failure = None;
+    if mistake(text).is_none() {
+        if let Some(value) = read_as(py, text, plan.get(), &mut failure) {
+            return Ok(value);
         }
-        Problem::Python(error) | Problem::User(error) => error,
-        Problem::Unfit(_) => about_input(&format!("wrong type at {place}")),
-        Problem::Missing(name) => about_input(&format!("{name} is missing at {place}")),
-        Problem::Length(_) => about_input(&format!("wrong length at {place}")),
+        // Numbers can still be too large.
+        if !matches!(failure, Some((Problem::Json(_), _))) {
+            return Err(as_error(py, text, plan.get(), failure));
+        }
+    }
+    let whole = as_text(text)?;
+    let new = match repair_broken(&whole) {
+        Ok(new) => new,
+        // Somebody who is asked for one word may just say it.
+        Err(error)
+            if error.kind == ErrorKind::NoJson
+                && plan.get().is_for_one_value()
+                && !whole.trim().is_empty() =>
+        {
+            boltjson::to_string(whole.trim())
+        }
+        Err(error) => return Err(read::as_error(py, text, read::Problem::Json(error))),
+    };
+    match read_as(py, new.as_bytes(), plan.get(), &mut failure) {
+        Some(value) => Ok(value),
+        None => Err(as_error(py, new.as_bytes(), plan.get(), failure)),
     }
 }

@@ -37,6 +37,15 @@ pub(crate) fn explain(text: &[u8], error: Error) -> Error {
     }
 }
 
+/// The first mistake in a text, if there is one.
+#[cold]
+pub fn mistake(text: &[u8]) -> Option<Error> {
+    if let Err(e) = std::str::from_utf8(text) {
+        return Some(Error { kind: ErrorKind::NotUtf8, position: e.valid_up_to() });
+    }
+    Checker::new(text).document().err()
+}
+
 /// Is this valid from the start to the end, and can it be read? There are limits for how large
 /// numbers are, and for how many values are inside of each other.
 pub(crate) fn is_json(text: &[u8]) -> bool {

@@ -133,5 +133,9 @@ pub(crate) fn is_number(text: &str) -> bool {
     let first = text.as_bytes().first();
     first.is_some_and(|first| matches!(first, b'-' | b'0'..=b'9'))
         && !text.ends_with(|c: char| !c.is_ascii_digit())
-        && boltjson::from_str::<f64>(text).is_ok()
+        && match boltjson::from_str::<f64>(text) {
+            Ok(_) => true,
+            // It is too large for a float, but that is not what this is about.
+            Err(error) => error.kind == boltjson::ErrorKind::OutOfRange,
+        }
 }

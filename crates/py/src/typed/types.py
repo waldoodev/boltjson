@@ -2,8 +2,13 @@
 
 A type becomes a list of nodes. Each node says what to do with each kind of value. The values in lists and objects have
 nodes of their own, so a type can also be inside of itself. The first node takes everything as it is.
+
+With `repair=True`, there is a second plan for the same type. It also takes values that are written in another way than
+the type says, like language models do it: `"5"` for a number, or `firstName` for `first_name`.
 """
+import datetime
 import enum
+import re
 import sys
 import types
 import typing
@@ -27,34 +32,161 @@ def call(function):
     return ("call", function)
 
 
+def attempt(function):
+    """Calls this as well, but it returns `NotImplemented` if the value does not fit."""
+    return ("try", function)
+
+
+def then(way, function):
+    """Calls this with what has come out of another way. Here, `NotImplemented` means the same."""
+    return ("then", way, function)
+
+
+# The functions for `repair=True`. They never leave anything out: 5.5 does not become an int.
+NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+WHOLE = re.compile(r"[+-]?\d+", re.ASCII)
+NOTHING = ("", "null", "none", "nil", "n/a", "undefined")
+YES, NO = ("true", "yes", "y", "t", "on", "1"), ("false", "no", "n", "f", "off", "0")
+DAYS = ("%Y-%m-%d", "%Y/%m/%d", "%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y")
+HOURS = ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M:%S %p", "%I %p")
+
+
+def as_null(text):
+    return None if text.strip().lower() in NOTHING else NotImplemented
+
+
+def as_bool(value):
+    word = value.strip().lower() if isinstance(value, str) else {1: "1", 0: "0"}.get(value)
+    return True if word in YES else False if word in NO else NotImplemented
+
+
+def as_float(text):
+    number = float(text) if NUMBER.fullmatch(text.strip()) else None
+    return NotImplemented if number is None or abs(number) == float("inf") else number
+
+
+def as_int(value):
+    if isinstance(value, str):
+        if WHOLE.fullmatch(value.strip()):
+            return int(value)
+        value = as_float(value)
+    # In larger ones, not all digits are there any more.
+    is_exact = value is not NotImplemented and value.is_integer() and abs(value) <= 2 ** 53
+    return int(value) if is_exact else NotImplemented
+
+
+def as_moment(text, forms=DAYS):
+    for form in forms:
+        try:
+            return datetime.datetime.strptime(text.strip(), form)
+        except ValueError:
+            pass
+    return NotImplemented
+
+
+def as_day(text):
+    moment = as_moment(text)
+    return moment if moment is NotImplemented else moment.date()
+
+
+def as_time(text):
+    moment = as_moment(text, HOURS)
+    return moment if moment is NotImplemented else moment.time()
+
+
+def day_of(moment):
+    """The day alone, if nothing else is said."""
+    return NotImplemented if moment.time() != datetime.time() else moment.date()
+
+
+def without_errors(function):
+    def safe(value):
+        try:
+            return function(value)
+        except ValueError:
+            return NotImplemented
+    return safe
+
+
+def chained(first, second):
+    """Calls the second one with what comes out of the first one, if that has found something."""
+    def both(value):
+        value = first(value)
+        return value if value is NotImplemented else second(value)
+    return both
+
+
+def plain(text):
+    """Without anything that is only about the style: `In progress` and `IN_PROGRESS` are the same."""
+    return "".join(c for c in text.lower() if c.isalnum())
+
+
+def by_text(options):
+    """Finds one of a few values if it is written in another way. The first ones are the best names for them."""
+    words, numbers = {}, {}
+    for name, result in options:
+        is_number = NUMBER.fullmatch(name.strip())
+        known, key = (numbers, float(name)) if is_number else (words, plain(name))
+        if key != "" and known.setdefault(key, result) is not result:
+            known[key] = NotImplemented  # Nobody can tell which one is meant.
+
+    def find(value):
+        name = str(value) if not isinstance(value, bool) else "true" if value else "false"
+        if NUMBER.fullmatch(name.strip()):
+            return numbers.get(float(name), NotImplemented)
+        return words.get(plain(name), NotImplemented)
+    return find
+
+
 class Node:
     """What to do with each kind of value."""
     SCALARS = ("null", "boolean", "whole", "float", "string")
-    __slots__ = ("says", *SCALARS, "list", "object")
+    KINDS = (*SCALARS, "list", "object")
+    __slots__ = ("says", *KINDS, "texts", "more")
 
-    def __init__(self, says, **kinds):
+    def __init__(self, says, texts=None, more=None, **kinds):
         self.says = says
-        for kind in self.__slots__[1:]:
+        # If there are only a few values, this is how they are written.
+        self.texts = texts
+        # What else can be done with each kind of value, but only with `repair=True`. The lowest number comes first.
+        self.more = more or {}
+        for kind in self.KINDS:
             setattr(self, kind, kinds.get(kind))
 
     def all(self):
-        return tuple(getattr(self, name) for name in self.__slots__)
+        return (self.says, *(getattr(self, kind) for kind in self.KINDS))
+
+    def way(self, kind):
+        """All ways for a kind of value, one after the other."""
+        first = getattr(self, kind)
+        if first in (KEEP, FLOAT):
+            return first
+        ways = [way for _, way in sorted(self.more.get(kind, ()), key=lambda pair: pair[0])]
+        ways = [first, *ways] if first else ways
+        return ("first", ways) if len(ways) > 1 else ways[0] if ways else None
 
 
+def more(rank, way, *kinds):
+    return dict.fromkeys(kinds, [(rank, way)])
+
+
+NULL = Node("null", null=KEEP, more=more(1, attempt(as_null), "string"))
 SIMPLE = {
-    None: Node("null", null=KEEP),
-    type(None): Node("null", null=KEEP),
-    bool: Node("a bool", boolean=KEEP),
-    int: Node("an int", whole=KEEP),
-    float: Node("a float", whole=FLOAT, float=KEEP),
-    str: Node("a str", string=KEEP),
+    None: NULL,
+    type(None): NULL,
+    int: Node("an int", whole=KEEP, more=more(2, attempt(as_int), "float", "string")),
+    float: Node("a float", whole=FLOAT, float=KEEP, more=more(3, attempt(as_float), "string")),
+    bool: Node("a bool", boolean=KEEP, more=more(4, attempt(as_bool), "whole", "float", "string")),
+    str: Node("a str", string=KEEP, more={
+        **more(5, digits(str), "whole", "float"),
+        **more(5, table({True: "true", False: "false"}), "boolean"),
+    }),
 }
-# What it says, and what plan.rs does with the text.
+# What it says, what plan.rs does with the text, and what else there is.
 TIMES = {
-    ("datetime", "datetime"): ("a date with a time", "datetime"),
-    ("datetime", "date"): ("a date", "date"),
-    ("datetime", "time"): ("a time", "time"),
-    ("uuid", "UUID"): ("a UUID", "uuid"),
+    ("datetime", "datetime"): ("a date with a time", "datetime", attempt(as_moment)),
+    ("datetime", "date"): ("a date", "date", ("first", [attempt(as_day), then(("datetime",), day_of)])),
+    ("datetime", "time"): ("a time", "time", attempt(as_time)),
 }
 LISTS = ("list", "Sequence", "MutableSequence", "Collection", "Iterable", "Reversible")
 SETS = ("set", "Set", "MutableSet")
@@ -64,15 +196,19 @@ ABOUT_MEMBER = ("Required", "NotRequired", "ReadOnly", "Final")
 VARARGS, VARKEYWORDS = 4, 8
 
 
-def describe(kind):
-    """Returns the nodes of a type, and which one of them is about the type itself."""
+def describe(kind, loads=None):
+    """Returns the nodes of a type, and which one of them is about the type itself. With the function `loads`, this is
+    the plan for `repair=True`."""
+    if isinstance(kind, str):
+        raise TypeError(f"the type has to be a class, not only its name: {kind!r}")
     plan = Plan()
     number = plan.add(kind)
-    return [node.all() for node in plan.nodes], number
+    nodes = Loose(plan, loads).nodes if loads else plan.nodes
+    return [node.all() for node in nodes], number
 
 
 def unknown(kind, why=""):
-    return TypeError(f"boltjson cannot read a {kind.__qualname__ if isinstance(kind, type) else kind}{why}")
+    return TypeError(f"boltjson cannot read the type {kind.__qualname__ if isinstance(kind, type) else kind}{why}")
 
 
 def hints_of(kind):
@@ -150,8 +286,10 @@ def name_of(hint):
 
 
 class Plan:
+    """The nodes of a type, if every value has to be what the type says."""
+
     def __init__(self):
-        self.nodes = [self.anything(KEEP)]
+        self.nodes, self.kinds = [self.anything(KEEP)], [typing.Any]
         self.known = {typing.Any: 0, object: 0}
 
     def add(self, kind):
@@ -163,6 +301,7 @@ class Plan:
             pass  # Something in it has no hash.
         if number == len(self.nodes):
             self.nodes.append(None)
+            self.kinds.append(kind)
             self.nodes[number] = self.node(kind)
         return number
 
@@ -235,10 +374,13 @@ class Plan:
         if issubclass(base, enum.Enum):
             return self.enum(base)
         if place in TIMES:
-            says, how = TIMES[place]
-            return Node(says, string=(how, base))
+            says, how, other = TIMES[place]
+            return Node(says, string=(how,), more=more(2, other, "string"))
+        if place == ("uuid", "UUID"):
+            return Node("a UUID", string=("uuid", base), more=more(2, attempt(without_errors(base)), "string"))
         if place == ("decimal", "Decimal"):
-            return Node("a number", whole=digits(base), float=digits(base), string=("number", base))
+            in_quotes = attempt(lambda text: base(text.strip()) if NUMBER.fullmatch(text.strip()) else NotImplemented)
+            return Node("a number", whole=digits(base), float=digits(base), string=("number", base), more=more(2, in_quotes, "string"))
         says = f"an object ({base.__qualname__})"
         if issubclass(base, dict) and hasattr(base, "__required_keys__"):
             return Node(says, object=self.typed_dict(base, args))
@@ -251,11 +393,11 @@ class Plan:
             return node if getattr(base, "__pydantic_root_model__", False) else Node(says, object=node.object)
         # Somebody's own kind of number or text.
         if issubclass(base, int):
-            return Node("an int", whole=call(base))
+            return Node("an int", whole=call(base), more=more(2, attempt(chained(as_int, base)), "float", "string"))
         if issubclass(base, float):
-            return Node("a float", whole=call(base), float=call(base))
+            return Node("a float", whole=call(base), float=call(base), more=more(3, attempt(chained(as_float, base)), "string"))
         if issubclass(base, str):
-            return Node("a str", string=call(base))
+            return Node("a str", string=call(base), more=more(5, digits(base), "whole", "float"))
         raise unknown(kind)
 
     def dataclass(self, kind, args):
@@ -275,7 +417,9 @@ class Plan:
         """How to make an object of these members. It is the same as if somebody calls the class."""
         known = parameters(function)
         if known is None or kind.__new__ is not object.__new__ or type(kind).__call__ is not type.__call__:
-            return ("named", kind, self.members(members))
+            fields, missing = kind.__dataclass_fields__, sys.modules["dataclasses"].MISSING
+            needed = [name for name in members if fields[name].default is fields[name].default_factory is missing]
+            return ("named", kind, self.members(members), needed)
         names, count, defaults = known
         for name in names:
             if name not in members and name not in defaults:
@@ -283,7 +427,7 @@ class Plan:
         # There can be something that only `__init__` knows how to make.
         made = [name for name, value in defaults.items() if type(value).__name__ == "_HAS_DEFAULT_FACTORY_CLASS"]
         members = self.members({name: hint for name, hint in members.items() if name in names})
-        return ("class", kind, members, names, count, defaults, made, in_order(function), only_fills(kind, names))
+        return ("class", kind, members, names, count, defaults, made, in_order(function), only_fills(kind, names), False)
 
     def named_tuple(self, kind, args):
         values, hints = variables_of(kind, args)[kind], hints_of(kind)
@@ -291,7 +435,7 @@ class Plan:
         members = self.members({name: filled(hints.get(name, typing.Any), values) for name in names})
         return Node(f"a list ({kind.__qualname__})",
                     list=("row", [number for _, number in members], len(names) - len(defaults), kind),
-                    object=("class", kind, members, names, len(names), defaults, [], None, False))
+                    object=("class", kind, members, names, len(names), defaults, [], None, False, False))
 
     def typed_dict(self, kind, args):
         values, hints = variables_of(kind, args)[kind], hints_of(kind)
@@ -304,12 +448,13 @@ class Plan:
         return ("typed dict", self.members({name: filled(hint, values) for name, hint in hints.items()}), needed)
 
     def enum(self, kind):
-        more = getattr(kind._missing_, "__func__", None) is not enum.Enum._missing_.__func__
-        return self.options([(member.value, member) for member in kind.__members__.values()], kind, kind if more else None)
+        others = getattr(kind._missing_, "__func__", None) is not enum.Enum._missing_.__func__
+        members = kind.__members__
+        return self.options([(member.value, member) for member in members.values()], kind, kind if others else None, members)
 
-    def options(self, pairs, kind, more=None):
-        """Only these values, and what each of them becomes. A function can know `more` of them."""
-        tables, texts = {}, {}
+    def options(self, pairs, kind, others=None, names=None):
+        """Only these values, and what each of them becomes. A function can know `others`, and they can have `names`."""
+        tables, texts, words = {}, {}, []
         for value, result in pairs:
             if value is None:
                 name, text = "null", "null"
@@ -329,13 +474,19 @@ class Plan:
             # The first one counts. The others are only more names for it.
             tables.setdefault(name, {}).setdefault(value, result)
             texts[text] = None
+            words.append((value if name == "string" else text, result))
         if not tables:
             raise unknown(kind, ", because its values are no JSON")
-        if more:
+        if others:
             for name in Node.SCALARS[1:]:
                 tables.setdefault(name, {})
         says = ", ".join(list(texts)[:12]) + (", ..." if len(texts) > 12 else "")
-        return Node(f"one of {says}" if len(texts) > 1 else says, **{name: table(values, more) for name, values in tables.items()})
+        # The value itself comes before its name.
+        values = {plain(word) for word, _ in words}
+        words += [(name, result) for name, result in (names or {}).items() if plain(name) not in values]
+        return Node(f"one of {says}" if len(texts) > 1 else says, None if others else list(texts),
+                    more(0, attempt(by_text(words)), *Node.SCALARS[1:]),
+                    **{name: table(values, others) for name, values in tables.items()})
 
     def union(self, kinds, kind):
         """Each kind of value can only be for one of them, or nobody could tell which one is meant."""
@@ -352,6 +503,7 @@ class Plan:
             if KEEP in ways:
                 del ways[ways.index(KEEP) + 1:]
             setattr(new, name, ways[0] if len(ways) == 1 else ("first", ways) if ways else None)
+            new.more[name] = [pair for node in nodes for pair in node.more.get(name, ())]
         lists = [node.list for node in nodes if node.list]
         if len(lists) > 1:
             raise unknown(kind, ", because nobody can tell which kind of list is meant")
@@ -364,5 +516,175 @@ class Plan:
             adapter = sys.modules["pydantic"].TypeAdapter(typing.Union[tuple(one for one, _ in objects)])
             new.object = ("dict", 0, None, adapter.validate_python)
         elif objects:
-            new.object = ("several", [self.add(one) for one, _ in objects])
+            new.object = self.several([(self.add(one), object) for one, object in objects], kind)
         return new
+
+    def option(self, number, object):
+        """What the members say about a class: which ones there are, which ones are needed, and which values they can have
+        if these are only a few."""
+        if object[0] == "class":
+            members = object[2]
+            needed = [name for name, _ in members if name not in object[5]]
+        else:
+            members, needed = object[-2:]
+        texts = [(name, self.nodes[at].texts) for name, at in members if self.nodes[at] and self.nodes[at].texts]
+        return number, [name for name, _ in members], needed, texts
+
+    def several(self, objects, kind):
+        """The members of an object tell which class it is for."""
+        options, others = [], []
+        for number, object in objects:
+            if object[0] == "several":
+                options += object[1]
+                others += [object[2]] if object[2] is not None else []
+            elif object[0] == "dict":
+                others.append(number)
+            else:
+                options.append(self.option(number, object))
+        if len(others) > 1:
+            raise unknown(kind, ", because nobody can tell which kind of dict is meant")
+        # Best is a member that is in all of them, with other values in each.
+        tag = None
+        for name, _ in options[0][3] if options else ():
+            pairs = [(text, option[0]) for option in options for own, texts in option[3] if own == name for text in texts]
+            is_in_all = all(name in dict(option[3]) for option in options)
+            if is_in_all and len({text for text, _ in pairs}) == len(pairs):
+                tag = (name, pairs)
+                break
+        return ("several", options, others[0] if others else None, tag, None, False)
+
+
+class Missing:
+    """Stands for a member that is not there."""
+
+
+def dict_of(names, make):
+    """Puts the members into a dict, but only those that are there."""
+    return lambda *values: make({name: value for name, value in zip(names, values) if value is not Missing})
+
+
+def itself(value):
+    return value
+
+
+def only_value(values):
+    [value] = values.values()
+    return value
+
+
+class Loose:
+    """The plan for `repair=True`. All that is new comes after what the type says by itself, so a value that fits already
+    does not become another one."""
+
+    def __init__(self, plan, loads):
+        self.plan, self.loads, self.old = plan, loads, plan.nodes
+        self.nodes = list(self.old)
+        for number in range(1, len(self.old)):
+            if self.old[number] is not self.old[0]:
+                self.nodes[number] = self.node(number)
+
+    def add(self, says, object):
+        self.nodes.append(Node(says, object=object))
+        return len(self.nodes) - 1
+
+    def node(self, number):
+        old = self.old[number]
+        kinds = {name: getattr(old, name) for name in Node.KINDS}
+        new = Node(old.says, old.texts, {name: list(ways) for name, ways in old.more.items()}, **kinds)
+
+        def also(rank, way, *names):
+            for name in names:
+                new.more.setdefault(name, []).append((rank, way))
+
+        pack = self.packer(old.list)
+        if old.list or old.object:
+            also(6, attempt(self.inside(number)), "string")
+        if pack:
+            # One value stands for a list with nothing else in it, and null for a list without anything.
+            item = self.old[old.list[1]]
+            for name in Node.SCALARS[1:]:
+                if item.way(name):
+                    also(7, then(item.way(name), lambda value: pack([value])), name)
+            also(8, attempt(lambda _: pack([])), "null")
+            if not old.object:
+                new.object = self.opened(number, item.object, "[", lambda value: pack([value]))
+        elif not old.list:
+            new.list = ("only", number)
+        if old.object and old.object[0] == "dict":
+            end = old.object[3] or dict
+            if isinstance(end, type):
+                also(8, attempt(lambda _: end()), "null")
+        elif old.object:
+            new.object = self.opened(number, old.object, "{")
+        for name in Node.SCALARS:
+            setattr(new, name, new.way(name))
+        return new
+
+    @staticmethod
+    def packer(how):
+        """What makes a list of this kind."""
+        if not how or how[0] == "row":
+            return None
+        return {"list": how[-1] or itself, "set": set, "frozenset": frozenset, "tuple": tuple}[how[0]]
+
+    def inside(self, number):
+        """Reads a string that has JSON in it."""
+        kind, takes_objects = self.plan.kinds[number], bool(self.old[number].object)
+
+        def read(text):
+            text = text.strip()
+            if text[:1] not in ("{", "["):
+                return NotImplemented
+            try:
+                try:
+                    self.loads(text)
+                except ValueError:
+                    # This could just as well be a text that happens to start with a bracket.
+                    if text[0] == "[" or not takes_objects:
+                        return NotImplemented
+                return self.loads(text, type=kind, repair=True)
+            except RecursionError:
+                return NotImplemented
+        return read
+
+    def opened(self, number, object, first, pack=None):
+        """An object whose names can be in another style. It can also be the only value of another object. Then `first` is
+        how that value starts. If a list is wanted here, `pack` makes one."""
+        options, other, tag = [], None, None
+        if object is None:
+            pass
+        elif object[0] == "dict":
+            other = self.packed(object, pack)
+        elif object[0] == "several":
+            _, options, other, tag, *_ = object
+            other = other if other is None else self.packed(self.old[other].object, pack)
+        else:
+            options = [self.plan.option(number, object)]
+        new = {option[0]: self.maker(option[0], object if len(options) == 1 else None, pack) for option in options}
+        options = [(at, names, [name for name in names if name not in self.nodes[at].object[5]], texts)
+                   for at, names, texts in ((new[at], names, texts) for at, names, _, texts in options)]
+        tag = tag and (tag[0], [(text, new[at]) for text, at in tag[1]])
+        around = None
+        if other is None or pack and not self.old[object[1]].list or pack and object[1] == 0:
+            around = self.add(self.old[number].says, ("dict", number, None, only_value)), first
+        return ("several", options, other, tag, around, True)
+
+    def packed(self, object, pack):
+        _, value, name, end = object
+        return self.add("an object", ("dict", value, name, chained(end or itself, pack) if pack else end))
+
+    def maker(self, number, object, pack):
+        """A node only for the objects of one class."""
+        how, *rest = object if object and object[0] != "several" else self.old[number].object
+        if how == "class":
+            make, members, names, count, defaults, made, init, fills, _ = rest
+        else:
+            make, members, needed = rest if how == "named" else (None, *rest)
+            names = [name for name, _ in members]
+            count, defaults, made = len(names), {name: Missing for name in names if name not in needed}, []
+            make, init, fills = dict_of(names, (lambda values, kind=make: kind(**values)) if make else itself), None, False
+        # What can be null can also be missing.
+        defaults = {**{name: None for name, at in members if at and self.old[at].null}, **defaults}
+        if pack:
+            make, init, fills = (lambda *values, kind=make, **named: pack(kind(*values, **named))), None, False
+        return self.add(self.old[number].says, ("class", make, members, names, count, defaults, made, init, fills, True))

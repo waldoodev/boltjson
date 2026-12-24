@@ -13,6 +13,7 @@ mod lists;
 pub(crate) mod memo;
 mod numbers;
 pub(crate) mod open;
+pub(crate) mod path;
 mod powers;
 pub(crate) mod reader;
 mod rows;

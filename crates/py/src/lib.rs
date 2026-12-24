@@ -29,6 +29,8 @@ mod boltjson {
     use super::read::{loads, repair};
     #[pymodule_export]
     use super::stream::Stream;
+    #[pymodule_export]
+    use super::typed::ValidationError;
     #[cfg(feature = "lab")]
     #[pymodule_export]
     use super::write::written;
@@ -47,6 +49,7 @@ mod boltjson {
         module.add("JSONEncodeError", module.py().get_type::<PyTypeError>())?;
         module.add("__version__", env!("CARGO_PKG_VERSION"))?;
         crate::memory::prepare();
+        crate::typed::add_to(module)?;
         crate::options::add_to(module)
     }
 }
