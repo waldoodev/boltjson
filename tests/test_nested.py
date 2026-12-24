@@ -1,8 +1,11 @@
 """Values inside of values and calls inside of calls. None of this must ever end the program."""
+import ctypes
 import dataclasses
 import enum
+import functools
 import itertools
 import json
+import sys
 import threading
 
 import pytest
@@ -41,7 +44,8 @@ def nest(wrap, count, thing):
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("kind", WRAPS)
 def test_all_depths(kind, mode):
-    for count in [*range(1, 70), 100, 200, 250]:
+    """The first ones are written in another way than those that are very deep."""
+    for count in [*range(1, 130), 200, 250]:
         for thing in (1, [], {}, [1.5, 2.5], Color.RED, (), {"b": {"c": 1}, "a": [None]}):
             thing = nest(WRAPS[kind], count, thing)
             assert boltjson.dumps(thing, option=MODES[mode]) == orjson.dumps(thing, option=MODES[mode])
@@ -71,6 +75,56 @@ def test_what_was_read_can_be_written(before, after, most):
         for document in (before * count + "0" + after * count, before * count):
             with pytest.raises(boltjson.JSONDecodeError):
                 boltjson.loads(document)
+
+
+def used_stack():
+    """How many bytes of its stack this thread has used at most. Only Windows can tell."""
+    class Region(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_size_t), ("whole", ctypes.c_size_t), ("first", ctypes.c_ulong),
+                    ("part", ctypes.c_ushort), ("size", ctypes.c_size_t), ("state", ctypes.c_ulong),
+                    ("protect", ctypes.c_ulong), ("type", ctypes.c_ulong)]
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.VirtualQuery.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+    low, high, region = ctypes.c_size_t(), ctypes.c_size_t(), Region()
+    kernel.GetCurrentThreadStackLimits(ctypes.byref(low), ctypes.byref(high))
+    at = low.value
+    while at < high.value:
+        kernel.VirtualQuery(at, ctypes.byref(region), ctypes.sizeof(region))
+        # A page is there as soon as it was used once, and before the last one there is a guard.
+        if region.state == 0x1000 and not region.protect & 0x100:
+            return high.value - at
+        at = region.base + region.size
+
+
+def test_little_of_the_stack():
+    """However deep a value is, one call takes about 50 KB of the stack. Some systems give threads only a bit more, and
+    if it is not enough, there is no error: the program ends."""
+    jobs = []
+    for kind, mode in itertools.product(WRAPS, MODES):
+        thing = nest(WRAPS[kind], 1024, 1)
+        document = boltjson.dumps(thing, option=MODES[mode])
+        jobs += [(f"dumps {kind} {mode}", functools.partial(boltjson.dumps, thing, option=MODES[mode]), document),
+                 (f"loads {kind} {mode}", functools.partial(boltjson.loads, document), None),
+                 (f"repair {kind} {mode}", functools.partial(boltjson.loads, document[:-1], repair=True), None)]
+    is_windows, done = sys.platform == "win32", []
+
+    def work(name, job, result):
+        before = used_stack() if is_windows else 0
+        found = job()
+        assert result is None or found == result
+        done.append((name, (used_stack() if is_windows else 0) - before))
+
+    usual = threading.stack_size(256 * 1024)
+    try:
+        for job in jobs:
+            thread = threading.Thread(target=work, args=job)
+            thread.start()
+            thread.join()
+    finally:
+        threading.stack_size(usual)
+    assert [name for name, *_ in jobs] == [name for name, _ in done]
+    assert [(name, used) for name, used in done if used > 64 * 1024] == []
 
 
 def test_values_in_themselves():
@@ -155,7 +209,7 @@ def test_default(mode):
         calls = itertools.count(1)
         return lambda _: result if next(calls) % steps == 0 else Unknown()
 
-    for result, count, steps in itertools.product(results, (0, 1, 3, 30, 33, 40), (1, 2, 5)):
+    for result, count, steps in itertools.product(results, (0, 1, 3, 30, 33, 60, 150), (1, 2, 5)):
         for wrap in WRAPS.values():
             for thing in (nest(wrap, count, Unknown()), nest(wrap, count, [Unknown(), {"x": Unknown()}, 2])):
                 expected = orjson.dumps(thing, default(result, steps), MODES[mode])
@@ -191,7 +245,7 @@ class Stop(BaseException):
     pass
 
 
-@pytest.mark.parametrize("count", [0, 1, 40])
+@pytest.mark.parametrize("count", [0, 1, 40, 150])
 def test_errors_in_default(count):
     def fail(error):
         raise error
@@ -269,7 +323,7 @@ class Changing:
     b: object = 1
 
 
-@pytest.mark.parametrize("wraps", [0, 40])
+@pytest.mark.parametrize("wraps", [0, 40, 150])
 def test_default_can_change_things(wraps):
     """Whatever the function does with what is just being written, the program has to go on."""
     def attempt(thing, change):

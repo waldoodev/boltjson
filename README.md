@@ -136,7 +136,13 @@ All of the damage was made by a script, and I wrote both, the script and the lib
 
 To be fair to the others: jsonrepair is made for a text that is JSON and nothing else, not for finding it in an answer with words around it, and it keeps the look of the document while boltjson gives you data. json_repair has more options, like following a schema.
 
-You can [try it in your browser](https://waldoodev.github.io/boltjson/) with your own text. The rules are in [docs/repair.md](docs/repair.md). If your model breaks JSON in a way that boltjson gets wrong, I'd like to see it.
+You can [try it in your browser](https://waldoodev.github.io/boltjson/) with your own text, or in a terminal:
+
+```sh
+boltjson --repair answer.txt
+```
+
+Without a file it takes what you paste or pipe into it, and without `--repair` it only makes JSON readable, like `python -m json.tool`. The rules are in [docs/repair.md](docs/repair.md). If your model breaks JSON in a way that boltjson gets wrong, I'd like to see it.
 
 ## Answers that are still coming in
 

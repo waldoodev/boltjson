@@ -31,7 +31,7 @@ use crate::memory::{Memories, Own, guarded, memories, no_memory, with_memory};
 use crate::options::{self, APPEND_NEWLINE, INDENT_2, SORT_KEYS, STRICT_INTEGER};
 use known::{Known, exactly, is};
 use numbers::{MANY, Numbers, row_of};
-use steep::{STEEP, Unfinished};
+use steep::{Rest, place_on_stack};
 
 pub(crate) use others::Fragment;
 
@@ -59,8 +59,14 @@ struct Writer<'r, 'py, S, O, const PRETTY: bool> {
     numbers: &'r mut Numbers,
     /// So many lists, dicts and so on are around the value.
     depth: usize,
-    /// What `steep` has to write next.
-    waiting: Option<Unfinished<'py>>,
+    /// Where the stack was at the start.
+    top: usize,
+    /// What `steep` has to write. The next one is on top.
+    pile: Vec<Rest<'py>>,
+    /// Is `steep` just writing it?
+    is_in_steep: bool,
+    /// Is this the start of something?
+    is_new: bool,
     /// The members of all dicts that are just being sorted, and what they are sorted by.
     held: Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>,
     keys: Vec<(u64, usize)>,
@@ -353,11 +359,11 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
     fn list(&mut self, list: &Bound<'py, PyList>, place: u16, at: usize) -> Option<usize> {
         // Other threads could change the list in between, but nobody can change a tuple.
         #[cfg(Py_GIL_DISABLED)]
-        if self.depth >= STEEP || self.direct.is_none() {
+        if self.is_steep() || self.direct.is_none() {
             return self.tuple(&list.to_tuple(), place, at);
         }
-        if self.depth >= STEEP {
-            return self.later(Unfinished::list(list.iter()), at);
+        if self.is_steep() {
+            return self.later(*b"[]", list.iter().map(Rest::Item), at);
         }
         if let Some(direct) = self.direct {
             return self.direct_items(direct, Row::List(list), place, at);
@@ -367,8 +373,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
 
     #[inline(never)]
     fn tuple(&mut self, tuple: &Bound<'py, PyTuple>, place: u16, at: usize) -> Option<usize> {
-        if self.depth >= STEEP {
-            return self.later(Unfinished::list(tuple.iter()), at);
+        if self.is_steep() {
+            return self.later(*b"[]", tuple.iter().map(Rest::Item), at);
         }
         if let Some(direct) = self.direct {
             return self.direct_items(direct, Row::Tuple(tuple), place, at);
@@ -513,8 +519,13 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         place: u16,
         at: usize,
     ) -> Option<usize> {
-        if self.depth >= STEEP {
-            return self.later(Unfinished::dict::<CLASS>(dict), at);
+        if self.is_steep() {
+            let members = peek::members(dict);
+            let members = self.good(members)?;
+            return match CLASS {
+                true => self.later(*b"{}", members.map(|(n, v)| Rest::Attribute(n, v)), at),
+                false => self.later(*b"{}", members.map(|(n, v)| Rest::Member(n, v)), at),
+            };
         }
         if let Some(direct) = self.direct {
             return self.direct_members(direct, dict, CLASS, place, at);
@@ -732,8 +743,7 @@ impl Walk<'_, '_> {
         } else {
             known
         };
-        let (depth, waiting) = (0, None);
-        let (held, keys) = (Vec::new(), Vec::new());
+        let (pile, held, keys) = (Vec::new(), Vec::new(), Vec::new());
         let largest = if options & STRICT_INTEGER != 0 { LARGEST_WHOLE } else { u64::MAX };
         let direct = known.direct.map(|direct| direct.up_to(largest));
         #[cfg(Py_GIL_DISABLED)]
@@ -743,8 +753,11 @@ impl Walk<'_, '_> {
             out,
             known,
             numbers,
-            depth,
-            waiting,
+            depth: 0,
+            top: place_on_stack(),
+            pile,
+            is_in_steep: false,
+            is_new: false,
             held,
             keys,
             #[cfg(not(Py_GIL_DISABLED))]

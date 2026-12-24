@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A document from outside crashes the process
+    url: https://github.com/waldoodev/boltjson/security/advisories/new
+    about: Please report this in private, not as an issue.

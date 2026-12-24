@@ -32,6 +32,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+boltjson = "boltjson.__main__:main"
+
 [project.urls]
 Repository = "https://github.com/waldoodev/boltjson"
 Benchmarks = "https://github.com/waldoodev/boltjson/blob/main/docs/benchmarks.md"

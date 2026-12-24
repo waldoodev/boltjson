@@ -17,7 +17,7 @@ use crate::options::{
 };
 use crate::write::classes::{Base, Class, Kind};
 use crate::write::known::exactly;
-use crate::write::steep::{self, STEEP, Unfinished};
+use crate::write::steep::Rest;
 use crate::write::texts::{self, Room};
 use crate::write::{Writer, after};
 
@@ -376,15 +376,15 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         mut at: usize,
     ) -> Option<usize> {
         let names = self.known.classes.slots[number as usize].clone();
-        if self.depth >= STEEP {
+        if self.is_steep() {
             let mut members = Vec::new();
             for name in names.iter() {
                 let name = name.bind(value.py());
                 if let Some(value) = self.good(value.getattr_opt(name))? {
-                    members.push((steep::Name::Object(name.clone().into_any()), value));
+                    members.push(Rest::Member(name.clone().into_any(), value));
                 }
             }
-            return self.later(Ok(Unfinished::members(members)), at);
+            return self.later(*b"{}", members.into_iter(), at);
         }
         self.depth += 1;
         let shared = self.known.shapes.shared(place);

@@ -2,9 +2,9 @@
 //!
 //! Each list in a list takes some room on the stack if a function calls itself for it. Nobody
 //! knows how much of it is left, and running out of it would be the end of the whole program.
-//! So from some depth on, the functions for lists, dicts and the like do not go through them
-//! any more. They only hand over what is in there, and one function writes it bit by bit. That
-//! is slower, but hardly any value is as deep as this.
+//! So once a call has used enough of it, the functions for lists, dicts and the like do not go
+//! through them any more. They only put what is in there on a pile, and one function writes the
+//! pile from top to bottom.
 
 use std::convert::Infallible;
 
@@ -12,97 +12,116 @@ use boltjson::__open::{Out, Simd};
 use peek::DEEPEST_LINE;
 use peek::shapes::ROOT;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
 
-use crate::memory::collect;
+use crate::memory::no_memory;
 use crate::write::known::exactly;
 use crate::write::{DEEPEST, Writer, classes};
 
-/// This is where it starts.
-pub(super) const STEEP: usize = DEEPEST_LINE;
+/// So many bytes of the stack can be used for one value. This is enough for about 100 lists or 60
+/// dicts inside of each other.
+const MOST_STACK: usize = 40 << 10;
 
-/// What is before a value.
-pub(super) enum Name<'py> {
-    /// There are no names in lists.
-    Nothing,
-    Object(Bound<'py, PyAny>),
+/// For so few of them, it is always enough, so nobody has to look.
+const FEW: usize = 16;
+
+/// Somewhere on the stack, near its end.
+#[inline(always)]
+pub(super) fn place_on_stack() -> usize {
+    let here = 0_u8;
+    std::ptr::from_ref(&here).addr()
 }
 
-/// A list or something with members that has not been written completely.
-pub(super) struct Unfinished<'py> {
-    rest: std::vec::IntoIter<(Name<'py>, Bound<'py, PyAny>)>,
-    /// What comes next: a bracket at first, and then a comma.
-    before: u8,
-    end: u8,
-}
-
-impl<'py> Unfinished<'py> {
-    pub fn list(items: impl Iterator<Item = Bound<'py, PyAny>>) -> PyResult<Self> {
-        let rest = collect(items.map(|item| (Name::Nothing, item)))?;
-        Ok(Unfinished { rest: rest.into_iter(), before: b'[', end: b']' })
-    }
-
-    pub fn members(members: Vec<(Name<'py>, Bound<'py, PyAny>)>) -> Self {
-        Unfinished { rest: members.into_iter(), before: b'{', end: b'}' }
-    }
-
-    /// The attributes of an object that has a `CLASS`, or simply a dict.
-    pub fn dict<const CLASS: bool>(dict: &Bound<'py, PyDict>) -> PyResult<Self> {
-        let is_visible = |name: &_| !CLASS || !exactly(name).is_some_and(classes::is_hidden);
-        // Python code can change the dict as soon as anything else happens, even if a name has to be
-        // looked at.
-        let members = collect(peek::members(dict)?)?.into_iter();
-        let members = members.filter(|(name, _)| is_visible(name));
-        let members = collect(members.map(|(name, value)| (Name::Object(name), value)))?;
-        Ok(Self::members(members))
-    }
+/// Something that has to be written, in a list or in something with members.
+pub(super) enum Rest<'py> {
+    Item(Bound<'py, PyAny>),
+    Member(Bound<'py, PyAny>, Bound<'py, PyAny>),
+    /// The same in an object that has a class, so some names are not written.
+    Attribute(Bound<'py, PyAny>, Bound<'py, PyAny>),
+    /// This was all of it. The rest belongs to what is around it.
+    End([u8; 2]),
 }
 
 impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py, S, O, PRETTY> {
-    /// Writes this, or leaves that to the call of `steep` that this comes from.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn later(&mut self, value: PyResult<Unfinished<'py>>, at: usize) -> Option<usize> {
-        let value = self.good(value)?;
-        if self.depth > STEEP {
-            self.waiting = Some(value);
-            return Some(at);
-        }
-        self.steep(value, at)
+    /// Is this too deep for going through a list or a dict in the usual way? Then what is in it has
+    /// to go to `later`.
+    #[inline(always)]
+    pub(super) fn is_steep(&self) -> bool {
+        self.depth >= FEW && self.is_far_down()
     }
 
     #[inline(never)]
-    fn steep(&mut self, mut inner: Unfinished<'py>, mut at: usize) -> Option<usize> {
-        let mut outer = Vec::new();
-        self.depth += 1;
+    fn is_far_down(&self) -> bool {
+        self.is_in_steep
+            || PRETTY && self.depth >= DEEPEST_LINE
+            || self.depth >= DEEPEST / 2
+            || self.top.abs_diff(place_on_stack()) > MOST_STACK
+    }
+
+    /// Writes a list or something with members that has this in it, or leaves that to the call of
+    /// `steep` that this comes from.
+    ///
+    /// Python code can change a list or a dict as soon as anything else happens, so all of it goes on
+    /// the pile at once.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn later(
+        &mut self,
+        brackets: [u8; 2],
+        mut contents: impl Iterator<Item = Rest<'py>>,
+        at: usize,
+    ) -> Option<usize> {
+        let start = self.pile.len();
+        let mut next = Some(Rest::End(brackets));
+        while let Some(rest) = next {
+            if self.pile.len() == self.pile.capacity()
+                && self.pile.try_reserve(1 + contents.size_hint().0).is_err()
+            {
+                return self.fail(no_memory());
+            }
+            self.pile.push(rest);
+            next = contents.next();
+        }
+        self.pile[start + 1..].reverse();
+        self.is_new = true;
+        if self.is_in_steep { Some(at) } else { self.steep(at) }
+    }
+
+    /// Writes everything that is on the pile. The functions that this calls can add more to it.
+    #[inline(never)]
+    fn steep(&mut self, mut at: usize) -> Option<usize> {
+        self.is_in_steep = true;
         loop {
-            let Some((name, value)) = inner.rest.next() else {
-                self.depth -= 1;
-                // The brackets have been switched if there is something between them.
-                let is_empty = inner.before != b',';
-                at = self.close([inner.before, inner.end], is_empty, at);
-                match outer.pop() {
-                    Some(next) => inner = next,
-                    None => return Some(at),
-                }
-                continue;
-            };
-            let before = std::mem::replace(&mut inner.before, b',');
-            at = match name {
-                Name::Object(name) => self.any_name(&name, before, at)?,
-                Name::Nothing => {
-                    let at = self.byte(before, at);
-                    self.line(at)
-                }
-            };
-            at = self.value(&value, ROOT, at)?;
-            if let Some(next) = self.waiting.take() {
+            // Something was opened, so what is on top now is the first thing in it.
+            let mut is_first = std::mem::take(&mut self.is_new);
+            if is_first {
                 if self.depth == DEEPEST {
                     return self.error("Recursion limit reached");
                 }
                 self.depth += 1;
-                outer.push(std::mem::replace(&mut inner, next));
             }
+            at = loop {
+                match self.pile.pop().expect("there is an end after everything") {
+                    Rest::End(brackets) => {
+                        self.depth -= 1;
+                        at = self.close(brackets, is_first, at);
+                        is_first = false;
+                        if self.pile.is_empty() {
+                            self.is_in_steep = false;
+                            return Some(at);
+                        }
+                    }
+                    Rest::Item(value) => {
+                        at = self.byte(if is_first { b'[' } else { b',' }, at);
+                        at = self.line(at);
+                        break self.value(&value, ROOT, at)?;
+                    }
+                    Rest::Attribute(name, _) if exactly(&name).is_some_and(classes::is_hidden) => {}
+                    Rest::Member(name, value) | Rest::Attribute(name, value) => {
+                        at = self.name(&name, is_first, at)?;
+                        break self.value(&value, ROOT, at)?;
+                    }
+                }
+            };
         }
     }
 }

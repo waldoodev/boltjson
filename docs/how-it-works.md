@@ -43,6 +43,12 @@ In Rust, `from_str` and `from_slice` check everything that ends up in your struc
 
 If Python runs out of memory in the middle of a document, you get a `MemoryError`, and the next call works again. PyO3 prints that error as well before boltjson can catch it, so don't wonder about a second line on the screen.
 
+## Lists in lists in lists
+
+The simple way to read or write a list in a list is a function that calls itself. Each of these calls takes some room on the stack, and if that is used up, the whole program ends without an error message. How much of it is left can't be found out everywhere, and threads often get only a little. So one call of `loads` or `dumps` never takes more than about 50 KB, no matter how deep a value is. After 32 levels when reading, and after about 60 to 100 when writing, it doesn't call itself any more and puts what isn't done yet on a pile. This takes a bit longer. After 1,024 levels there is an error, for reading and writing alike, so everything that can be read can also be written.
+
+A `default` function can call `dumps` as well, and that one calls `default` again. All of these calls together get 512 KB, and then there is an error too.
+
 ## Where the unsafe code is
 
 | Part | What it does | `unsafe` |
@@ -99,6 +105,6 @@ What boltjson remembers also belongs to one interpreter. Some programs have more
 | `crates/py` | the functions for Python |
 | `python/boltjson` | the package itself, with the types for your editor |
 | `tests` | the tests for Python, those for Rust are in `crates/core/tests` |
-| `fuzz` | random documents for the engine, the repair and the stream |
+| `fuzz` | random documents for the reader, the writer, the repair and the stream |
 | `bench` | everything behind [the numbers](benchmarks.md) |
 | `tools` | what I use while working on it: a profiler, builds for other versions of Python, planted mistakes |

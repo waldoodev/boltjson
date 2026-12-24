@@ -106,6 +106,15 @@ MISTAKES = [
     (WRITE + "types.rs", "small numbers are one too large",
      "(self as i64).wrapping_add(ZERO as i64) as u64", "(self as i64).wrapping_add(ZERO as i64 + 1) as u64"),
     (WRITE + "types.rs", "the largest numbers are small", "(self as u64).saturating_add(ZERO)", "(self as u64).wrapping_add(ZERO)"),
+    # Values that are inside of many others
+    (PY + "steep.rs", "one call can take a lot of the stack",
+     "self.top.abs_diff(place_on_stack()) > MOST_STACK", "self.top.abs_diff(place_on_stack()) > 8 * MOST_STACK"),
+    (PY + "steep.rs", "one level too many if it is very deep", "if self.depth == DEEPEST {", "if self.depth == DEEPEST + 1 {"),
+    (PY + "steep.rs", "what is deep is written from the end", "        self.pile[start + 1..].reverse();\n", ""),
+    (PY + "steep.rs", "there is a comma after a deep bracket", "        self.is_new = true;\n", ""),
+    (PY + "steep.rs", "deep attributes are never hidden",
+     "if exactly(&name).is_some_and(classes::is_hidden) => {}", "if false && exactly(&name).is_some_and(classes::is_hidden) => {}"),
+    (PY + "steep.rs", "a deep value is the end of the whole one", "                            self.is_in_steep = false;\n", ""),
     # Python's objects
     (PEEK + "direct.rs", "one name is not compared",
      "        name == known[turn.member as usize].name_address()\n",
@@ -365,14 +374,30 @@ def test_with(copy, target, python, in_rust):
             return "DOES NOT BUILD"
         env = {**os.environ, "PYTHONPATH": str(place), "PYTHONUTF8": "1"}
         where, command = ROOT, [python, "-m", "pytest", "tests", "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore"]
-    try:
-        done = subprocess.run(command, cwd=where, env=env, capture_output=True, text=True, errors="replace", timeout=400)
-    except subprocess.TimeoutExpired:
-        return "it never ends"
-    if done.returncode == 0:
-        return None
-    failed = [line for line in done.stdout.splitlines() if "FAILED" in line and "test result" not in line]
-    return failed[0].removeprefix("FAILED ").removeprefix("test ")[:70] if failed else "the process ends"
+
+    def run(command):
+        return subprocess.run(command, cwd=where, env=env, capture_output=True, text=True, errors="replace", timeout=400)
+
+    has_ended = False
+    while True:
+        try:
+            done = run(command)
+        except subprocess.TimeoutExpired:
+            return "it never ends"
+        if done.returncode == 0:
+            return None
+        failed = [line for line in done.stdout.splitlines() if "FAILED" in line and "test result" not in line]
+        if not failed:
+            if has_ended:
+                return "the process ends"
+            has_ended = True
+            continue
+        what = failed[0].removeprefix("FAILED ").removeprefix("test ")
+        name = what.split(" - ")[0]
+        if in_rust or len(command) > 20 or run([*command[:3], name, *command[4:]]).returncode:
+            return what[:70]
+        # If there is no memory left, or if the computer is very busy, some tests fail for no other reason.
+        command.append(f"--deselect={name}")
 
 
 def work(number, left, unnoticed, version):

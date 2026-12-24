@@ -15,7 +15,7 @@ use pyo3::types::{PyDict, PyString};
 
 use crate::memory::{collect, no_memory};
 use crate::write::Writer;
-use crate::write::steep::{Name, STEEP, Unfinished};
+use crate::write::steep::Rest;
 
 /// If a dict does not have more members than this, it takes hardly any time to look if all of its
 /// names are still there.
@@ -44,8 +44,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         place: u16,
         #[cfg_attr(not(Py_GIL_DISABLED), allow(unused_mut))] mut at: usize,
     ) -> Option<usize> {
-        if self.depth < STEEP
-            && let Some(direct) = self.direct
+        if let Some(direct) = self.direct
+            && !self.is_steep()
         {
             // Without the global lock, the dict could be another one as soon as its order is known.
             #[cfg(Py_GIL_DISABLED)]
@@ -231,7 +231,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         let (start, first_key, calls) = (self.held.len(), self.keys.len(), self.known.calls);
         let had_others = self.hold(dict)?;
         let count = self.held.len() - start;
-        let is_steep = self.depth >= STEEP;
+        let is_steep = self.is_steep();
         let order = if (self.direct.is_none() || !HAS_LOCK) && !had_others && !is_steep {
             self.order_of_held(dict.py(), start, place)
         } else {
@@ -244,12 +244,13 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
             let (held, keys) = (&self.held[start..], &self.keys[first_key..]);
             let members = keys.iter().map(|&(_, i)| {
                 let (name, value) = &held[i];
-                (Name::Object(name.clone()), value.clone())
+                Rest::Member(name.clone(), value.clone())
             });
             let members = collect(members);
+            let members = self.good(members)?;
             self.held.truncate(start);
             self.keys.truncate(first_key);
-            return self.later(members.map(Unfinished::members), at);
+            return self.later(*b"{}", members.into_iter(), at);
         }
         self.depth += 1;
         let shared = self.known.shapes.shared(place);

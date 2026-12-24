@@ -1,0 +1,22 @@
+name: Something else is wrong
+description: A wrong result, an error that shouldn't be there, a document that is slow, or trouble with installing it
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: A few lines of code that show it are best. If it's about a document, the shortest one that still goes wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: 'What this prints: python -c "import boltjson, platform as p; print(boltjson.__version__, p.python_version(), p.platform(), p.machine())"'
+    validations:
+      required: true
