@@ -194,10 +194,11 @@ impl<'a, 't> Repair<'a, 't> {
         let index = match is_inside {
             true if first == Some(column) => None,
             true => self.just_closed().is_some_and(is_closed_too_early).then_some(usize::MAX),
+            false if text.is_tired() => None,
             false => {
                 let index = self.open.iter().rposition(is_here);
                 text.walked(self.open.len() - index.unwrap_or(0));
-                index.filter(|_| !text.is_tired())
+                index
             }
         };
         let Some(index) = index else { return false };
@@ -346,7 +347,14 @@ impl<'a, 't> Repair<'a, 't> {
         let after = end + text.width(end);
         let mut last = end;
         for _ in 0..COUNT_OF_QUOTES {
-            last = text.next_quote(last + text.width(last), quote)?;
+            let next = text.next_quote(last + text.width(last), quote);
+            let Some(next) = next.filter(|&next| next < line) else { break };
+            // `{"a" x, "b": 1}`
+            let is_after_comma = text.part(after, next).trim_end().ends_with(',');
+            if is_after_comma && text.name(next).is_some() {
+                break;
+            }
+            last = next;
             let after = last + text.width(last);
             if text.colon(text.skip(after)) != 0 {
                 return Some((start, last, after));

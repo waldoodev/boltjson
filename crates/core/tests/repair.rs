@@ -101,6 +101,11 @@ fn quotes_around_names() {
         (r#"{"a": 1, b": 2}"#, r#"{"a": 1, "b": 2}"#),
         (r#"{""a"": ""x""}"#, r#"{"a": "x"}"#),
         (r#"{"the "big" one": 1}"#, r#"{"the \"big\" one": 1}"#),
+        // There is no colon after the first name, and no quotes around its value.
+        (r#"{"a" x}"#, r#"{"a": "x"}"#),
+        (r#"{"a" x, "b": 1}"#, r#"{"a": "x", "b": 1}"#),
+        ("{\n  \"a\" x,\n  \"b\": 1\n}", r#"{"a": "x", "b": 1}"#),
+        ("{\n  \"a\" x\n  \"b\": 1\n}", r#"{"a": "x", "b": 1}"#),
         (r#"{"a:b": 1}"#, r#"{"a:b": 1}"#),
         ("{\"żółw\": 1, жук: 2, 名: 3}", r#"{"żółw": 1, "жук": 2, "名": 3}"#),
         ("{\"two\nlines\": 1}", r#"{"two\nlines": 1}"#),
@@ -585,6 +590,47 @@ fn json_in_a_longer_text() {
         ("\u{feff}{\"a\": 1}", r#"{"a": 1}"#),
         ("json\n{\"a\": 1}", r#"{"a": 1}"#),
         ("\"{\"a\": 1}\"", r#"{"a": 1}"#),
+    ]);
+}
+
+/// There are no quotes around the first name and the first value, so the bracket of the object is
+/// not as clear as the one of the list in it.
+#[test]
+fn objects_that_start_without_quotes() {
+    let ann = r#"{"name": "Ann", "tags": ["a", "b"]}"#;
+    check(&[
+        ("{\n  name: Ann,\n  \"tags\": [\"a\", \"b\"]\n}", ann),
+        ("{\n  name: Ann\n  \"tags\": [\"a\", \"b\"]\n}", ann),
+        ("{\n  name: Ann,\n  tags: [\"a\", \"b\"]\n}", ann),
+        ("{\n  name: Ann,\n  \"tags\": [\"a\", \"b\"\n}", ann),
+        ("{\n  name: Ann,\n  \"tags\": [\"a\", \"b", ann),
+        ("{name: Ann, \"tags\": [\"a\", \"b\"]}", ann),
+        ("{name: Ann, tags: [\"a\", \"b\"]}", ann),
+        ("Here it is: {name: Ann, \"tags\": [\"a\", \"b\"]} Done.", ann),
+        ("Here it is: {name: Ann,\n \"tags\": [\n  \"a\",\n  \"b\"\n ]\n}\nDone.", ann),
+        ("Here it is:\n```\n{\n  name: Ann,\n  \"tags\": [\"a\", \"b\"]\n}\n```", ann),
+        (
+            "{\n  first name: Ann, the great, \n  \"tags\": [\"a\"]\n}",
+            r#"{"first name": "Ann, the great", "tags": ["a"]}"#,
+        ),
+        (
+            "{name: Ann, \"smile\": \":}\", \"tags\": [\"a\"]}",
+            r#"{"name": "Ann", "smile": ":}", "tags": ["a"]}"#,
+        ),
+        // This only says what the real one looks like.
+        (
+            "{\n  name: string,\n  tags: string[]\n}\n\n{\"name\": \"Ann\", \"tags\": [\"a\", \"b\"]}",
+            ann,
+        ),
+        (
+            "```\n{\n  name: string,\n  tags: string[]\n}\n```\nHere:\n```json\n{\"name\": \"Ann\", \"tags\": [\"a\", \"b\"]}\n```",
+            ann,
+        ),
+        (
+            "interface Person {\n  name: string;\n  \"tags\": string[];\n}\n\n{\"name\": \"Ann\", \"tags\": [\"a\", \"b\"]}",
+            ann,
+        ),
+        ("body {color: red; margin: 0} and {\"name\": \"Ann\", \"tags\": [\"a\", \"b\"]}", ann),
     ]);
 }
 

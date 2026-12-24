@@ -23,7 +23,7 @@ use build::{Repair, Start};
 pub use escapes::is_doubtful;
 pub use find::end_of_thoughts;
 use find::{Place, after_thinking, find_document, without_disguise};
-use look::{Text, effort};
+use look::{Effort, Text};
 use out::Out;
 
 use crate::error::{Error, ErrorKind, Result};
@@ -67,21 +67,31 @@ pub fn repair_broken(text: &str) -> Result<String> {
 /// Where the document starts, if this is the start of a text, and if the rest of it probably does
 /// not change that.
 pub fn start_of_document(start: &str) -> Option<usize> {
-    let effort = effort(start);
+    let effort = Effort::new(start);
     let place = find_document(&Text::new(start, &effort), after_thinking(start), false)?;
     (place.is_sure && place.start == Start::Bracket).then_some(place.at)
 }
 
 fn all_documents(all: &str) -> Result<String> {
+    // What is around the documents should not use up what is needed for them.
+    let (outside, inside) = (Effort::new(all), Effort::new(all));
+    let result = all_with(all, [&outside, &inside]);
+    if cfg!(fuzzing) {
+        let steps = outside.taken.get() + inside.taken.get();
+        let most = all.len() * (2 * look::STEPS + Effort::MOST) + 1000;
+        assert!(steps <= most, "{steps} steps for {} bytes", all.len());
+    }
+    result
+}
+
+fn all_with(all: &str, [outside, inside]: [&Effort; 2]) -> Result<String> {
     let error = |kind| Error { kind, position: 0 };
     let mut out = Out::with_room(all.len() + 64);
     // If there are several documents, then this is the bracket of a list.
     out.add(" ");
     let mut count = 0;
     let mut from = after_thinking(all);
-    // What is around the documents should not use up what is needed for them.
-    let (outside, inside) = (effort(all), effort(all));
-    let (around, text) = (Text::new(all, &outside), Text::new(all, &inside));
+    let (around, text) = (Text::new(all, outside), Text::new(all, inside));
     while let Some(place) = find_document(&around, from, count > 0) {
         if count > 0 {
             out.add(", ");
@@ -173,4 +183,40 @@ struct Run {
     faults: usize,
     is_guide_useful: bool,
     is_too_deep: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything that means something to the repair.
+    #[rustfmt::skip]
+    const PARTS: [&str; 45] = [
+        "{", "}", "[", "]", "(", ")", "\"", "'", "`", "```", "\\", ",", ":", "=", "\n", " ",
+        "//", "/*", "*/", "#", "...", "“", "”", "：", "，", "｛", "］", "a", "\"a\"", "1", "-",
+        "\\\"", "\\n", "名", "\u{a0}", "\"a\": ", "a: ", "a(", "\"\"\"", "b\"", "\n    ",
+        "\n```\n", "```json\n", "\n\"a\": 1,", "http://",
+    ];
+
+    /// Nobody should be able to keep a computer busy with a long text that is made for it. So even
+    /// if there are no steps left from the start, no text may need too many for each byte.
+    #[test]
+    fn steps_for_each_byte() {
+        let mut most = 0;
+        for first in PARTS {
+            for second in PARTS {
+                let unit = first.to_owned() + second;
+                for end in [" ", "\u{a0}", "a", "\"", "\\\"", "]", "{", "//", "1,\n"] {
+                    let text = unit.repeat(1500 / unit.len()) + &end.repeat(1500 / end.len());
+                    let [outside, inside] = [Effort::with_steps(0), Effort::with_steps(0)];
+                    _ = all_with(&text, [&outside, &inside]);
+                    let steps = (outside.taken.get() + inside.taken.get()) / text.len();
+                    assert!(steps <= Effort::MOST, "{steps}: {unit:?} and then {end:?}");
+                    most = most.max(steps);
+                }
+            }
+        }
+        // If this gets much smaller, the limit can be smaller as well.
+        assert!(most > Effort::MOST / 2, "never more than {most}");
+    }
 }

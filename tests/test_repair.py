@@ -113,6 +113,12 @@ def test_too_deep():
     assert lists == []
 
 
+@pytest.mark.parametrize("row", [",]", ",}", "],", ",\n]", "},"])
+def test_long_rows_of_brackets(row):
+    """These once took a bit more of the stack for each bracket, until there was nothing left and Python was gone."""
+    assert repaired('{"a": "b"' + row * 500_000) == {"a": "b"}
+
+
 @pytest.mark.parametrize("job", [repaired, boltjson.repair])
 @pytest.mark.parametrize("data", [None, 1, 1.5, [], {}, object()])
 def test_other_types(data, job):

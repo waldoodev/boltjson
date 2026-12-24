@@ -144,27 +144,35 @@ fn boxed<M>(new: impl Fn() -> M) -> Box<M> {
 struct Nested;
 
 thread_local! {
-    static NESTED: Cell<usize> = const { Cell::new(0) };
+    /// How many there are, and where on the stack the first one of them is.
+    static NESTED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
 impl Nested {
     const MOST: usize = 128;
 
+    /// Together, they can take so many bytes of the stack. Most systems have a megabyte or more.
+    const STACK: usize = 512 << 10;
+
     #[cold]
     #[inline(never)]
     fn new() -> Option<Self> {
-        let count = NESTED.get();
-        if count == Self::MOST {
+        let here = 0_u8;
+        let here = std::ptr::from_ref(&here).addr();
+        let (count, first) = NESTED.get();
+        let first = if count == 0 { here } else { first };
+        if count == Self::MOST || first.abs_diff(here) > Self::STACK {
             return None;
         }
-        NESTED.set(count + 1);
+        NESTED.set((count + 1, first));
         Some(Nested)
     }
 }
 
 impl Drop for Nested {
     fn drop(&mut self) {
-        NESTED.set(NESTED.get() - 1);
+        let (count, first) = NESTED.get();
+        NESTED.set((count - 1, first));
     }
 }
 

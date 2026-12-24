@@ -264,7 +264,7 @@ impl Repair<'_, '_> {
         let mut at = self.at;
         let mut has_comma = false;
         loop {
-            at = text.skip_after(at);
+            at = text.skip_all(at, true);
             match (text.comma(at), text.closer(at)) {
                 (0, Some((Kind::Object | Kind::Array, len))) => at += len,
                 (0, _) => break,

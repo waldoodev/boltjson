@@ -18,6 +18,10 @@ pub(super) enum Fit {
 /// So many commas in a row are one comma.
 const COMMAS: usize = 8;
 
+/// `},],}`: so often, a look goes on after brackets and a comma. Each time takes a bit of the
+/// stack, and there can be millions of them. If there are more than this, it is not a text.
+const TURNS: usize = 32;
+
 /// Names whose end is missing are not longer than this.
 const LONGEST: usize = 64;
 
@@ -66,6 +70,15 @@ impl Repair<'_, '_> {
 
     /// Could it go on like this after a comma, if so many brackets are still open?
     pub fn goes_on(&self, start: usize, level: usize) -> Fit {
+        self.goes_on_with(start, level, TURNS)
+    }
+
+    /// The same for brackets that close something.
+    pub fn closes(&self, start: usize, level: usize) -> Fit {
+        self.closes_with(start, level, TURNS)
+    }
+
+    fn goes_on_with(&self, start: usize, level: usize, turns: usize) -> Fit {
         let text = &self.text;
         if text.is_tired() {
             return Fit::Sure;
@@ -81,7 +94,10 @@ impl Repair<'_, '_> {
             return Fit::Sure;
         }
         if text.closer(at).is_some() {
-            return self.closes(at, level);
+            return match turns.checked_sub(1) {
+                Some(turns) => self.closes_with(at, level, turns),
+                None => Fit::Sure,
+            };
         }
         let has_break = text.breaks(start, at);
         let name = text.name(at);
@@ -130,8 +146,7 @@ impl Repair<'_, '_> {
         }
     }
 
-    /// The same for brackets that close something.
-    pub fn closes(&self, start: usize, mut level: usize) -> Fit {
+    fn closes_with(&self, start: usize, mut level: usize, turns: usize) -> Fit {
         let text = &self.text;
         let mut at = start;
         while let Some((kind, len)) = text.closer(at) {
@@ -153,7 +168,7 @@ impl Repair<'_, '_> {
         let has_break = text.breaks(start, at);
         let comma = text.comma(at);
         let fit = if comma != 0 {
-            self.goes_on(at + comma, level)
+            self.goes_on_with(at + comma, level, turns)
         } else if text.name(at).is_some_and(|name| name.is_quoted || has_break)
             || text.is_nested(at)
         {

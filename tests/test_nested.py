@@ -216,7 +216,7 @@ def test_calls_in_calls():
     def default(value):
         return boltjson.Fragment(boltjson.dumps([value.inside], default))
 
-    for count in (1, 5, 20, 100):
+    for count in (1, 5, 20, 60):
         thing = nest(Unknown, count, 5)
         assert boltjson.dumps(thing, default) == b"[" * count + b"5" + b"]" * count
     # Each of these takes some room on the stack, so there is a limit.
@@ -230,8 +230,15 @@ def test_calls_in_calls():
     for _ in range(3):
         with pytest.raises(boltjson.JSONEncodeError):
             boltjson.dumps(Unknown(), endless)
+    # The deeper the values are, the more room each call takes. orjson does not survive this.
+    for wrap, count in itertools.product(WRAPS.values(), (5, 30, 100, 300)):
+        def deep(value, wrap=wrap, count=count):
+            return boltjson.dumps(nest(wrap, count, value), deep)
+
+        with pytest.raises(boltjson.JSONEncodeError):
+            boltjson.dumps(Unknown(), deep)
     # And it still works after that.
-    assert boltjson.dumps(nest(Unknown, 100, 5), default) == b"[" * 100 + b"5" + b"]" * 100
+    assert boltjson.dumps(nest(Unknown, 60, 5), default) == b"[" * 60 + b"5" + b"]" * 60
 
 
 def test_calls_in_calls_in_threads():

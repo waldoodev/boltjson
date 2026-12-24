@@ -126,6 +126,21 @@ def test_usual_enums():
         assert dumps([Word.ONE, {Word.ONE: Word.ONE}], NAMES | AS_IS) == b'["one",{"one":"one"}]'
 
 
+def test_enums_that_never_end():
+    """The value of an enum can be another one, or even the same."""
+    class Own(enum.Enum):
+        A = 1
+        value = property(lambda self: self)
+
+    one = "text"
+    for i in range(250):
+        one = enum.Enum(f"E{i}", {"A": one}).A
+    assert dumps(one) == b'"text"' and dumps({one: 1}, NAMES) == b'{"text":1}'
+    for option in (NAMES, NAMES | boltjson.OPT_SORT_KEYS):
+        assert dumps(Own.A, option) == dumps({Own.A: 1}, option) == "TypeError"
+        assert dumps({Own.A: 1, "a": 2}, option) == "TypeError"
+
+
 def test_the_value_of_an_enum_can_change():
     class Base:
         pass

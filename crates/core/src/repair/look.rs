@@ -53,28 +53,52 @@ type Gap = Cell<(usize, usize)>;
 
 /// For each byte of a text, all looks at what comes later can take so many steps together.
 /// Broken documents usually need about four of them.
-const STEPS: usize = 32;
+pub(super) const STEPS: usize = 32;
 
-/// So many bytes are for free, because looks are more important for short texts.
-const FREE: usize = 4096;
+/// So many bytes are for free, because looks are more important for short texts. The fuzzer only
+/// has short ones, but it should also see what happens without any steps left.
+const FREE: usize = if cfg!(fuzzing) { 0 } else { 4096 };
 
 /// Once there are no more steps left, no look goes further than this.
 const NEAR: usize = 32;
 
-/// How many steps can be taken for a text.
-pub(super) fn effort(all: &str) -> Cell<usize> {
-    Cell::new(all.len().saturating_add(FREE).saturating_mul(STEPS))
-}
-
-/// A text. All positions can be behind its end, where there are only zeros.
+/// How much can be done for a text.
 ///
 /// Looking at what comes later again and again would take forever for some texts that nobody
 /// writes by accident. So all looks are counted, and after too many of them, it is better to
 /// guess.
+pub(super) struct Effort {
+    /// How many steps are left.
+    left: Cell<usize>,
+    /// How many there were, even without any left. Only tests count them.
+    pub taken: Cell<usize>,
+}
+
+impl Effort {
+    /// Without any steps left, there are still some for each byte, but never more than this.
+    pub const MOST: usize = 100;
+
+    pub fn new(all: &str) -> Self {
+        Self::with_steps(all.len().saturating_add(FREE).saturating_mul(STEPS))
+    }
+
+    pub fn with_steps(count: usize) -> Self {
+        Effort { left: Cell::new(count), taken: Cell::new(0) }
+    }
+
+    #[inline(always)]
+    fn take(&self, steps: usize) {
+        self.left.set(self.left.get().saturating_sub(steps));
+        if cfg!(any(test, fuzzing)) {
+            self.taken.set(self.taken.get() + steps);
+        }
+    }
+}
+
+/// A text. All positions can be behind its end, where there are only zeros.
 pub(super) struct Text<'t> {
     pub all: &'t str,
-    /// How many steps are left.
-    left: &'t Cell<usize>,
+    effort: &'t Effort,
     line: Gap,
     comment: Gap,
     closer: Gap,
@@ -84,15 +108,15 @@ pub(super) struct Text<'t> {
 }
 
 impl<'t> Text<'t> {
-    pub fn new(all: &'t str, left: &'t Cell<usize>) -> Self {
+    pub fn new(all: &'t str, effort: &'t Effort) -> Self {
         let gap = || Cell::new((0, 0));
         let name = Cell::new((usize::MAX, None));
-        Text { all, left, line: gap(), comment: gap(), closer: gap(), quote: gap(), name }
+        Text { all, effort, line: gap(), comment: gap(), closer: gap(), quote: gap(), name }
     }
 
     /// The same text, but it ends here.
     pub fn up_to(&self, end: usize) -> Self {
-        Text::new(self.part(0, end), self.left)
+        Text::new(self.part(0, end), self.effort)
     }
 
     #[inline(always)]
@@ -125,13 +149,13 @@ impl<'t> Text<'t> {
     }
 
     pub fn is_tired(&self) -> bool {
-        self.left.get() == 0
+        self.effort.left.get() == 0
     }
 
     /// If something is tried out, it should not go further than this, so that there is enough
     /// left for later.
     pub fn longest_trial(&self) -> usize {
-        self.left.get() / (8 * STEPS)
+        self.effort.left.get() / (8 * STEPS)
     }
 
     /// Where a look has to end that starts here.
@@ -142,7 +166,7 @@ impl<'t> Text<'t> {
 
     #[inline(always)]
     pub fn walked(&self, steps: usize) {
-        self.left.set(self.left.get().saturating_sub(steps));
+        self.effort.take(steps);
     }
 
     /// How many bytes the character has.
@@ -195,40 +219,37 @@ impl<'t> Text<'t> {
     /// Goes over spaces and comments.
     #[inline(always)]
     pub fn skip(&self, start: usize) -> usize {
-        self.skip_with(start, false)
+        self.skip_up_to(self.reach(start), start, false)
     }
 
     /// The same where no value can start, so that `#` can only be a comment.
     #[inline(always)]
     pub fn skip_after(&self, start: usize) -> usize {
-        self.skip_with(start, true)
+        self.skip_up_to(self.reach(start), start, true)
+    }
+
+    /// The same, but this is not only a look, so it goes to the end in any case. Nobody should do
+    /// this again and again for the same places.
+    #[inline(always)]
+    pub fn skip_all(&self, start: usize, is_after: bool) -> usize {
+        self.skip_up_to(self.all.len(), start, is_after)
     }
 
     #[inline(always)]
-    fn skip_with(&self, start: usize, is_after: bool) -> usize {
+    fn skip_up_to(&self, reach: usize, start: usize, is_after: bool) -> usize {
         let mut at = start;
-        loop {
+        while at < reach {
             let len = self.space(at);
             if len != 0 {
                 at += len;
                 continue;
             }
             match self.comment(at, is_after) {
-                Some(end) if at == start || at < self.reach(start) => at = end,
+                Some(end) if end <= reach => at = end,
                 _ => break,
             }
         }
         self.walked(at - start + 1);
-        at
-    }
-
-    /// The same, but this is not only a look, so it goes to the end in any case.
-    #[inline(always)]
-    pub fn skip_all(&self, start: usize, is_after: bool) -> usize {
-        let mut at = self.skip_with(start, is_after);
-        while self.is_tired() && self.comment(at, is_after).is_some() {
-            at = self.skip_with(at, is_after);
-        }
         at
     }
 
@@ -294,6 +315,7 @@ impl<'t> Text<'t> {
     /// Is there an end of a line between these two places?
     #[inline(always)]
     pub fn breaks(&self, start: usize, end: usize) -> bool {
+        self.walked(end.saturating_sub(start));
         let between = self.all.as_bytes().get(start..end.min(self.all.len()));
         between.is_some_and(|between| between.contains(&b'\n'))
     }
@@ -302,6 +324,7 @@ impl<'t> Text<'t> {
     pub fn column(&self, at: usize) -> Option<usize> {
         let before = &self.all.as_bytes()[..at.min(self.all.len())];
         let spaces = eight::spaces_at_end(before);
+        self.walked(spaces);
         let is_start = matches!(before[..before.len() - spaces].last(), None | Some(b'\n'));
         is_start.then_some(spaces)
     }
@@ -598,6 +621,35 @@ impl<'t> Text<'t> {
         self.after_words(at).is_some_and(is_name)
     }
 
+    /// `name: Ann, "age": 5`: the first value can be any text, but there is another member after
+    /// it. Returns the name of that one. This starts after the bracket of an object.
+    pub fn second_name(&self, start: usize) -> Option<Name> {
+        let is_clear = self.is_member(start);
+        let is_curly = |found| matches!(found, Some((Kind::Object, _)));
+        let (reach, line) = (self.reach(start), self.line_end(start));
+        let mut at = start;
+        let name = loop {
+            if at >= reach || self.is_fence(at) || is_curly(self.opener(at).or(self.closer(at))) {
+                break None;
+            }
+            let comma = self.comma(at);
+            if comma == 0 && at != line {
+                at += self.width(at);
+                continue;
+            }
+            let next = self.skip_after(at + comma);
+            let is_name = |name: &Name| name.is_quoted || is_clear && self.is_member(next);
+            let name = self.name(next).filter(is_name);
+            if name.is_some() || next > line {
+                break name;
+            }
+            // There were only spaces and comments in between.
+            at = next;
+        };
+        self.walked(at - start);
+        name
+    }
+
     /// Does this quote stand before a word? Then it does not end anything.
     pub fn opens(&self, at: usize) -> bool {
         let next = at + self.width(at);
@@ -678,6 +730,11 @@ impl<'t> Text<'t> {
 
     /// Where the bracket that is open here is closed, if this is in the same line.
     pub fn end_in_line(&self, start: usize) -> Option<usize> {
+        self.end_of(start, true)
+    }
+
+    /// The same for any line, or only for this one.
+    pub fn end_of(&self, start: usize, is_in_line: bool) -> Option<usize> {
         let reach = self.reach(start);
         let mut open = 0_usize;
         let mut at = start;
@@ -691,7 +748,7 @@ impl<'t> Text<'t> {
                     self.walked(at - start);
                     return Some(at + width);
                 }
-            } else if self.get(at) == b'\n' {
+            } else if is_in_line && self.get(at) == b'\n' {
                 break;
             }
             at += width;
@@ -706,7 +763,8 @@ impl<'t> Text<'t> {
         let start = self.all.len() - rest.len();
         let is_name = |c: char| c.is_ascii_alphanumeric() || "+-_.".contains(c);
         let len = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
-        (&rest[..len], self.skip(start + len))
+        self.walked(start + len - at);
+        (&rest[..len], self.skip_all(start + len, false))
     }
 
     /// Where the block of code ends whose contents start here.

@@ -473,8 +473,24 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
 
     /// Makes a text of a name of any type.
     fn find_name(&mut self, name: &Bound<'py, PyAny>) -> Option<Name<'py>> {
+        let mut found = self.name_or_value(name)?;
+        // The value of an enum can be another enum. This may never come to an end either.
+        for _ in 0..MOST_STEPS {
+            match found {
+                Ok(name) => return Some(name),
+                Err(value) => found = self.name_or_value(&value)?,
+            }
+        }
+        self.error("Recursion limit reached")
+    }
+
+    /// The same, or the value that counts instead of an enum.
+    fn name_or_value(
+        &mut self,
+        name: &Bound<'py, PyAny>,
+    ) -> Option<Result<Name<'py>, Bound<'py, PyAny>>> {
         if let Some(name) = exactly::<PyString>(name) {
-            return Some(Name::Str(name.clone()));
+            return Some(Ok(Name::Str(name.clone())));
         }
         // There are zones and errors in here as well.
         self.known.calls += 1;
@@ -482,34 +498,33 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         let Class { kind, base } = self.good(class)?;
         if let Some(Base::Str) = base {
             let name = self.good(name.cast::<PyString>().map_err(PyErr::from))?;
-            return Some(Name::Str(name.clone()));
+            return Some(Ok(Name::Str(name.clone())));
         }
         if !self.has(NON_STR_KEYS) {
             return self.error("Dict key must be str");
         }
         if let (Some(Kind::Enum(_)), None) = (kind, base) {
-            let name = name.getattr(intern!(name.py(), "value"));
-            let name = self.good(name)?;
-            return self.find_name(&name);
+            let value = name.getattr(intern!(name.py(), "value"));
+            return self.good(value).map(Err);
         }
         if name.is_none() {
-            return Some(Name::new(b"null"));
+            return Some(Ok(Name::new(b"null")));
         }
         if let Some(flag) = exactly::<PyBool>(name) {
-            return Some(Name::new(if flag.is_true() { b"true" } else { b"false" }));
+            return Some(Ok(Name::new(if flag.is_true() { b"true" } else { b"false" })));
         }
         if let Some(number) = exactly::<PyFloat>(name) {
-            return Some(Name::new(&boltjson::to_vec(&number.value())));
+            return Some(Ok(Name::new(&boltjson::to_vec(&number.value()))));
         }
         if let Ok(number) = name.cast::<PyInt>() {
             if let Ok(number) = number.extract::<i64>() {
-                return Some(Name::new(&boltjson::to_vec(&number)));
+                return Some(Ok(Name::new(&boltjson::to_vec(&number))));
             }
             // This is what `int` itself would write, and not some class made from it.
             let py = number.py();
             let digits = py.get_type::<PyInt>().call_method1(intern!(py, "__repr__"), (number,));
             let digits = digits.and_then(|digits| Ok(digits.cast_into::<PyString>()?));
-            return self.good(digits).map(Name::Str);
+            return self.good(digits).map(|digits| Ok(Name::Str(digits)));
         }
         let mut room = [0; size_of::<Room>()];
         let len = match kind {
@@ -526,6 +541,6 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
             Some(Kind::Uuid) => texts::uuid(self.good(id_of(name))?, &mut room),
             _ => return self.error("Dict key must a type serializable with OPT_NON_STR_KEYS"),
         };
-        Some(Name::Text(room, len))
+        Some(Ok(Name::Text(room, len)))
     }
 }

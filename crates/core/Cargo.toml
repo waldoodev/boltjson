@@ -26,3 +26,6 @@ zmij = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 # Without this, it does not always find the nearest number.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

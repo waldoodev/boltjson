@@ -2,7 +2,7 @@
 
 use super::build::Start;
 use super::escapes::{unescaped, without_entities};
-use super::look::{Kind, Text, effort};
+use super::look::{Effort, Kind, Text};
 use super::out::Out;
 use super::words;
 use crate::error::{Error, ErrorKind, Result};
@@ -47,7 +47,7 @@ enum Rank {
     Words,
     /// This could be a number of a source, or an empty list that is only mentioned.
     Mention,
-    /// The members of an object, but there is no bracket.
+    /// The members of an object, but there is no bracket, or there are no quotes.
     Members,
     /// JSON in the middle of a line. It could be an example before the real thing.
     Inline,
@@ -103,26 +103,35 @@ pub(super) fn find_document(text: &Text<'_>, from: usize, is_next: bool) -> Opti
                 at += len;
                 continue;
             }
+            // `{name: Ann, "age": 5}`. If there are no quotes at all, this could be code.
+            let is_weak = kind == Kind::Object && !is_strong;
+            let second = if is_weak { text.second_name(next) } else { None };
+            let second = second.filter(|name| name.is_quoted || is_start);
             // `Here it is: {"a": 1}` can be only an example before the real one, but not if it has
             // more lines.
             let is_first = is_strong && is_start;
-            let end = if is_first { None } else { text.end_in_line(at) };
+            let end = if is_first { None } else { text.end_of(at, second.is_none()) };
             if is_first || is_strong && !is_next && end.is_none() {
                 return Some(Place { is_sure: true, ..place(at, Start::Bracket) });
             }
-            let has_value = text.holds_values(at + len);
-            match kind {
-                _ if is_strong => keep(Rank::Inline, place(at, Start::Bracket)),
-                _ if has_value || text.stops(next) => {
-                    if is_next && at == first {
-                        return Some(place(at, Start::Bracket));
-                    }
-                    keep(Rank::Mention, place(at, Start::Bracket));
-                }
-                Kind::Object | Kind::Array if at == first => {
-                    keep(Rank::Words, place(at, Start::Bracket));
-                }
-                _ => {}
+            let has_value = text.holds_values(at + len) || text.stops(next);
+            if is_next && at == first && has_value {
+                return Some(place(at, Start::Bracket));
+            }
+            let rank = match (kind, second) {
+                _ if is_strong => Some(Rank::Inline),
+                (_, Some(name)) if name.is_quoted => Some(Rank::Inline),
+                (_, Some(_)) => Some(Rank::Members),
+                _ if has_value => Some(Rank::Mention),
+                (Kind::Object | Kind::Array, _) if at == first => Some(Rank::Words),
+                _ => None,
+            };
+            if let Some(rank) = rank {
+                keep(rank, place(at, Start::Bracket));
+            }
+            if second.is_some() && end.is_none() {
+                // Everything after this is a part of it.
+                break;
             }
             at = end.unwrap_or(at + len);
             continue;
@@ -175,7 +184,7 @@ fn has_items(text: &Text<'_>, first: usize) -> bool {
 
 /// Where the text goes on after the last document, or after space at its start.
 fn first_after(text: &Text<'_>, from: usize, is_next: bool) -> usize {
-    let mut at = text.skip(from);
+    let mut at = text.skip_all(from, false);
     loop {
         let len = match text.closer(at) {
             _ if !is_next => 0,
@@ -185,7 +194,7 @@ fn first_after(text: &Text<'_>, from: usize, is_next: bool) -> usize {
         if len == 0 {
             return at;
         }
-        at = text.skip(at + len);
+        at = text.skip_all(at + len, false);
     }
 }
 
@@ -211,8 +220,11 @@ fn start_of_block(text: &Text<'_>, at: usize, name: &str) -> Option<Start> {
     };
     let next = text.skip(at + len);
     let is_json = name.to_ascii_lowercase().starts_with("json");
-    let is_start =
-        is_json || text.value(next) || text.closer(next).is_some() || is_member(text, next);
+    let is_start = is_json
+        || text.value(next)
+        || text.closer(next).is_some()
+        || is_member(text, next)
+        || text.second_name(next).is_some_and(|name| name.is_quoted);
     is_start.then_some(Start::Bracket)
 }
 
@@ -235,7 +247,7 @@ pub(super) fn single_value(all: &str, out: &mut Out) -> Result<()> {
         out.add(&number);
         return Ok(());
     }
-    let effort = effort(content);
+    let effort = Effort::new(content);
     let text = Text::new(content, &effort);
     let nothing = Error { kind: ErrorKind::NoJson, position: 0 };
     let (quote, len) = text.quote(0).ok_or(nothing)?;

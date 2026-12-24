@@ -1,8 +1,8 @@
 """Runs the tests of the engine as WebAssembly in Node.
 
-WebAssembly has vectors of 16 bytes and none of the code for Intel, so this is as close to a
-processor with ARM as it gets without one. It is done twice: with vectors, and without any, which
-is what all processors get that nobody thought of.
+WebAssembly gets none of the code that is only for processors from Intel, AMD or ARM. It is done
+twice: with vectors of 16 bytes, and without any, which is what all processors get that nobody
+thought of.
 
 Usage: python -I tools/other_processors.py [times as long as usual] [first seed]
 

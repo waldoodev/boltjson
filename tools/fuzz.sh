@@ -16,11 +16,13 @@ if [ "$1" = "build" ]; then
   CUSTOM_LIBFUZZER_PATH="$(cygpath -m "$llvm"lib/clang/*/lib/windows/libclang_rt.fuzzer-x86_64.a)"
   export CUSTOM_LIBFUZZER_PATH CUSTOM_LIBCXX=c++
   export PATH="$PATH:$PWD/bench/tools/gcc16/mingw64/bin"
-  # The same as what cargo-fuzz uses, without the checks for memory.
+  # The same as what cargo-fuzz uses, without the checks for memory. The stack is small, so that it is noticed if
+  # something takes more of it for longer texts.
   flags="-C passes=sancov-module -C llvm-args=-sanitizer-coverage-level=4"
   flags="$flags -C llvm-args=-sanitizer-coverage-inline-8bit-counters"
   flags="$flags -C llvm-args=-sanitizer-coverage-pc-table -C llvm-args=-sanitizer-coverage-trace-compares"
   flags="$flags -C link-arg=$root/target/fuzz/sections.o -C link-arg=-L${llvm}x86_64-w64-mingw32/lib"
+  flags="$flags -C link-arg=-Wl,--stack,262144"
   export RUSTFLAGS="$flags --cfg fuzzing -C link-dead-code -C debug-assertions -C codegen-units=1"
   export CARGO_TARGET_DIR="$root/target/fuzz"
   cd fuzz || exit 1

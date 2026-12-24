@@ -299,20 +299,49 @@ fn long_texts_do_not_take_forever() {
         "C:\\",
         "C:\\n",
         "{a\": 1}{",
+        " ,//{",
+        " \u{a0}#{,",
+        " {)='b'，/*",
+        "{a: b, c",
+        "{a: b,\n\"c\": d}",
     ];
-    let (limit, mut slowest) = (5_000.0 * setting("BOLTJSON_PATIENCE", 1) as f64, 0.0_f64);
+    // Most of them need less than 50, but with a mistake, this one gets larger with the text.
+    let (limit, mut slowest) = (800.0 * setting("BOLTJSON_PATIENCE", 1) as f64, 0.0_f64);
     for unit in PARTS.into_iter().chain(units) {
         for start in ["", "[", "{\"a\": \""] {
-            let mut time = time_for(start, unit, "", 100_000);
+            let mut time = time_for(start, unit, "", 300_000);
             if time > limit {
                 // Maybe the computer was busy with something else.
-                time = time_for(start, unit, "", 100_000);
+                time = time_for(start, unit, "", 300_000);
             }
             assert!(time < limit, "{time} ns for each byte of {start:?} {unit:?}");
             slowest = slowest.max(time);
         }
     }
     println!("never more than {slowest:.0} ns for each byte");
+}
+
+/// The same signs again and again must not take more and more of the stack. Some systems give
+/// threads only 128 KB, and if that is not enough, the whole program ends.
+#[test]
+#[cfg_attr(target_family = "wasm", ignore = "there are no threads")]
+fn long_texts_need_little_of_the_stack() {
+    let signs = [
+        "{", "}", "[", "]", "(", ")", ",", ":", "\"", "'", "\n", " ", "a", "1", "\"a\"", "\"a\": ",
+        "a: ", "//", "```", "...", "\\\"",
+    ];
+    let repair_all = move || {
+        for first in signs {
+            for second in signs {
+                for start in ["", "[", "{\"a\": \"b", "{\"a\": \"b\"", "{\"a\": b"] {
+                    let text = start.to_owned() + &(first.to_owned() + second).repeat(5_000);
+                    _ = boltjson::repair(&text);
+                }
+            }
+        }
+    };
+    let size = setting("BOLTJSON_STACK", 112) as usize * 1024;
+    std::thread::Builder::new().stack_size(size).spawn(repair_all).unwrap().join().unwrap();
 }
 
 /// Shows if the time for each byte stays the same for longer texts. `BOLTJSON_UNITS` is a list
@@ -350,7 +379,7 @@ fn slowest_texts() {
         let mut times = Vec::new();
         for unit in units {
             for (start, end) in [("", ""), ("{\"a\": \"", ""), ("[", "]"), ("{\"a\": ", "}")] {
-                times.push((time_for(start, unit, end, len), start.to_owned() + " " + unit));
+                times.push((time_for(start, unit, end, len), start.to_owned() + "\0" + unit));
             }
         }
         times
@@ -361,10 +390,13 @@ fn slowest_texts() {
         running.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
     });
     times.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (time, unit) in times.iter().take(40) {
-        println!("{time:8.1} ns for each byte of {unit:?}");
+    println!("ns for each byte, and for each one of a text that is ten times as long");
+    for (time, unit) in times.iter().take(100) {
+        let (start, unit) = unit.split_once('\0').unwrap();
+        let end = if start == "[" { "]" } else { "" };
+        println!("{time:8.1} {:8.1} {start:?} {unit:?}", time_for(start, unit, end, 10 * len));
     }
-    println!("{:8.1} ns in the middle", times[times.len() / 2].0);
+    println!("{:8.1} in the middle", times[times.len() / 2].0);
 }
 
 #[test]

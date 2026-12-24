@@ -47,6 +47,7 @@ pub(crate) trait Many: Sized {
 }
 
 /// Where the numbers are in their row.
+#[cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), expect(dead_code))]
 pub(crate) struct Row {
     /// How many numbers each one has, or 0 if there are no rows.
     pub(super) len: usize,
