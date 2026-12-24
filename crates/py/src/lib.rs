@@ -49,7 +49,7 @@ mod boltjson {
         module.add("JSONEncodeError", module.py().get_type::<PyTypeError>())?;
         module.add("__version__", env!("CARGO_PKG_VERSION"))?;
         crate::memory::prepare();
-        crate::typed::add_to(module)?;
+        crate::typed::finish_class(module.py())?;
         crate::options::add_to(module)
     }
 }

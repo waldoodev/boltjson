@@ -1,14 +1,17 @@
 """Whatever happens, all memory has to come back in the end."""
 import datetime
+import decimal
 import gc
 import itertools
 import json
 import random
 import sys
+import typing
 
 import pytest
 
 import boltjson
+from test_types import Box, Cat, Dog, User, own_class, own_new
 from things import SEED, Color, Items, Members, Point, Slots, Text, outcome, swap, value
 
 DOCUMENT = json.dumps([{"id": i, "name": f"name {i}", "é": ["漢字", 1.5, None, {"a": [i, {}]}]} for i in range(300)],
@@ -49,6 +52,16 @@ def in_pieces(document, repair=False, close=True, look=True):
     return stream.close() if close else stream
 
 
+PETS = json.dumps([{"kind": "cat", "lives": i} if i % 3 else {"age": i, "kind": "dog", "friends": [{"kind": "cat"}]} for i in range(300)]).encode()
+USERS = json.dumps([{"id": i, "name": f"name {i}", "tags": ["a", "é"], "boss": {"id": 5, "name": "Bo"}, "x": [1]} for i in range(100)]).encode()
+CLASSES = [own_new(), own_class()]
+NOT_KEPT = typing.Annotated[list[User | Cat | Box[int]], {}]
+
+
+def typed(document, kind, **options):
+    return lambda: outcome(boltjson.loads, document, type=kind, **options)
+
+
 RNG = random.Random(SEED)
 VALUES = swap([value(RNG) for _ in range(300)], boltjson)
 ALL_OPTIONS = boltjson.OPT_INDENT_2 | boltjson.OPT_SORT_KEYS | boltjson.OPT_NON_STR_KEYS | boltjson.OPT_SERIALIZE_NUMPY
@@ -64,6 +77,24 @@ WORK = {
     "repair": lambda: [boltjson.loads(DOCUMENT[7:n], repair=True) for n in range(100, 20_000, 501)],
     "repair, str": lambda: boltjson.repair("Here it is: {'a': [1, 2,, 'é\ud800'"),
     "repair, nothing": lambda: outcome(boltjson.repair, "nothing in here"),
+    "typed": typed(USERS, list[User]),
+    "typed, parts of it": typed(DOCUMENT, list[typing.TypedDict("Part", {"id": int, "é": tuple[str, float, None, object]})]),
+    "typed, values": typed(b'{"1": ["2026-12-24", "2026-12-24T10:00:00Z", "10:00:00", 1.10, "red", 5, 7, 123456789012345678901234567890]}', dict[int, list[
+        datetime.datetime | datetime.date | datetime.time | decimal.Decimal | Color | int]]),
+    "typed, one of several": typed(PETS, list[Cat | Dog]),
+    "typed, generic": typed(b'[{"inside": [1, 2], "more": [[3]]}]', tuple[Box[list[int]]]),
+    "typed, own code": lambda: [boltjson.loads(b'[{"a": 1}, {"a": 1, "b": "x"}]', type=list[kind]) for kind in CLASSES],
+    "typed, a mistake": lambda: [outcome(boltjson.loads, USERS.replace(b"%d," % n, b'"x",'), type=list[User]) for n in range(1, 100, 7)],
+    "typed, broken": lambda: [outcome(boltjson.loads, USERS[:n], type=list[User]) for n in range(1, 5000, 501)],
+    "typed, member is missing": typed(b'[{"id": 1, "name": "Ann"}, {"id": 1, "boss": {}}]', list[User]),
+    "typed, error in own code": typed(b'{"kind": "cat"}', failing),
+    "typed, repair": typed(USERS.replace(b'"id": 5', b'"Id": "5",'), list[User], repair=True),
+    "typed, repair, one of several": typed(PETS.replace(b"cat", b"CAT")[:-1], list[Cat | Dog], repair=True),
+    "typed, repair, in strings": typed(json.dumps(json.dumps({"id": "5", "name": "Ann", "boss": "none"})), User, repair=True),
+    "typed, repair, does not fit": typed(USERS.replace(b'"id": 7,', b'"id": "seven",'), list[User], repair=True),
+    "typed, repair, only a word": typed("Red.", Color, repair=True),
+    # This one has no hash, so it is worked out again each time.
+    "typed, new plans": lambda: [typed(USERS[:1000], NOT_KEPT, repair=True)() for _ in range(30)],
     "stream": lambda: in_pieces(DOCUMENT),
     "stream, repair": lambda: in_pieces(b"Here: " + DOCUMENT[:3000] + b",,", repair=True),
     "stream, not closed": lambda: in_pieces(DOCUMENT[:-100], close=False),

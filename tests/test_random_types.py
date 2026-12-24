@@ -15,7 +15,7 @@ import uuid
 import pytest
 
 import boltjson
-from things import ROUNDS, SEED
+from things import ROUNDS, SEED, difference
 
 NAMES = ["a", "id", "name", "größe", "x" * 31, "y" * 32, "z" * 70, "user_id", "created_at", "b2", "_c", "tags", "text", "n漢字", "lat",
          "is_new", *(f"member_{i}" for i in range(300))]
@@ -492,24 +492,6 @@ def random_class(rng, how, count, depth=0):
     return Class(members, how)
 
 
-def difference(a, b, way=""):
-    """The first place where these are not the same, also in their types."""
-    if type(a) is not type(b):
-        return way, a, b
-    if dataclasses.is_dataclass(a):
-        pairs = [(field.name, getattr(a, field.name), getattr(b, field.name)) for field in dataclasses.fields(a)]
-    elif isinstance(a, dict) and a.keys() == b.keys():
-        pairs = [(name, value, b[name]) for name, value in a.items()]
-    elif isinstance(a, (list, tuple, collections.deque)) and len(a) == len(b):
-        pairs = [(i, *pair) for i, pair in enumerate(zip(a, b))]
-    elif isinstance(a, (set, frozenset)):
-        pairs = enumerate(sorted(map(repr, a))), enumerate(sorted(map(repr, b)))
-        return None if a == b and list(pairs[0]) == list(pairs[1]) else (way, a, b)
-    else:
-        return None if a == b and repr(a) == repr(b) else (way, a, b)
-    return next(filter(None, (difference(x, y, f"{way}/{name}") for name, x, y in pairs)), None)
-
-
 def shown(way):
     """How a path is written in a message."""
     text = ""
@@ -519,7 +501,7 @@ def shown(way):
         elif step.isidentifier():
             text += f".{step}" if text else step
         else:
-            text += None or f"[{step}]"
+            text += f"[{json.dumps(step)}]"
     return text or "the document"
 
 

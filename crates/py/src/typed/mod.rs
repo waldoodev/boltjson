@@ -14,7 +14,7 @@ use pyo3::types::PyString;
 use crate::memory::{Memories, Own, guarded, memories, with_memory};
 use crate::read::{self, as_text};
 use crate::typed::errors::as_error;
-pub(crate) use crate::typed::errors::{ValidationError, add_to};
+pub(crate) use crate::typed::errors::{ValidationError, finish_class};
 use crate::typed::maker::{Model, Problem, Typed};
 use crate::typed::plan::{Mode, Plan, Want};
 
@@ -50,7 +50,7 @@ pub(crate) fn read<'py>(
 }
 
 /// The place is where a list or an object starts, or where any other value ends.
-pub(crate) type Failure = Option<(Problem, usize)>;
+pub(crate) type Failure = Option<(Box<Problem>, usize)>;
 
 /// If this returns nothing, then `failure` says why.
 #[inline(always)]
@@ -69,7 +69,7 @@ fn read_as<'py>(
     });
     if value.is_none() {
         let error = PyRecursionError::new_err("too many calls of loads inside of each other");
-        *failure = Some((Problem::Python(error), 0));
+        *failure = Some((error.into(), 0));
     }
     // The document itself is always used, so there is a value.
     value?.map(|value| value.unwrap_or_else(|| py.None().into_bound(py)))
@@ -87,7 +87,8 @@ fn read_again<'py>(text: &[u8], kind: &Bound<'py, PyAny>) -> PyResult<Bound<'py,
             return Ok(value);
         }
         // Numbers can still be too large.
-        if !matches!(failure, Some((Problem::Json(_), _))) {
+        let is_json = |problem: &Problem| matches!(problem, Problem::Json(_));
+        if !failure.as_ref().is_some_and(|(problem, _)| is_json(problem)) {
             return Err(as_error(py, text, plan.get(), failure));
         }
     }

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
 
-use boltjson::__open::{Ahead, Maker, Wide};
+use boltjson::__open::{Ahead, Maker, Wide, mistake};
 use boltjson::{Error, ErrorKind};
 use peek::HAS_LOCK;
 use pyo3::Borrowed;
@@ -120,19 +120,33 @@ pub(crate) enum Problem {
     NoneFits(Want, Option<(String, String)>),
 }
 
-impl From<Error> for Problem {
+impl From<Error> for Box<Problem> {
+    #[cold]
     fn from(error: Error) -> Self {
-        Problem::Json(error)
+        Box::new(Problem::Json(error))
     }
 }
 
-impl From<PyErr> for Problem {
+impl From<PyErr> for Box<Problem> {
+    #[cold]
     fn from(error: PyErr) -> Self {
-        Problem::Python(error)
+        Box::new(Problem::Python(error))
     }
 }
 
-type Result<T> = std::result::Result<T, Problem>;
+/// Without the box, each value that is read would have to be passed on in memory, because the
+/// errors are so large.
+type Result<T> = std::result::Result<T, Box<Problem>>;
+
+#[cold]
+fn user(error: PyErr) -> Box<Problem> {
+    Box::new(Problem::User(error))
+}
+
+#[cold]
+fn unfit<T>(want: Want) -> Result<T> {
+    Err(Box::new(Problem::Unfit(want)))
+}
 
 impl Problem {
     /// Is it possible that this is no problem any more if the document is written in another way?
@@ -149,7 +163,9 @@ impl Problem {
 
 impl<'py, 'p> Typed<'py, 'p> {
     pub fn new(py: Python<'py>, plan: &'p Plan) -> Self {
-        Typed { py, plan, pause: Pause::new(py), place: 0 }
+        // Whatever the user's code does with the garbage collector has to stay as it is.
+        let pause = if plan.is_quiet { Pause::new(py) } else { Pause::never(py) };
+        Typed { py, plan, pause, place: 0 }
     }
 
     /// A value that does not just stay as it is.
@@ -162,7 +178,7 @@ impl<'py, 'p> Typed<'py, 'p> {
     ) -> Result<Value<'py>> {
         match self.convert(way(self.plan.node(want)), &value, None)? {
             Some(value) => Ok(Some(value)),
-            None => Err(Problem::Unfit(want)),
+            None => unfit(want),
         }
     }
 
@@ -218,18 +234,21 @@ impl<'py, 'p> Typed<'py, 'p> {
                 for way in ways {
                     match self.convert(way, value, digits) {
                         Ok(None) => {}
-                        // If this was JSON in a string, then it is clear what it should be.
-                        Err(Problem::User(error))
-                            if is_about_value(py, &error)
-                                && !error.is_instance_of::<ValidationError>(py) =>
-                        {
-                            last = Some(error);
-                        }
-                        other => return other,
+                        Ok(value) => return Ok(value),
+                        Err(problem) => match *problem {
+                            // If this was JSON in a string, then it is clear what it should be.
+                            Problem::User(error)
+                                if is_about_value(py, &error)
+                                    && !error.is_instance_of::<ValidationError>(py) =>
+                            {
+                                last = Some(error);
+                            }
+                            problem => return Err(problem.into()),
+                        },
                     }
                 }
                 match last {
-                    Some(error) => return Err(Problem::User(error)),
+                    Some(error) => return Err(user(error)),
                     None => None,
                 }
             }
@@ -283,7 +302,7 @@ impl<'py, 'p> Typed<'py, 'p> {
             *to = value(i);
         }
         // This is what calling the class does, but without a tuple for the arguments.
-        let made = class.new.bind(py).call1(class.only.bind(py)).map_err(Problem::User)?;
+        let made = class.new.bind(py).call1(class.only.bind(py)).map_err(user)?;
         if class.fills {
             self.fill(class, values, &made)?;
             return Ok(made);
@@ -315,7 +334,7 @@ impl<'py, 'p> Typed<'py, 'p> {
             [a b c d e f g h i j]
             [a b c d e f g h i j k]
         };
-        result.map_err(Problem::User)?;
+        result.map_err(user)?;
         Ok(made)
     }
 
@@ -331,7 +350,8 @@ impl<'py, 'p> Typed<'py, 'p> {
         for (i, value) in members.all_mut().iter_mut().enumerate() {
             if value.is_none() {
                 let Some(default) = &class.defaults[i] else {
-                    return Err(Problem::Missing(class.names[i].clone_ref(self.py)));
+                    let name = class.names[i].clone_ref(self.py);
+                    return Err(Problem::Missing(name).into());
                 };
                 *value = Some(default.bind(self.py).clone());
                 is_unusual |= class.only_init[i];
@@ -352,13 +372,13 @@ impl<'py, 'p> Typed<'py, 'p> {
         let mut values = members.all_mut().iter_mut().map(|value| value.take());
         let args = PyTuple::new(py, values.by_ref().take(class.count).collect::<Vec<_>>())?;
         if class.count == class.names.len() {
-            return of.call1(args).map_err(Problem::User);
+            return of.call1(args).map_err(user);
         }
         let named = PyDict::new(py);
         for (name, value) in class.names[class.count..].iter().zip(values) {
             named.set_item(name, value)?;
         }
-        of.call(args, Some(&named)).map_err(Problem::User)
+        of.call(args, Some(&named)).map_err(user)
     }
 
     /// Does what the `__init__` of a frozen class does. See `only_fills` in `types.py`.
@@ -383,16 +403,20 @@ impl<'py, 'p> Typed<'py, 'p> {
         // Which members are there, and is everything about them exactly as it should be?
         let mut seen = vec![0_u64; words * choices.len()];
         let mut is_exact = vec![true; choices.len()];
-        let (mut count, mut first) = (0, 0);
+        let (mut count, mut kinds, mut first) = (0, 0, None);
         while let Some((name, value)) = ahead.member() {
             let value = without_escapes(value);
-            (count, first) = (count + 1, value.first().copied().unwrap_or(0));
+            let kind = kind_of(&value);
+            if count == 0 && several.around.is_some() {
+                first = bracket_of(&value);
+            }
+            (count, kinds) = (count + 1, kinds | kind);
             if let Some((tag, classes)) = &several.tag
                 && tag.find(name).is_some()
             {
                 return classes.find(&value).ok_or_else(|| {
                     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-                    Problem::NoneFits(want, Some((text(name), text(&value))))
+                    Problem::NoneFits(want, Some((text(name), text(&value)))).into()
                 });
             }
             for (i, choice) in choices.iter().enumerate() {
@@ -402,22 +426,22 @@ impl<'py, 'p> Typed<'py, 'p> {
                 let is_one =
                     |texts: &Vec<String>| texts.iter().any(|text| text.as_bytes() == &*value);
                 is_exact[i] &= !member.has(Want::LOOSE)
-                    && choice.kinds[slot] & kind_of(&value) != 0
+                    && choice.kinds[slot] & kind != 0
                     && choice.values.iter().all(|(at, texts)| *at != slot || is_one(texts));
             }
         }
         // Is this object only there for the one value in it? If a list is wanted, there is no other
         // way to see this.
         let around = several.around.filter(|(_, bracket)| {
-            count == 1 && first == *bracket && seen.iter().all(|bits| *bits == 0)
+            count == 1 && seen.iter().all(|bits| *bits == 0) && first == Some(*bracket)
         });
         let around = around.and_then(|(inside, _)| inside);
         let wants_list = several.around.is_some_and(|(_, bracket)| bracket == b'[');
         if let Some(inside) = around.filter(|_| wants_list) {
             return Ok(inside);
         }
-        // The best one has most of the members, and as few others as possible. If there is none, the
-        // error is about the one that comes closest.
+        // The best one has most of the members, and as few others as possible. But a dict that fits
+        // stays a dict. If there is nothing at all, the error is about the class that comes closest.
         let (mut best, mut closest) = (None, (0, None));
         for (i, choice) in choices.iter().enumerate() {
             let seen = &seen[i * words..][..words];
@@ -441,9 +465,17 @@ impl<'py, 'p> Typed<'py, 'p> {
             [only] if !wants_list => Some(only.want),
             _ => None,
         };
-        let best = best.map(|(_, want)| want);
-        let found = best.or(around).or(several.other).or(closest.1).or(only);
-        found.ok_or(if wants_list { Problem::Unfit(want) } else { Problem::NoneFits(want, None) })
+        let dict = several.other.map(|(want, _)| want);
+        let is_dict = several.other.is_some_and(|(_, takes)| kinds & !takes == 0);
+        let best = match best {
+            Some(((false, ..), _)) if is_dict => dict,
+            best => best.map(|(_, want)| want),
+        };
+        let found = best.or(around).or(dict).or(closest.1).or(only);
+        found.ok_or_else(|| match wants_list {
+            true => Problem::Unfit(want).into(),
+            false => Problem::NoneFits(want, None).into(),
+        })
     }
 
     /// A list where each item has a type of its own.
@@ -455,11 +487,11 @@ impl<'py, 'p> Typed<'py, 'p> {
         want: Want,
     ) -> Result<Value<'py>> {
         if items.len() < needed {
-            return Err(Problem::Length(want, Some(items.len())));
+            return Err(Problem::Length(want, Some(items.len())).into());
         }
         let row = PyTuple::new(self.py, items)?;
         match class {
-            Some(class) => class.bind(self.py).call1(row).map(Some).map_err(Problem::User),
+            Some(class) => class.bind(self.py).call1(row).map(Some).map_err(user),
             None => Ok(Some(row.into_any())),
         }
     }
@@ -480,7 +512,7 @@ impl<'py, 'p> Typed<'py, 'p> {
             return Ok(name);
         }
         let text = name.cast::<PyString>().map_err(PyErr::from)?.to_str()?;
-        let unfit = || Problem::Key(want, format!("{text:?}"));
+        let unfit = || Problem::Key(want, format!("{text:?}")).into();
         let (way, value) = match text {
             "true" | "false" => {
                 (&node.boolean, PyBool::new(self.py, text == "true").to_owned().into_any())
@@ -508,6 +540,15 @@ fn kind_of(value: &[u8]) -> u8 {
     }
 }
 
+/// What a list or an object starts with. It can also be in a string.
+fn bracket_of(value: &[u8]) -> Option<u8> {
+    let text = match value {
+        [b'"', text @ .., b'"'] if mistake(text).is_none() => text.trim_ascii_start(),
+        text => text,
+    };
+    text.first().copied()
+}
+
 /// The text of a value as somebody would write it who only uses the escapes that are needed.
 fn without_escapes(value: &[u8]) -> Cow<'_, [u8]> {
     if value.first() == Some(&b'"')
@@ -525,7 +566,7 @@ fn call<'py>(
     function: &Bound<'py, PyAny>,
     value: impl IntoPyObject<'py>,
 ) -> Result<Bound<'py, PyAny>> {
-    function.call1((value,)).map_err(Problem::User)
+    function.call1((value,)).map_err(user)
 }
 
 /// Is this what Python raises if a value is not right?
@@ -542,7 +583,7 @@ impl<'py> Maker for Typed<'py, '_> {
     type Model = Model;
     type Kept = Py<PyAny>;
     type Want = Want;
-    type Error = Problem;
+    type Error = Box<Problem>;
 
     const WIDE: usize = 32;
 
@@ -644,11 +685,11 @@ impl<'py> Maker for Typed<'py, '_> {
             return Ok(None);
         }
         Ok(Some(match &self.plan.node(want).list {
-            List::List(_, None) => PyList::new(py, items)?.into_any(),
-            List::List(_, Some(class)) => call(class.bind(py), PyList::new(py, items)?)?,
+            List::Usual(_, None) => PyList::new(py, items)?.into_any(),
+            List::Usual(_, Some(class)) => call(class.bind(py), PyList::new(py, items)?)?,
             // Something in it can have no hash.
-            List::Set(_) => PySet::new(py, items).map_err(Problem::User)?.into_any(),
-            List::FrozenSet(_) => PyFrozenSet::new(py, items).map_err(Problem::User)?.into_any(),
+            List::Set(_) => PySet::new(py, items).map_err(user)?.into_any(),
+            List::FrozenSet(_) => PyFrozenSet::new(py, items).map_err(user)?.into_any(),
             List::Tuple(_) => PyTuple::new(py, items)?.into_any(),
             List::Row { needed, class, .. } => {
                 return self.row(items, *needed, class.as_ref(), want);
@@ -657,10 +698,10 @@ impl<'py> Maker for Typed<'py, '_> {
                 let mut items = items;
                 return match (items.next(), items.next()) {
                     (Some(Some(value)), None) => Ok(Some(value)),
-                    _ => Err(Problem::Unfit(want)),
+                    _ => unfit(want),
                 };
             }
-            List::Never => return Err(Problem::Unfit(want)),
+            List::Never => return unfit(want),
         }))
     }
 
@@ -671,10 +712,10 @@ impl<'py> Maker for Typed<'py, '_> {
             return Ok(None);
         }
         match &self.plan.node(want).list {
-            List::List(item, None) if item.has(Want::FLOAT) => {
+            List::Usual(item, None) if item.has(Want::FLOAT) => {
                 Ok(Some(PyList::new(self.py, numbers)?.into_any()))
             }
-            _ => Err(Problem::Unfit(want)),
+            _ => unfit(want),
         }
     }
 
@@ -685,14 +726,14 @@ impl<'py> Maker for Typed<'py, '_> {
             return Ok(None);
         }
         match &self.plan.node(want).list {
-            List::List(item, None) if item.has(Want::WHOLE) => {
+            List::Usual(item, None) if item.has(Want::WHOLE) => {
                 Ok(Some(PyList::new(self.py, numbers)?.into_any()))
             }
-            List::List(item, None) if item.has(Want::AS_FLOAT) => {
+            List::Usual(item, None) if item.has(Want::AS_FLOAT) => {
                 let numbers = numbers.map(|number| number as f64);
                 Ok(Some(PyList::new(self.py, numbers)?.into_any()))
             }
-            _ => Err(Problem::Unfit(want)),
+            _ => unfit(want),
         }
     }
 
@@ -771,7 +812,7 @@ impl<'py> Maker for Typed<'py, '_> {
             Unfinished::Dict(dict) => dict,
             Unfinished::Members(members) => {
                 let Object::Class(class) = &self.plan.node(want).object else {
-                    return Err(Problem::Unfit(want));
+                    return unfit(want);
                 };
                 return self.object_of(class, members);
             }
@@ -791,15 +832,23 @@ impl<'py> Maker for Typed<'py, '_> {
             Object::TypedDict { needed, .. } => {
                 for name in needed {
                     if !dict.contains(name)? {
-                        return Err(Problem::Missing(name.clone_ref(py)));
+                        return Err(Problem::Missing(name.clone_ref(py)).into());
                     }
                 }
                 Ok(Some(dict.into_any()))
             }
-            Object::Named { class, .. } => {
-                class.bind(py).call((), Some(&dict)).map(Some).map_err(Problem::User)
+            Object::Named { class, needed, .. } => {
+                class.bind(py).call((), Some(&dict)).map(Some).map_err(|error| {
+                    let is_missing = |name: &&Py<PyString>| !dict.contains(name).unwrap_or(true);
+                    match needed.iter().find(is_missing) {
+                        Some(name) if error.is_instance_of::<PyTypeError>(py) => {
+                            Problem::Missing(name.clone_ref(py)).into()
+                        }
+                        _ => user(error),
+                    }
+                })
             }
-            Object::Several(_) | Object::Class(_) | Object::Never => Err(Problem::Unfit(want)),
+            Object::Several(_) | Object::Class(_) | Object::Never => unfit(want),
         }
     }
 
@@ -941,7 +990,7 @@ impl<'py> Maker for Typed<'py, '_> {
         };
         match self.convert(way, &value, Some(digits))? {
             Some(value) => Ok(Some(value)),
-            None => Err(Problem::Unfit(want)),
+            None => unfit(want),
         }
     }
 
@@ -965,7 +1014,7 @@ impl<'py> Maker for Typed<'py, '_> {
             true => !matches!(node.object, Object::Never),
             false => !matches!(node.list, List::Never),
         };
-        if fits { Ok(want) } else { Err(Problem::Unfit(want)) }
+        if fits { Ok(want) } else { unfit(want) }
     }
 
     const CHOOSES: bool = true;
@@ -988,13 +1037,16 @@ impl<'py> Maker for Typed<'py, '_> {
             return Ok(list);
         }
         match &self.plan.node(list).list {
-            List::List(item, _) | List::Set(item) | List::FrozenSet(item) | List::Tuple(item) => {
+            List::Usual(item, _) | List::Set(item) | List::FrozenSet(item) | List::Tuple(item) => {
                 Ok(*item)
             }
-            List::Row { items, .. } => items.get(index).copied().ok_or(Problem::Length(list, None)),
+            List::Row { items, .. } => match items.get(index) {
+                Some(item) => Ok(*item),
+                None => Err(Problem::Length(list, None).into()),
+            },
             // If there is more than one, it does not matter any more what they are.
             List::Only(item) => Ok(if index == 0 { *item } else { Want::NOBODY }),
-            List::Never => Err(Problem::Unfit(list)),
+            List::Never => unfit(list),
         }
     }
 
@@ -1019,7 +1071,7 @@ impl<'py> Maker for Typed<'py, '_> {
         };
         if let Some(member) = members.and_then(|members| members.find(name)) {
             if member.has(Want::LOOSE) && self.plan.mode == Mode::Careful {
-                return Err(Problem::Unfit(object));
+                return unfit(object);
             }
             return Ok(member);
         }

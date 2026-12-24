@@ -7,10 +7,12 @@ import itertools
 import json
 import sys
 import threading
+import typing
 
 import pytest
 
 import boltjson
+from test_types import Branch, Leaf
 from things import Color, Empty, Items, Members, Point, Slots, needs_orjson, orjson, outcome
 
 
@@ -107,6 +109,11 @@ def test_little_of_the_stack():
         jobs += [(f"dumps {kind} {mode}", functools.partial(boltjson.dumps, thing, option=MODES[mode]), document),
                  (f"loads {kind} {mode}", functools.partial(boltjson.loads, document), None),
                  (f"repair {kind} {mode}", functools.partial(boltjson.loads, document[:-1], repair=True), None)]
+    tree = '{"left": ' * 1000 + '{"value": 5}' + ', "right": {"value": 1}}' * 1000
+    for name, text, kind in [("classes", tree, Branch), ("one of several", tree, Leaf | Branch), ("lists", "[" * 1000 + "]" * 1000, typing.Any),
+                             ("wrong", tree.replace("5", "null"), Leaf | Branch), ("too deep", tree[9:] * 2, Branch)]:
+        jobs += [(f"typed {name}", functools.partial(outcome, boltjson.loads, text, type=kind), None),
+                 (f"typed {name}, repair", functools.partial(outcome, boltjson.loads, text.replace("left", "Left"), type=kind, repair=True), None)]
     is_windows, done = sys.platform == "win32", []
 
     def work(name, job, result):

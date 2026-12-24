@@ -82,7 +82,7 @@ pub(crate) enum Way {
 
 pub(crate) enum List {
     Never,
-    List(Want, Option<Py<PyAny>>),
+    Usual(Want, Option<Py<PyAny>>),
     Set(Want),
     FrozenSet(Want),
     Tuple(Want),
@@ -114,6 +114,8 @@ pub(crate) enum Object {
     Named {
         class: Py<PyAny>,
         members: Names,
+        /// Those that have no default. But it can be that the class does not need them.
+        needed: Box<[Py<PyString>]>,
     },
     /// The members tell which class this is.
     Several(Several),
@@ -122,8 +124,8 @@ pub(crate) enum Object {
 /// The classes that an object can be for.
 pub(crate) struct Several {
     pub choices: Box<[Choice]>,
-    /// If it is for none of them, it becomes a dict.
-    pub other: Option<Want>,
+    /// If it is for none of them, it becomes a dict. These are the kinds of values in it.
+    pub other: Option<(Want, u8)>,
     /// A member that is in all of them, and which of its values is for which class.
     pub tag: Option<(Names, Names)>,
     /// With `repair=True`, the object can also be there only for one value in it, which starts with
@@ -181,9 +183,10 @@ impl Several {
             PyResult::Ok((name, Names::new(values.collect(), mode)?))
         });
         let around = several.get_item(4)?.extract::<Option<(Option<usize>, char)>>()?;
+        let other = several.get_item(2)?.extract::<Option<(usize, u8)>>()?;
         Ok(Several {
             choices: choices.into_iter().map(choice).collect::<PyResult<_>>()?,
-            other: several.get_item(2)?.extract::<Option<usize>>()?.map(want),
+            other: other.map(|(node, kinds)| (want(node), kinds)),
             tag: tag.transpose()?,
             around: around.map(|(node, bracket)| (node.map(want), bracket as u8)),
             words,
@@ -242,6 +245,8 @@ pub(crate) struct Plan {
     /// The number of the first node.
     first: u32,
     pub root: Want,
+    /// No code of the user runs while a document is read.
+    pub is_quiet: bool,
 }
 
 /// Finds the member of a class by its name.
@@ -353,8 +358,8 @@ impl Plan {
         // Strings can have more JSON in them.
         let is_loose = mode == Mode::Loose;
         let loads = is_loose.then(|| wrap_pyfunction!(crate::read::loads, py)).transpose()?;
-        let (nodes, root) =
-            describe.bind(py).call1((kind, loads))?.extract::<(Bound<PyList>, usize)>()?;
+        let (nodes, root, is_quiet) =
+            describe.bind(py).call1((kind, loads))?.extract::<(Bound<PyList>, usize, bool)>()?;
         let first = numbers_for(nodes.len())
             .ok_or_else(|| PyMemoryError::new_err("there have been too many types"))?;
         // What can be done with each node has to be known before the others can say it.
@@ -362,7 +367,7 @@ impl Plan {
         let want =
             |number: usize| Want { node: first + number as u32, slot: 0, ways: ways[number] };
         let nodes = nodes.iter().map(|node| Node::new(&node, mode, &want));
-        Ok(Plan { mode, nodes: nodes.collect::<PyResult<_>>()?, first, root: want(root) })
+        Ok(Plan { mode, nodes: nodes.collect::<PyResult<_>>()?, first, root: want(root), is_quiet })
     }
 
     #[inline(always)]
@@ -483,7 +488,7 @@ impl List {
         let get = |i: usize| list.get_item(i);
         let item = || PyResult::Ok(want(get(1)?.extract()?));
         Ok(match get(0)?.extract::<String>()?.as_str() {
-            "list" => List::List(item()?, optional(get(2)?)),
+            "list" => List::Usual(item()?, optional(get(2)?)),
             "set" => List::Set(item()?),
             "frozenset" => List::FrozenSet(item()?),
             "tuple" => List::Tuple(item()?),
@@ -524,7 +529,11 @@ impl Object {
                 then: optional(get(3)?),
             },
             "typed dict" => Object::TypedDict { members: plain(members(1)?)?, needed: names(2)? },
-            "named" => Object::Named { class: get(1)?.unbind(), members: plain(members(2)?)? },
+            "named" => Object::Named {
+                class: get(1)?.unbind(),
+                members: plain(members(2)?)?,
+                needed: names(3)?,
+            },
             "several" => Object::Several(Several::new(object, mode, want)?),
             "class" => {
                 let texts = get(3)?.extract::<Vec<String>>()?;

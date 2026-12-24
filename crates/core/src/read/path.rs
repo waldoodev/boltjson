@@ -15,11 +15,19 @@ pub enum Step<'t> {
     Item(usize),
 }
 
-/// Finds the value that starts or ends at this place. Returns the way there, and where its text is.
-/// If it is a list or an object and the place is where it starts, then only the bracket is.
-///
-/// The text has to be valid JSON.
-pub fn path(text: &str, place: usize) -> Option<(Vec<Step<'_>>, Range<usize>)> {
+/// A value in a document.
+#[derive(Debug, Default, PartialEq)]
+pub struct Found<'t> {
+    /// The way there.
+    pub way: Vec<Step<'t>>,
+    /// Its text. If it is a list or an object, this can also be only the bracket at its start.
+    pub part: Range<usize>,
+    /// Where the list or the object starts that it is in.
+    pub around: usize,
+}
+
+/// Finds the value that starts or ends at this place. The text has to be valid JSON.
+pub fn path(text: &str, place: usize) -> Option<Found<'_>> {
     enum Open {
         /// Where the name of the last member is, with its quotes.
         Object(Range<usize>),
@@ -88,7 +96,8 @@ pub fn path(text: &str, place: usize) -> Option<(Vec<Step<'_>>, Range<usize>)> {
             Some(Step::Name(name))
         }
     };
-    Some((open.iter().map(step).collect::<Option<_>>()?, part))
+    let around = open.last().map_or(0, |(start, _)| *start);
+    Some(Found { way: open.iter().map(step).collect::<Option<_>>()?, part, around })
 }
 
 #[cfg(test)]
@@ -106,7 +115,7 @@ mod tests {
         };
         let mut all: Vec<_> = (0..=text.len())
             .filter_map(|place| path(text, place))
-            .map(|(steps, part)| (show(steps), &text[part]))
+            .map(|found| (show(found.way), &text[found.part]))
             .collect();
         all.dedup();
         all
@@ -139,8 +148,9 @@ mod tests {
     #[test]
     fn deep_documents_are_no_problem() {
         let text = "[".repeat(100_000) + &"]".repeat(100_000);
-        assert_eq!(path(&text, 99_999).unwrap().0.len(), 99_999);
-        assert_eq!(path(&text, 100_001).unwrap(), (vec![Step::Item(0); 99_999], 99_999..100_001));
+        assert_eq!(path(&text, 99_999).unwrap().way.len(), 99_999);
+        let (way, part) = (vec![Step::Item(0); 99_999], 99_999..100_001);
+        assert_eq!(path(&text, 100_001), Some(Found { way, part, around: 99_998 }));
     }
 
     #[test]

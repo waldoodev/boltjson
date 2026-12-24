@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use boltjson::__open::{Step, mistake, path};
+use boltjson::__open::{Found, Step, mistake, path};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -19,16 +19,19 @@ pyo3::create_exception!(
     "This is JSON, but it does not fit the type. `path` says where: a tuple of names and indexes."
 );
 
-/// Before the first error, `path` is there as well.
-pub(crate) fn add_to(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.py().get_type::<ValidationError>().setattr("path", PyTuple::empty(module.py()))
+/// What the class has besides that. Without `__reduce__`, a copy would have no `path`.
+pub(crate) fn finish_class(py: Python<'_>) -> PyResult<()> {
+    let class = py.get_type::<ValidationError>();
+    let reduce = c"lambda e: (type(e), (e.msg, e.doc, e.pos), {'path': e.path})";
+    class.setattr("__reduce__", py.eval(reduce, None, None)?)?;
+    class.setattr("path", PyTuple::empty(py))
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failure) -> PyErr {
     let (problem, place) = failure.expect("there always is a reason");
-    let problem = match problem {
+    let problem = match *problem {
         Problem::Json(error) => return read::as_error(py, text, read::Problem::Json(error)),
         Problem::Python(error) => return read::as_error(py, text, read::Problem::Python(error)),
         Problem::User(error) if !is_about_value(py, &error) => return error,
@@ -39,11 +42,11 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
         return at_place(text, error);
     }
     let text = str::from_utf8(text).unwrap_or_default();
-    let (mut way, value) = path(text, place).unwrap_or_default();
+    let Found { mut way, mut part, around } = path(text, place).unwrap_or_default();
     let mut cause = None;
     let message = match problem {
         Problem::Unfit(want) => {
-            let is = Short(&text[value.clone()]);
+            let is = Short(&text[part.clone()]);
             format!("{} should be {}, but this is {is}", Place(&way), plan.node(want).says)
         }
         Problem::Missing(name) => {
@@ -52,8 +55,9 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
         }
         Problem::Length(want, count) => {
             if count.is_none() {
-                // This is about the first item that is too much.
+                // The place is that of the first item that is too much.
                 way.pop();
+                part = around..around + 1;
             }
             let has = match count {
                 None => "more items".to_owned(),
@@ -91,7 +95,7 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
         }
         Problem::Json(_) | Problem::Python(_) => unreachable!("they are gone"),
     };
-    let place = text[..value.start].chars().count();
+    let place = text[..part.start].chars().count();
     let new = ValidationError::new_err((message, text.to_owned(), place));
     let add_way = || new.value(py).setattr("path", way_of(py, &way)?);
     if let Err(error) = add_way() {

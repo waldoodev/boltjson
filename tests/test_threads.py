@@ -8,7 +8,8 @@ import time
 import pytest
 
 import boltjson
-from things import HAS_LOCK, SEED, outcome, swap, value
+from test_types import Cat, Circle, Dog, Movie, Square, User
+from things import HAS_LOCK, SEED, difference, outcome, swap, value
 
 THREADS = 8
 SECONDS = 0.6
@@ -66,6 +67,32 @@ def test_everybody_has_their_own():
             stream.feed(text[i:i + 100])
             stream.value
         assert stream.close() == thing
+
+    run(there_and_back)
+
+
+def test_the_same_classes_for_all():
+    """All of them learn from the documents of the others."""
+    names = ["Ann", "Bo", "żółw", "漢字"]
+
+    def user(rng, depth=0):
+        return User(rng.randrange(5), rng.choice(names), rng.choice([[], ["a"], ["a", "b"]]), rng.choice([None, user(rng, depth + 1)]) if depth < 3 else None)
+
+    def pet(rng, depth=0):
+        if depth > 2 or rng.random() < 0.5:
+            return Cat("cat", rng.randrange(9))
+        return Dog(rng.choice(["dog", "puppy"]), 5, [pet(rng, depth + 1) for _ in range(rng.randrange(4))])
+
+    kinds = [(User, user), (Cat | Dog, pet), (Circle | Square, lambda rng: rng.choice([Circle(1.5), Square(2.0, "blue")])),
+             (Movie, lambda rng: rng.choice([{"title": "Up"}, {"title": "Up", "year": 2009}]))]
+
+    def there_and_back(rng):
+        kind, make = rng.choice(kinds)
+        value = [make(rng) for _ in range(rng.randrange(20))]
+        text = boltjson.dumps(value)
+        assert difference(boltjson.loads(text, type=list[kind]), value) is None
+        assert difference(boltjson.loads(text[:-1], type=list[kind], repair=True), value) is None
+        assert outcome(boltjson.loads, b"[5," + text[1:], type=list[kind]) in ("ValidationError", "JSONDecodeError")
 
     run(there_and_back)
 

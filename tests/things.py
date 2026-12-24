@@ -1,4 +1,5 @@
 """What the tests have in common: all kinds of values, and how to compare the results."""
+import collections
 import dataclasses
 import datetime
 import enum
@@ -91,6 +92,23 @@ class OnlyHidden:
 ZONES = [None, datetime.timezone.utc, datetime.timezone(datetime.timedelta(hours=5, minutes=30)),
          datetime.timezone(datetime.timedelta(hours=-3)), datetime.timezone(datetime.timedelta(seconds=-4000))]
 OPTIONS = {name: getattr(boltjson, name) for name in dir(boltjson) if name.startswith("OPT_")}
+
+
+def difference(a, b, way=""):
+    """The first place where these are not the same, also in their types."""
+    if type(a) is not type(b):
+        return way, a, b
+    if dataclasses.is_dataclass(a):
+        pairs = [(field.name, getattr(a, field.name), getattr(b, field.name)) for field in dataclasses.fields(a)]
+    elif isinstance(a, dict) and a.keys() == b.keys():
+        pairs = [(name, value, b[name]) for name, value in a.items()]
+    elif isinstance(a, (list, tuple, collections.deque)) and len(a) == len(b):
+        pairs = [(i, *pair) for i, pair in enumerate(zip(a, b))]
+    elif isinstance(a, (set, frozenset)):
+        return None if a == b and sorted(map(repr, a)) == sorted(map(repr, b)) else (way, a, b)
+    else:
+        return None if a == b and repr(a) == repr(b) else (way, a, b)
+    return next(filter(None, (difference(x, y, f"{way}/{name}") for name, x, y in pairs)), None)
 
 
 def text(rng):

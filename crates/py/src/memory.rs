@@ -236,6 +236,11 @@ impl<'py> Pause<'py> {
         Pause { py, count: 0, enable: None }
     }
 
+    /// The collector stays on.
+    pub fn never(py: Python<'py>) -> Self {
+        Pause { count: Self::FEW, ..Pause::new(py) }
+    }
+
     /// Has to be called for each new list or dict.
     #[inline(always)]
     pub fn count(&mut self) {
