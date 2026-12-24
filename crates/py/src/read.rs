@@ -282,15 +282,17 @@ fn into_type<'py>(
     repair: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     if let Ok(bytes) = data.cast::<PyBytes>() {
-        return typed::read(bytes.as_bytes(), kind, repair);
+        return typed::read(bytes.as_bytes(), Some(data), kind, repair);
     }
     if let Ok(text) = data.cast::<PyString>() {
         return match text.to_str() {
-            Ok(text) => typed::read(text.as_bytes(), kind, repair),
-            Err(error) => typed::read(without_utf8(text, error, repair)?.as_bytes(), kind, true),
+            Ok(text) => typed::read(text.as_bytes(), Some(data), kind, repair),
+            Err(error) => {
+                typed::read(without_utf8(text, error, repair)?.as_bytes(), None, kind, true)
+            }
         };
     }
-    typed::read(&bytes_of(data)?, kind, repair)
+    typed::read(&bytes_of(data)?, None, kind, repair)
 }
 
 /// Copies the memory that some other object has: a bytearray, a memoryview, an open file.

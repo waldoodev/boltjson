@@ -150,7 +150,7 @@ class Node:
     """What to do with each kind of value."""
     SCALARS = ("null", "boolean", "whole", "float", "string")
     KINDS = (*SCALARS, "list", "object")
-    __slots__ = ("says", *KINDS, "texts", "more", "ranks", "is_asked")
+    __slots__ = ("says", *KINDS, "texts", "more", "ranks", "is_asked", "of_pydantic")
 
     def __init__(self, says, texts=None, more=None, ranks=None, **kinds):
         self.says = says
@@ -162,6 +162,8 @@ class Node:
         self.ranks = ranks
         # Does pydantic read this, whatever kind of value it is?
         self.is_asked = False
+        # The type itself, if pydantic reads all lists and objects that this can be, see `Plan.together`.
+        self.of_pydantic = None
         for kind in self.KINDS:
             setattr(self, kind, kinds.get(kind))
 
@@ -471,7 +473,8 @@ class Plan:
         base = origin or kind
         if not isinstance(base, type):
             raise unknown(kind)
-        return self.collection(base, args, kind) or self.type(base, args, kind)
+        node = self.collection(base, args, kind)
+        return self.together(node) if node else self.type(base, args, kind)
 
     @staticmethod
     def anything(way):
@@ -507,6 +510,22 @@ class Plan:
             return Node(f"a list of {len(args)}", list=("row", [self.add(arg) for arg in args], len(args), None))
         return None
 
+    def together(self, node):
+        """If pydantic reads all values in a list or an object, then it can just as well read them in one go. With
+        `repair=True`, each of them gets its own chance."""
+        if self.mode == "strict":
+            how, number, *more = node.list or node.object
+            value = None if how == "row" else self.nodes[number]
+            inside = value and value.of_pydantic
+            if inside and how in ("list", "tuple", "dict") and not any(more):
+                node.of_pydantic = tuple[inside, ...] if how == "tuple" else list[inside] if node.list else dict[str, inside]
+                read = reader_for(node.of_pydantic)
+                if node.list:
+                    node.list = ("raw", read, [])
+                else:
+                    node.object = ("raw", read, [], None)
+        return node
+
     def type(self, base, args, kind):
         place, says = (base.__module__, base.__name__), f"an object ({base.__qualname__})"
         if hasattr(base, "__pydantic_validator__"):
@@ -521,7 +540,7 @@ class Plan:
             says, how, other = TIMES[place]
             return Node(says, string=(how,), more=more(2, other, "string"))
         if place == ("uuid", "UUID"):
-            return Node("a UUID", string=("uuid", base), more=more(2, attempt(without_errors(base)), "string"))
+            return Node("a UUID", string=("uuid", base, parts_of_uuid()), more=more(2, attempt(without_errors(base)), "string"))
         if place == ("decimal", "Decimal"):
             in_quotes = attempt(lambda text: base(text.strip()) if NUMBER.fullmatch(text.strip()) else NotImplemented)
             return Node("a number", whole=digits(base), float=digits(base), string=("number", base), more=more(2, in_quotes, "string"))
@@ -569,14 +588,29 @@ class Plan:
 
     def model(self, kind, says):
         """Something that pydantic has made."""
-        if not self.is_raw and self.mode != "loose" and isinstance(kind, type) and can_make():
-            try:
-                node = Core(self, kind).node(says)
-                self.makes_models = True
-                return node
-            except Exception:
-                pass  # Whatever it is that is not known here, pydantic knows it.
-        return self.raw(kind, says)
+        node = self.made(lambda: core_of(self, kind).node(says)) if isinstance(kind, type) else None
+        return node or self.raw(kind, says)
+
+    def made(self, make):
+        """The node of something that pydantic knows, but only if it can be made here."""
+        if self.is_raw or self.mode == "loose" or not can_make():
+            return None
+        number, before = len(self.nodes), (self.makes_models, self.is_quiet)
+        try:
+            node = make()
+        except Exception:
+            # Whatever it is that is not known here, pydantic knows it.
+            self.forget(number)
+            self.makes_models, self.is_quiet = before
+            return None
+        self.makes_models = True
+        return node
+
+    def forget(self, number):
+        """Takes away this node and all that came after it."""
+        del self.nodes[number:], self.kinds[number:]
+        for plan in (self, self.inside or self):
+            plan.known = {kind: at for kind, at in plan.known.items() if at < number}
 
     def raw(self, kind, says):
         """The same, but it gets the text of its part of the document."""
@@ -585,10 +619,11 @@ class Plan:
             read = kind.__pydantic_validator__.validate_json
         else:
             read = kind.model_validate_json if hasattr(kind, "model_validate_json") else adapter_for(kind)
-        fields = None if self.mode == "strict" else fields_of(kind)
+        fields, whole = None if self.mode == "strict" else fields_of(kind), None if has_own_reader(kind) else kind
         if getattr(kind, "__pydantic_root_model__", False):
-            return self.root(read, 0 if fields is None else self.within().add(fields[0]["root"]))
+            return self.root(read, 0 if fields is None else self.within().add(fields[0]["root"]), whole)
         node = Node(says, object=("raw", read, [], None))
+        node.of_pydantic = whole
         if fields is not None:
             members, *others = fields
             members = self.within().members(kind, members)
@@ -601,17 +636,21 @@ class Plan:
 
     def asked(self, kind):
         """Something else that only pydantic knows how to read."""
-        self.is_quiet, self.is_ordered = False, True
+        self.is_ordered = True
         try:
             import pydantic
-            read = pydantic.TypeAdapter(kind).validate_json
+            adapter = pydantic.TypeAdapter(kind)
         except ImportError:
             raise unknown(kind, ", because that needs pydantic, and it is not installed") from None
         except pydantic.PydanticUserError as error:
             raise unknown(kind, f", because pydantic does not know all of it: {error.message}") from error
-        return self.root(read, 0 if self.mode == "strict" else self.within().add(kind))
+        node = self.made(lambda: Core(self, adapter.core_schema).outer(kind))
+        if node:
+            return node
+        self.is_quiet = False
+        return self.root(adapter.validate_json, 0 if self.mode == "strict" else self.within().add(kind), kind)
 
-    def root(self, read, number):
+    def root(self, read, number, whole=None):
         """A model that has no members. It is only another name for the value of this node, or for any value."""
         old = self.nodes[number]
         if number and self.mode == "loose":
@@ -621,7 +660,7 @@ class Plan:
             items = old.list[1] if number and old.list else []
             node.list = ("raw", read, items if isinstance(items, list) else [items])
             node.object = ("raw", read, *self.names_of([old.object] if number and old.object else []))
-        node.is_asked = True
+        node.is_asked, node.of_pydantic = True, whole
         return node
 
     def names_of(self, objects):
@@ -756,7 +795,13 @@ class Plan:
         if any(node.is_asked for node in nodes) and sum(node is not NULL for node in nodes) > 1:
             return self.asked(kind)  # So only pydantic can tell which one is meant.
         says = [node.says for node in nodes if node.says != "null"]
-        new = Node(" or ".join(dict.fromkeys(says + ["null"] * (len(says) < len(nodes)))))
+        says = " or ".join(dict.fromkeys(says + ["null"] * (len(says) < len(nodes))))
+        asked = [node for node in nodes if node.is_asked]
+        if asked and self.mode != "loose":
+            [new] = map(copy.copy, asked)
+            new.says, new.null, new.of_pydantic = says, KEEP, new.of_pydantic and kind
+            return new
+        new = Node(says)
         new.is_asked = any(node.is_asked for node in nodes)
         pairs = sorted(zip(kinds, nodes), key=lambda pair: str(pair[0]))
         for name in Node.SCALARS:
@@ -770,7 +815,7 @@ class Plan:
                 ways = [KEEP] if name == "null" else ways[:ways.index(KEEP) + 1]
             setattr(new, name, ways[0] if len(ways) == 1 else ("first", ways) if ways else None)
             new.more[name] = [pair for _, node in pairs for pair in node.more.get(name, ())]
-        lists = [node.list for node in nodes if node.list]
+        lists, is_shared = [node.list for node in nodes if node.list], False
         if len(lists) > 1:
             raise unknown(kind, ", because nobody can tell which kind of list is meant")
         new.list = lists[0] if lists else None
@@ -788,9 +833,13 @@ class Plan:
                 if self.inside is self or not any(is_model(one) for one, _ in objects):
                     raise
             if not new.object:
-                names = self.names_of([object for _, object in objects])
-                in_order = tuple(one for one, node in zip(kinds, nodes) if node.object)
-                new.object = (*self.asked(typing.Union[in_order]).object[:2], *names)
+                new.object = self.asked(typing.Union[tuple(one for one, node in zip(kinds, nodes) if node.object)]).object
+                is_shared = new.object[0] == "raw"
+                if is_shared:
+                    new.object = (*new.object[:2], *self.names_of([object for _, object in objects]))
+        only_objects = 1 << Node.KINDS.index("object")
+        if all(node is NULL or node.of_pydantic or is_shared and node.bits() == only_objects for node in nodes):
+            new.of_pydantic = kind
         return new
 
     @staticmethod
@@ -863,6 +912,17 @@ def is_model(kind):
 def adapter_for(kind):
     """What pydantic takes to read any other type."""
     return sys.modules["pydantic"].TypeAdapter(kind).validate_json
+
+
+def reader_for(kind):
+    """The same, but it is only worked out when there is something to read."""
+    read = None
+
+    def ask(text):
+        nonlocal read
+        read = read or adapter_for(kind)
+        return read(text)
+    return ask
 
 
 def has_own_reader(kind):
@@ -984,7 +1044,10 @@ SCHEMAS = {
     "json-or-python": "json_schema python_schema",
     "function-after": "schema function json_schema_input_schema",
     "default": "schema default default_factory strict",
-    "model": "schema cls generic_origin post_init strict frozen revalidate_instances config",
+    "datetime": "strict microseconds_precision",
+    "date": "strict",
+    "uuid": "strict version",
+    "model": "schema cls generic_origin post_init strict frozen revalidate_instances config root_model",
     "model-fields": "fields model_name computed_fields extra_behavior from_attributes strict",
     "model-field": "schema validation_alias serialization_alias serialization_exclude serialization_exclude_if frozen",
 }
@@ -995,6 +1058,10 @@ SETTINGS = """title strict extra_fields_behavior from_attributes loc_by_alias va
     coerce_numbers_to_str cache_strings regex_engine url_preserve_empty_path polymorphic_serialization""".split()
 # There are never lists or objects in these, and what comes out of them does not change any more.
 SCALAR_SCHEMAS = "bool int float str bytes literal enum datetime date time timedelta decimal uuid".split()
+
+
+# The place of a member that nobody uses.
+NO_PLACE = 2 ** 16 - 1
 
 
 class Unusual(Exception):
@@ -1010,23 +1077,41 @@ class Core:
     text does not fit, it gets all of it, as if nothing of this was here. The same is true for models with something in their
     description that is not known here."""
 
-    def __init__(self, plan, kind):
-        self.plan, self.kind, self.config, self.busy = plan, kind, {}, set()
-        self.schema, self.definitions = kind.__pydantic_core_schema__, {}
-        if self.schema["type"] == "definitions":
-            self.definitions = {one["ref"]: one for one in self.schema["definitions"]}
-            self.schema = self.schema["schema"]
+    def __init__(self, plan, schema, kind=None):
+        self.plan, self.schema, self.kind, self.config, self.busy, self.definitions = plan, schema, kind, {}, set(), {}
+        if schema["type"] == "definitions":
+            self.definitions = {one["ref"]: one for one in schema["definitions"]}
+            self.schema = schema["schema"]
+
+    def outer(self, kind):
+        """The node of a type that is no model."""
+        node = copy.copy(self.plan.nodes[self.member(self.schema, kind)])
+        node.is_asked = True
+        ways = [getattr(node, name) for name in Node.KINDS if getattr(node, name)]
+        if all(way[0] in ("json", "raw") for way in ways):
+            node.of_pydantic = kind
+        return node
 
     def node(self, says):
         """Any error here means that only pydantic can make it."""
         schema, after = self.unwrapped(self.schema)
         about = self.about(schema)
-        fields = self.about(about["schema"])
         self.config = about.get("config", {})
-        others = fields.get("extra_behavior") or self.config.get("extra_fields_behavior") or "ignore"
-        if about["schema"]["type"] != "model-fields" or others not in ("ignore", "forbid") or not is_usual(self.kind):
+        if not is_usual(self.kind) or any(value and name not in SETTINGS for name, value in self.config.items()):
             raise Unusual
-        if any(value and name not in SETTINGS for name, value in self.config.items()):
+        after, post_init = [self.function(one) for one in after], about.get("post_init")
+        is_plain = not after and not post_init
+        if about.get("root_model"):
+            # It is only another name for the value in it.
+            inside = self.resolved(about["schema"])
+            if inside["type"] == "default":
+                inside = self.about(inside)["schema"]
+            node = self.then(self.value(inside), maker_of(self.kind, post_init, after, is_root=True), is_plain)
+            node.is_asked = True
+            return node
+        fields = self.about(about["schema"])
+        others = fields.get("extra_behavior") or self.config.get("extra_fields_behavior") or "ignore"
+        if about["schema"]["type"] != "model-fields":
             raise Unusual
         # With `repair=True`, it has to be known which names there are in the parts that pydantic reads.
         kinds = fields_of(self.kind)[0] if self.plan.mode == "careful" else {}
@@ -1038,17 +1123,23 @@ class Core:
                 self.about(value)
                 self.default(name, value, defaults, made)
                 value = value["schema"]
-            names = self.names(name, about_field.get("validation_alias"))
+            names = self.names(name, about_field)
             number = self.member(value, kinds.get(names[0], typing.Any))
             members += [(one, number) for one in names]
             places += [(slot, len(names) > 1)] * len(names)
-        if len({name for name, _ in members}) < len(members):
+        known = {name for name, _ in members}
+        if len(known) < len(members):
             raise Unusual  # Two members get the same value then.
-        after, post_init = [self.function(one) for one in after], about.get("post_init")
-        make, is_plain = maker_of(self.kind, post_init, after), not after and not post_init
+        if others == "allow":
+            # A member can also have names that do not count here. Pydantic does not keep what comes with one of these.
+            paths = [path for name, field in fields["fields"].items() for path in ([name], *paths_of(field))]
+            if any(len(path) > 1 for path in paths):
+                raise Unusual
+            lost = [(name, 0) for name in sorted({path[0] for path in paths} - known)]
+            members, places = members + lost, places + [(NO_PLACE, False)] * len(lost)
         self.plan.is_quiet = self.plan.is_quiet and is_plain
-        names = list(fields["fields"])
-        return Node(says, object=("model", make, members, places, names, defaults, made, others == "forbid", self.kind, is_plain))
+        make, names = maker_of(self.kind, post_init, after), list(fields["fields"])
+        return Node(says, object=("model", make, members, places, names, defaults, made, others, self.kind, is_plain))
 
     @staticmethod
     def about(schema):
@@ -1078,7 +1169,7 @@ class Core:
         model, after = self.unwrapped(schema)
         if model["type"] != "model" or not is_usual(model["cls"]):
             return None
-        own = Core(self.plan, model["cls"])
+        own = core_of(self.plan, model["cls"])
         itself, own_after = own.unwrapped(own.schema)
         # They can also have the same names for definitions that are not the same.
         pairs = [(definition, own.definitions[name]) for name, definition in self.definitions.items() if name in own.definitions]
@@ -1105,14 +1196,12 @@ class Core:
         defaults[name] = make
         self.plan.is_quiet = self.plan.is_quiet and getattr(make, "__module__", "") == "builtins"
 
-    def names(self, name, alias):
+    def names(self, name, field):
         """The names that a member can have in the JSON. The first one of them that is there counts."""
-        names = []
-        if alias is not None and self.config.get("validate_by_alias") is not False:
-            paths = [[alias]] if isinstance(alias, str) else alias if isinstance(alias[0], list) else [alias]
-            if any(len(path) > 1 or not isinstance(path[0], str) for path in paths):
-                raise Unusual  # It is somewhere inside of a member.
-            names = [path[0] for path in paths]
+        paths = [] if self.config.get("validate_by_alias") is False else paths_of(field)
+        if any(len(path) > 1 for path in paths):
+            raise Unusual  # It is somewhere inside of a member.
+        names = [path[0] for path in paths]
         if not names or self.config.get("validate_by_name") or self.config.get("populate_by_name"):
             names.append(name)
         return list(dict.fromkeys(names))
@@ -1122,13 +1211,19 @@ class Core:
         try:
             return self.place(schema)
         except Unknown:
+            self.plan.is_quiet = False
             return self.plan.put(self.plan.root(self.reader(schema), self.plan.within().add(kind)), None)
 
     def place(self, schema):
         kind = self.class_of(schema)
         if kind:
-            return self.plan.nested(kind)
+            return self.nested(schema, kind)
         return self.plan.put(self.value(schema), None)
+
+    def nested(self, schema, kind):
+        if self.unwrapped(schema)[0].get("root_model"):
+            self.check(schema, set())
+        return self.plan.nested(kind)
 
     def value(self, schema):
         try:
@@ -1149,9 +1244,12 @@ class Core:
         """The node for a schema whose usual values are read here."""
         kind = self.class_of(schema)
         if kind:
-            if self.unwrapped(schema)[0].get("root_model"):
-                raise Unknown("it can be any kind of value")
-            return Node("an object", object=("same", self.plan.nested(kind)))
+            number = self.nested(schema, kind)
+            if not self.unwrapped(schema)[0].get("root_model"):
+                return Node("an object", object=("same", number))
+            if not self.plan.nodes[number]:
+                raise Unknown("this is inside of itself")
+            return copy.copy(self.plan.nodes[number])
         if schema["type"] == "definition-ref":
             name = schema["schema_ref"]
             if name in self.busy:
@@ -1178,6 +1276,13 @@ class Core:
         if what == "str":
             has_limits = "min_length" in about or "max_length" in about
             return self.scalar(schema, {"string": 2}, string=("length", *limits(about)) if has_limits else KEEP)
+        if what == "datetime" and about.get("microseconds_precision", "truncate") == "truncate":
+            zone = sys.modules["pydantic_core"].TzInfo
+            return self.scalar(schema, None, string=("moment", {0: zone(0)}, zone))
+        if what == "date":
+            return self.scalar(schema, None, string=("date",))
+        if what == "uuid" and "version" not in about:
+            return self.scalar(schema, None, string=("uuid", sys.modules["uuid"].UUID, parts_of_uuid()))
         if what in ("literal", "enum"):
             pairs = [(one, one) for one in about["expected"]] if what == "literal" else [(one.value, one) for one in about["members"]]
             if any(type(value) not in (str, int) for value, _ in pairs):
@@ -1199,7 +1304,7 @@ class Core:
         if what == "union":
             return self.union(schema, [self.known(one[0] if isinstance(one, tuple) else one) for one in about["choices"]])
         if what == "tagged-union":
-            return self.tagged(about["discriminator"], about["choices"])
+            return Node("an object", object=self.tagged(about["discriminator"], about["choices"]))
         if what == "function-after":
             function = self.function(about["function"])
             return self.then(self.value(about["schema"]), function)
@@ -1239,32 +1344,54 @@ class Core:
             best = ranks[name] = max(all_ranks)
             way = getattr(nodes[all_ranks.index(best)], name)
             way = way[1][0] if way and way[0] == "first" else way
-            if best and all_ranks.count(best) == 1 and way[0] not in ("json", "then"):
+            if best and all_ranks.count(best) == 1 and way[0] not in ("json", "then", "moment", "date", "uuid"):
                 ways[name] = way
         new = self.scalar(schema, ranks, **ways)
         for name in ("list", "object"):
             kinds = [getattr(node, name) for node in nodes if getattr(node, name)]
             if len(kinds) > 1:
-                raise Unknown("only pydantic knows which one is better")
+                choices = [one[0] if isinstance(one, tuple) else one for one in schema["choices"]]
+                kinds = [self.told_apart([one for one, node in zip(choices, nodes) if getattr(node, name)])]
             setattr(new, name, kinds[0] if kinds else None)
         return new
+
+    def told_apart(self, choices):
+        """Nobody has told pydantic that a member says which model this is, but it is clear if each of them needs another text
+        there. Then none of the others can be right."""
+        all_tags = [self.tags_of(choice) for choice in choices]
+        for name in all_tags[0]:
+            texts = [text for tags in all_tags for text in tags.get(name, ())]
+            if all(name in tags for tags in all_tags) and len(set(texts)) == len(texts):
+                return self.tagged(name, {text: choice for choice, tags in zip(choices, all_tags) for text in tags[name]})
+        raise Unknown("only pydantic knows which one is better")
+
+    def tags_of(self, choice):
+        """The members of a model that can only have a few texts, by the only name that they have in the JSON."""
+        kind, tags = self.class_of(choice), {}
+        if not kind:
+            return tags
+        own, model = core_of(self.plan, kind), self.unwrapped(choice)[0]
+        own.config = model.get("config", {})
+        for name, field in model["schema"].get("fields", {}).items():
+            names, value = own.names(name, field), self.resolved(field["schema"])
+            value = self.resolved(value["schema"]) if value["type"] == "default" else value
+            texts = value.get("expected", ())
+            if len(names) == 1 and texts and all(type(text) is str for text in texts):
+                tags[names[0]] = texts
+        return tags
 
     def tagged(self, name, choices):
         """The value of one member says which model this is."""
         pairs = []
         for tag, choice in choices.items():
-            kind = self.class_of(choice)
-            members = self.unwrapped(choice)[0]["schema"].get("fields", {}) if kind else {}
-            values = [self.resolved(field["schema"]) for own, field in members.items() if field.get("validation_alias", own) == name]
-            values = [value["schema"] if value["type"] == "default" else value for value in values]
-            if type(name) is not str or type(tag) is not str or not any(tag in value.get("expected", ()) for value in values):
+            if type(name) is not str or type(tag) is not str or tag not in self.tags_of(choice).get(name, ()):
                 raise Unknown("only pydantic knows which one it is")
-            pairs.append((f'"{tag}"', self.plan.nested(kind)))
-        return Node("an object", object=("tagged", name, pairs))
+            pairs.append((f'"{tag}"', self.plan.nested(self.class_of(choice))))
+        return "tagged", name, pairs
 
-    def then(self, node, function):
+    def then(self, node, function, is_plain=False):
         """The same, but a function gets the value in the end."""
-        self.plan.is_quiet = False
+        self.plan.is_quiet = self.plan.is_quiet and is_plain
         # There are no ranks, because in a union, pydantic can also call this if it takes another type in the end.
         new = Node(node.says, **{name: then(getattr(node, name), function) for name in Node.SCALARS if getattr(node, name)})
         for name, how in (("list", "list"), ("object", "dict")):
@@ -1300,13 +1427,22 @@ class Core:
             if schema.get("type") == "definition-ref" and schema["schema_ref"] not in seen:
                 seen.add(schema["schema_ref"])
                 self.check(self.definitions[schema["schema_ref"]], seen)
-            if schema.get("type") != "model":
+            # In a model inside of this one, they get the members of that one. But a root model has none.
+            if schema.get("type") != "model" or schema.get("root_model"):
                 for name, value in schema.items():
                     if name not in ("metadata", "serialization", "default", "expected", "members"):
                         self.check(value, seen)
         elif isinstance(schema, (list, tuple)):
             for value in schema:
                 self.check(value, seen)
+
+
+def paths_of(field):
+    """Where the value of a member can be, if it has other names in the JSON. Mostly, such a path only has one step."""
+    alias = field.get("validation_alias")
+    if alias is None or isinstance(alias, str):
+        return [] if alias is None else [[alias]]
+    return alias if isinstance(alias[0], list) else [alias]
 
 
 def same(one, other):
@@ -1331,10 +1467,17 @@ def is_usual(kind):
             and type(kind.__pydantic_validator__) is sys.modules["pydantic_core"].SchemaValidator)
 
 
-def maker_of(kind, post_init=None, after=(), is_list=False):
-    """The last step of pydantic. It makes a model of a tuple: its `__dict__`, None, and the names of the members that were
-    there. If this `is_list`, it makes a list of models of a list of tuples, and that takes less time for each of them."""
-    schema = {"type": "model", "cls": kind, "schema": {"type": "any"}, **({"post_init": post_init} if post_init else {})}
+def core_of(plan, kind):
+    return Core(plan, kind.__pydantic_core_schema__, kind)
+
+
+def maker_of(kind, post_init=None, after=(), is_list=False, is_root=False):
+    """The last step of pydantic. It makes a model of a tuple: its `__dict__`, a dict with all other members or None, and the
+    names of the members that were there. A root model is just made of its value. If this `is_list`, it makes a list of
+    models of a list of tuples, and that takes less time for each of them."""
+    schema = {"type": "model", "cls": kind, "schema": {"type": "any"}, "root_model": is_root}
+    if post_init:
+        schema["post_init"] = post_init
     for function in after:
         schema = {"type": "function-after", "function": {"type": "no-info", "function": function}, "schema": schema}
     schema = {"type": "list", "items_schema": schema} if is_list else schema
@@ -1353,12 +1496,33 @@ def can_make():
 
     try:
         Model.__pydantic_validator__ = sys.modules["pydantic_core"].SchemaValidator({"type": "int"})
-        [one] = maker_of(Model, "done", [itself], True)([({"a": 5}, None, {"a"})])
-        attributes = one.__dict__, one.__pydantic_fields_set__, one.__pydantic_extra__, one.__pydantic_private__
-        is_right = type(one) is Model and attributes == ({"a": 5, "context": None}, {"a"}, None, None)
+        [one] = maker_of(Model, "done", [itself], True)([({"a": 5}, {"b": 6}, {"a"})])
+        other = maker_of(Model, is_root=True)(5)
+        is_right = (
+            type(one) is type(other) is Model
+            and (one.__dict__, one.__pydantic_fields_set__) == ({"a": 5, "context": None}, {"a"})
+            and (one.__pydantic_extra__, one.__pydantic_private__) == ({"b": 6}, None)
+            and (other.__dict__, other.__pydantic_fields_set__) == ({"root": 5}, {"root"}))
         return is_right and sys.modules["pydantic"].VERSION.startswith("2.")
     except Exception:
         return False
+
+
+@functools.cache
+def parts_of_uuid():
+    """What it takes to make a UUID without its `__init__`. That is written in Python, and it takes longer than everything else
+    about a member. If a UUID is not what it always was, there is nothing, and then somebody calls the class."""
+    uuid = sys.modules["uuid"]
+    try:
+        parts = object.__new__, uuid.UUID.int.__set__, uuid.UUID.is_safe.__set__, uuid.SafeUUID.unknown
+        new, set_number, set_safety, unknown = parts
+        [one, other] = new(uuid.UUID), uuid.UUID(int=2 ** 127 + 5)
+        set_number(one, 2 ** 127 + 5)
+        set_safety(one, unknown)
+        is_right = uuid.UUID.__slots__ == ("int", "is_safe", "__weakref__") and (one, one.is_safe) == (other, other.is_safe)
+        return parts if is_right else None
+    except Exception:
+        return None
 
 
 def limits(about):
@@ -1422,9 +1586,7 @@ class Inside(Plan):
         try:
             found = super().add(kind)
         except Exception:
-            # Only pydantic knows what this is. Nothing that points to it can stay.
-            del self.nodes[number:], self.kinds[number:]
-            self.known = {kind: at for kind, at in self.known.items() if at < number}
+            self.forget(number)  # Only pydantic knows what this is.
             return 0
         if found == number:
             self.kinds[number] = Within(kind)

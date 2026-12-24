@@ -285,6 +285,21 @@ def types_table():
                                           for name, row in results("python_types").items()])
 
 
+# What bench/models.py reads.
+CASES = {"tweets": "twitter.json, 13 of about 90 members of each tweet", "catalog": "citm_catalog.json, all of it",
+         "events": "github_events.json, 10 members of each event", "embeddings": "embeddings, all of it",
+         "people": "5,000 people with 4 members each, 267 KB", "answer": "an answer, 113 bytes", "account": "a user, 62 bytes"}
+
+
+def classes_table(file, style, shown):
+    """Reading right into classes. `shown` has the title for each library."""
+    found, rows = results(file), []
+    for case, what in CASES.items():
+        row = times(found[f"{case} {style}"])
+        rows.append((what, [row.get(who) for who in shown]))
+    return table(["µs", *shown.values()], rows)
+
+
 def tiny_table(job):
     rows = [(what.removeprefix(f"{job} ") + f", {row['bytes']:,} bytes", [row["ns"].get(who) for who in FEW])
             for what, row in results("python_small").items() if what.startswith(f"{job} ")]
@@ -352,6 +367,10 @@ def tables():
         "all styles": lambda: styles_table("twitter", "citm_catalog", "github_events"),
         "safe": safe_table,
         "types": types_table,
+        "classes": lambda: classes_table("python_classes", "plain", {
+            **{who: who for who in (OURS, "fastsimdjson", "ssrjson", "msgspec")}, "msgspec-struct": "msgspec, its own classes", "pydantic": "Pydantic"}),
+        "models": lambda: classes_table("python_models", "model", {
+            OURS: OURS, "pydantic": "Pydantic", "orjson+pydantic": "orjson, then Pydantic"}),
         "tiny loads": lambda: tiny_table("loads"),
         "tiny dumps": lambda: tiny_table("dumps"),
         "free loads": lambda: free_table("loads"),

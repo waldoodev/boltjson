@@ -11,7 +11,7 @@ All numbers in the README and on this page, how they were measured, and how to d
 - Every process holds 32 MB of other memory. In a process with almost none, Windows takes the memory of large results back each time and hands it out again page by page. This hits all libraries, but not all of them each time, so it would be luck who wins.
 - Python's garbage collector is on, as it is in your program.
 
-The versions: orjson 3.13.0, fastsimdjson 2.3.0, ssrjson 0.0.27, msgspec 0.23.0, jiter 0.21.0, yyjson 4.0.6, pysimdjson 8.0.0, ujson 6.1.0, python-rapidjson 1.26, json_repair 0.64.10, jsonrepair 3.15.0.
+The versions: orjson 3.13.0, fastsimdjson 2.3.0, ssrjson 0.0.27, msgspec 0.23.0, pydantic 2.13.4, jiter 0.21.0, yyjson 4.0.6, pysimdjson 8.0.0, ujson 6.1.0, python-rapidjson 1.26, json_repair 0.64.10, jsonrepair 3.15.0.
 
 ## Python: whole files
 
@@ -239,6 +239,40 @@ Writing 1,000 values of each kind, in µs. A dash means that the library can't w
 | 1,000 single `numpy.int64` | **8.13** | - | 11.27 | 16.04 | - | 754.60 |
 <!-- /types -->
 
+## Python: your own classes
+
+[Reading into classes](types.md) with `loads(text, type=...)`, in µs. The classes are in [bench/models.py](../bench/models.py). What you don't have in your class is only checked, and nothing is made of it. So it's a lot faster than making dicts of everything first.
+
+<!-- classes -->
+| µs | boltjson | fastsimdjson | ssrjson | msgspec | msgspec, its own classes | Pydantic |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 13 of about 90 members of each tweet | **180** | 243 | 322 | 372 | 333 | 922 |
+| citm_catalog.json, all of it | 1,474 | **1,396** | 2,995 | 3,323 | 2,044 | 7,565 |
+| github_events.json, 10 members of each event | 25.4 | **23.6** | 34.0 | 38.0 | 29.7 | 86.7 |
+| embeddings, all of it | **1,486** | 3,525 | 3,316 | 4,001 | 3,969 | 6,259 |
+| 5,000 people with 4 members each, 267 KB | 869 | 917 | 1,009 | 1,423 | **646** | 2,668 |
+| an answer, 113 bytes | 0.44 | 0.46 | 0.43 | 0.51 | **0.30** | 1.49 |
+| a user, 62 bytes | 0.22 | 0.26 | 0.24 | 0.24 | **0.15** | 0.63 |
+<!-- /classes -->
+
+These are dataclasses. msgspec also has classes of its own, `msgspec.Struct`, and Python makes those faster than any other class. If you have many small objects and don't mind to depend on it, they are the best choice.
+
+The same with models of Pydantic:
+
+<!-- models -->
+| µs | boltjson | Pydantic | orjson, then Pydantic |
+|---|--:|--:|--:|
+| twitter.json, 13 of about 90 members of each tweet | **240** | 846 | 1,064 |
+| citm_catalog.json, all of it | **3,688** | 9,745 | 8,482 |
+| github_events.json, 10 members of each event | **49.6** | 89.8 | 91.6 |
+| embeddings, all of it | **1,566** | 6,168 | 4,843 |
+| 5,000 people with 4 members each, 267 KB | **1,696** | 3,172 | 3,845 |
+| an answer, 113 bytes | **1.24** | 1.77 | 1.99 |
+| a user, 62 bytes | **0.49** | 0.76 | 0.90 |
+<!-- /models -->
+
+"Pydantic" is `validate_json` of a `TypeAdapter`. The last column reads the text with orjson and lets Pydantic check the dicts.
+
 ## Python without the global lock
 
 This is Python 3.15t. orjson has no version for it.
@@ -424,6 +458,8 @@ python bench/py_race.py                                     # whole files
 python bench/py_race.py dumps_sorted:twitter dumps_indented:twitter
 python bench/py_small.py                                    # small documents
 python bench/py_types.py                                    # dataclasses, dates, numpy ...
+python bench/py_typed.py                                    # reading into dataclasses
+python bench/py_typed.py tweets:model catalog:model         # and into models of pydantic
 python bench/stream/compare.py                              # answers that are still coming in
 python bench/get_rivals.py                                  # the C++ libraries, and jsonrepair
 python bench/repair/compare.py --held-out --rounds 20       # broken JSON, needs Node

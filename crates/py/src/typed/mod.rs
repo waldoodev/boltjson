@@ -29,9 +29,11 @@ thread_local! {
 /// Reads a document into this type.
 ///
 /// A document that fits is always read in the same way. Only if there is something wrong with it,
-/// `repair` gives it another chance. Without that, pydantic has the last word about its models.
+/// `repair` gives it another chance. Without that, pydantic has the last word about its models. The
+/// `source` is the object that this text comes from, if that has nothing else in it.
 pub(crate) fn read<'py>(
     text: &[u8],
+    source: Option<&Bound<'py, PyAny>>,
     kind: &Bound<'py, PyAny>,
     repair: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
@@ -39,9 +41,9 @@ pub(crate) fn read<'py>(
         let mode = if repair { Mode::Careful } else { Mode::Strict };
         let (py, plan) = (kind.py(), Plan::of(kind, mode, false)?);
         let mut failure = None;
-        match read_as(py, text, plan.get(), &mut failure) {
+        match read_as(py, text, source, plan.get(), &mut failure) {
             Some(value) => Ok(value),
-            None => go_on(text, kind, plan, failure),
+            None => go_on(text, source, kind, plan, failure),
         }
     })
 }
@@ -51,6 +53,7 @@ pub(crate) fn read<'py>(
 #[inline(never)]
 fn go_on<'py>(
     text: &[u8],
+    source: Option<&Bound<'py, PyAny>>,
     kind: &Bound<'py, PyAny>,
     mut plan: Bound<'py, Plan>,
     mut failure: Failure,
@@ -62,7 +65,7 @@ fn go_on<'py>(
     if plan.get().makes_models && !is(&failure, Problem::is_final) {
         // The same again, but now pydantic gets the text of all its models.
         plan = Plan::of(kind, mode, true)?;
-        if let Some(value) = read_as(py, text, plan.get(), &mut failure) {
+        if let Some(value) = read_as(py, text, source, plan.get(), &mut failure) {
             return Ok(value);
         }
     }
@@ -80,13 +83,14 @@ pub(crate) type Failure = Option<(Box<Problem>, usize)>;
 fn read_as<'py>(
     py: Python<'py>,
     text: &[u8],
+    source: Option<&Bound<'py, PyAny>>,
     plan: &Plan,
     failure: &mut Failure,
 ) -> Option<Bound<'py, PyAny>> {
     let mut spaces = Spaces::new();
     let document = Document::new(text, &mut spaces);
     let value = with_memory(&OWN, &MEMORIES, Memory::default, |memory| {
-        let mut maker = Typed::new(py, plan, text);
+        let mut maker = Typed::new(py, plan, text, source);
         let value = __open::read(&document, &mut maker, memory, plan.root);
         value.map_err(|problem| *failure = Some((problem, maker.place))).ok()
     });
@@ -115,7 +119,7 @@ fn read_again<'py>(text: &[u8], kind: &Bound<'py, PyAny>) -> PyResult<Bound<'py,
     let (py, plan) = (kind.py(), Plan::of(kind, Mode::Loose, true)?);
     let mut failure = None;
     if mistake(text).is_none() {
-        if let Some(value) = read_as(py, text, plan.get(), &mut failure) {
+        if let Some(value) = read_as(py, text, None, plan.get(), &mut failure) {
             return Ok(value);
         }
         // Numbers can still be too large.
@@ -137,7 +141,7 @@ fn read_again<'py>(text: &[u8], kind: &Bound<'py, PyAny>) -> PyResult<Bound<'py,
         }
         Err(error) => return Err(read::as_error(py, text, read::Problem::Json(error))),
     };
-    match read_as(py, new.as_bytes(), plan.get(), &mut failure) {
+    match read_as(py, new.as_bytes(), None, plan.get(), &mut failure) {
         Some(value) => Ok(value),
         None => Err(as_error(py, new.as_bytes(), plan.get(), failure)),
     }

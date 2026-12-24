@@ -22,7 +22,7 @@ use crate::memory::Pause;
 use crate::read::{wide_string, with_shared_names};
 use crate::typed::errors::ValidationError;
 use crate::typed::plan::{
-    Class, List, Missing, Mode, Node, Object, Plan, Pydantic, Several, Want, Way,
+    Class, List, Missing, Mode, Node, Object, Plan, Pydantic, Several, Uuid, Want, Way,
 };
 use crate::typed::times;
 
@@ -31,11 +31,36 @@ pub(crate) struct Typed<'py, 'p> {
     py: Python<'py>,
     plan: &'p Plan,
     text: &'p [u8],
-    /// Where the last list or object is in the text that somebody else reads.
-    raw: Range<usize>,
+    /// The same as an object of Python, if there is one.
+    source: Option<&'p Bound<'py, PyAny>>,
     pause: Pause<'py>,
+    /// This is only there if an object can be for several classes.
+    choosing: Option<Box<Choosing>>,
     /// Where it went wrong.
     pub place: usize,
+}
+
+#[derive(Default)]
+struct Choosing {
+    /// Some objects where a member has said which class they are for.
+    tagged: Vec<Tagged>,
+    /// Memory for `class_of`.
+    seen: Vec<u64>,
+    fits: Vec<(bool, bool)>,
+}
+
+/// An object that could be for several classes. This is where it starts and where that member ends, so
+/// all others with the same text there are for the same class.
+struct Tagged {
+    want: Want,
+    place: Range<usize>,
+    class: Want,
+}
+
+impl Tagged {
+    /// So many of them are kept, and the text can be so long.
+    const MOST: usize = 6;
+    const LONGEST: usize = 64;
 }
 
 /// A value. There is none if nobody wants it, or if it is not there yet.
@@ -49,6 +74,8 @@ pub(crate) struct Members<'py> {
     few: [Value<'py>; FEW],
     many: Vec<Value<'py>>,
     count: usize,
+    /// Those that a model does not know, but keeps.
+    others: Option<Bound<'py, PyDict>>,
 }
 
 /// With so many of them, no memory has to be allocated.
@@ -61,7 +88,7 @@ impl<'py> Members<'py> {
         if count > FEW {
             many.resize_with(count, || None);
         }
-        Members { few: [const { None }; FEW], many, count }
+        Members { few: [const { None }; FEW], many, count, others: None }
     }
 
     #[inline(always)]
@@ -195,10 +222,15 @@ impl Problem {
 }
 
 impl<'py, 'p> Typed<'py, 'p> {
-    pub fn new(py: Python<'py>, plan: &'p Plan, text: &'p [u8]) -> Self {
+    pub fn new(
+        py: Python<'py>,
+        plan: &'p Plan,
+        text: &'p [u8],
+        source: Option<&'p Bound<'py, PyAny>>,
+    ) -> Self {
         // Whatever the user's code does with the garbage collector has to stay as it is.
         let pause = if plan.is_quiet { Pause::new(py) } else { Pause::never(py) };
-        Typed { py, plan, text, raw: 0..0, pause, place: 0 }
+        Typed { py, plan, text, source, pause, choosing: None, place: 0 }
     }
 
     /// A value that does not just stay as it is.
@@ -229,7 +261,7 @@ impl<'py, 'p> Typed<'py, 'p> {
         Ok(match way {
             Way::Never => None,
             // If all digits count, nobody has looked yet if this is too large.
-            Way::Keep if value.extract::<f64>().is_ok_and(f64::is_infinite) => None,
+            Way::Keep if value.cast::<PyFloat>().is_ok_and(|it| it.value().is_infinite()) => None,
             Way::Keep => Some(value.clone()),
             Way::Float => {
                 // Whole numbers can be too large for this.
@@ -255,11 +287,23 @@ impl<'py, 'p> Typed<'py, 'p> {
                 Some(text) if times::is_number(text) => Some(call(function.bind(py), value)?),
                 _ => None,
             },
-            Way::Uuid(function) => match text() {
-                Some(text) if times::is_uuid(text) => Some(call(function.bind(py), value)?),
-                _ => None,
-            },
+            Way::Uuid(Uuid { class, parts }) => {
+                let Some(number) = text().and_then(times::uuid) else {
+                    return Ok(None);
+                };
+                let class = class.bind(py);
+                let Some([new, set_number, set_safety, unknown]) = parts else {
+                    return call(class, value).map(Some);
+                };
+                let made = new.bind(py).call1((class,))?;
+                set_number.bind(py).call1((&made, number))?;
+                set_safety.bind(py).call1((&made, unknown))?;
+                Some(made)
+            }
             Way::DateTime => text().and_then(|text| times::date_time(py, text)),
+            Way::Moment(zones, zone) => {
+                text().and_then(|text| times::moment(text, zones.bind(py), zone.bind(py)))
+            }
             Way::Date => text().and_then(|text| times::date(py, text)),
             Way::Time => text().and_then(|text| times::time(py, text)),
             Way::First(ways) => {
@@ -481,11 +525,14 @@ impl<'py, 'p> Typed<'py, 'p> {
                 (None, Missing::Made(make)) => dict.set_item(name, new_one(py, make)?)?,
             }
         }
+        for name in members.others.iter().flat_map(|others| others.keys()) {
+            given.add(name)?;
+        }
         if self.plan.mode == Mode::Careful && given.is_empty() {
             // It could be that the right object is inside of this one.
             return unfit(want);
         }
-        self.finish_model(of, dict, given.into_any())
+        self.finish_model(of, dict, members.others.clone(), given.into_any())
     }
 
     /// The same if there have been others with these members.
@@ -507,7 +554,7 @@ impl<'py, 'p> Typed<'py, 'p> {
             }
         }
         let given = py.get_type::<PySet>().call1((&ready.given,))?;
-        self.finish_model(of, dict, given)
+        self.finish_model(of, dict, None, given)
     }
 
     #[inline(always)]
@@ -515,10 +562,15 @@ impl<'py, 'p> Typed<'py, 'p> {
         &self,
         of: &Pydantic,
         dict: Bound<'py, PyDict>,
+        others: Option<Bound<'py, PyDict>>,
         given: Bound<'py, PyAny>,
     ) -> Result<Value<'py>> {
         let py = self.py;
-        let parts = PyTuple::new(py, [dict.into_any(), py.None().into_bound(py), given])?;
+        let others = match (of.others, others) {
+            (None, _) => py.None().into_bound(py),
+            (_, others) => others.unwrap_or_else(|| PyDict::new(py)).into_any(),
+        };
+        let parts = PyTuple::new(py, [dict.into_any(), others, given])?;
         match &of.make {
             Some(make) => call(make.bind(py), parts).map(Some),
             None => Ok(Some(parts.into_any())),
@@ -583,13 +635,6 @@ impl<'py, 'p> Typed<'py, 'p> {
         }
     }
 
-    /// Lets somebody else read the list or the object that has just ended.
-    #[inline(never)]
-    fn read_raw(&self, read: &Py<PyAny>) -> Result<Value<'py>> {
-        let text = self.text.get(self.raw.clone()).unwrap_or_default();
-        call(read.bind(self.py), PyBytes::new(self.py, text)).map(Some)
-    }
-
     /// Everything that is going to be in this dict is there.
     #[inline(always)]
     fn finish_dict(&self, dict: Bound<'py, PyDict>, want: Want) -> Result<Value<'py>> {
@@ -645,15 +690,6 @@ impl<'py, 'p> Typed<'py, 'p> {
         }
     }
 
-    /// Nothing was made of this object, because somebody else reads it.
-    #[inline(never)]
-    fn finish_raw(&self, want: Want) -> Result<Value<'py>> {
-        match &self.plan.node(want).object {
-            Object::Raw { read, .. } => self.read_raw(read),
-            _ => unfit(want),
-        }
-    }
-
     /// The same as `member`, but nobody uses this object, or somebody else reads it. There still can
     /// be a name in another style in it, and nobody else would notice that.
     #[cold]
@@ -687,14 +723,22 @@ impl<'py, 'p> Typed<'py, 'p> {
         item.map_or(Want::NOBODY, |item| item.unused())
     }
 
-    /// Finds out which class an object is for.
-    fn class_of(&self, several: &Several, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
+    /// Finds out which class the object is for that starts at this place.
+    fn class_of(
+        &mut self,
+        start: usize,
+        several: &Several,
+        want: Want,
+        ahead: &mut dyn Ahead,
+    ) -> Result<Want> {
         let (choices, words) = (&several.choices, several.words);
         // Which members are there, is everything about them exactly as it should be, and if not, is
         // it possible at all?
-        let mut seen = vec![0_u64; words * choices.len()];
-        let (mut is_exact, mut is_possible) =
-            (vec![true; choices.len()], vec![true; choices.len()]);
+        let Choosing { tagged, seen, fits } = &mut **self.choosing.get_or_insert_default();
+        seen.clear();
+        seen.resize(words * choices.len(), 0);
+        fits.clear();
+        fits.resize(choices.len(), (true, true));
         let (mut count, mut kinds, mut first) = (0, 0, None);
         while let Some((name, value)) = ahead.member() {
             let value = without_escapes(value);
@@ -706,10 +750,15 @@ impl<'py, 'p> Typed<'py, 'p> {
             if let Some((tag, classes)) = &several.tag
                 && tag.find(name).is_some()
             {
-                return classes.find(&value).ok_or_else(|| {
+                let Some(class) = classes.find(&value) else {
                     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-                    Problem::NoneFits(want, Some((text(name), text(&value)))).into()
-                });
+                    return Err(Problem::NoneFits(want, Some((text(name), text(&value)))).into());
+                };
+                let place = start..ahead.place();
+                if place.len() <= Tagged::LONGEST && tagged.len() < Tagged::MOST {
+                    tagged.push(Tagged { want, place, class });
+                }
+                return Ok(class);
             }
             for (i, choice) in choices.iter().enumerate() {
                 let Some(member) = choice.members.find(name) else { continue };
@@ -718,8 +767,9 @@ impl<'py, 'p> Typed<'py, 'p> {
                 let is_one =
                     |texts: &Vec<String>| texts.iter().any(|text| text.as_bytes() == &*value);
                 let (fit, possible) = choice.kinds[slot];
-                is_possible[i] &= possible & kind != 0;
-                is_exact[i] &= !member.has(Want::LOOSE)
+                let (is_exact, is_possible) = &mut fits[i];
+                *is_possible &= possible & kind != 0;
+                *is_exact &= !member.has(Want::LOOSE)
                     && fit & kind != 0
                     && choice.values.iter().all(|(at, texts)| *at != slot || is_one(texts));
             }
@@ -742,11 +792,12 @@ impl<'py, 'p> Typed<'py, 'p> {
             let has =
                 |needed: &[u64]| seen.iter().zip(needed).all(|(seen, bits)| seen & bits == *bits);
             let count = seen.iter().map(|word| word.count_ones()).sum::<u32>();
-            let is_exact = is_exact[i] && has(&choice.needed);
+            let (is_exact, is_possible) = fits[i];
+            let is_exact = is_exact && has(&choice.needed);
             // A class that needs nothing is fine with any object, but this one has nothing for it.
             let is_empty = count == 0 && around.is_some();
             if !is_empty && (is_exact || self.plan.mode == Mode::Loose && has(&choice.at_least)) {
-                let rank = (is_possible[i], count, is_exact, Reverse(choice.kinds.len()));
+                let rank = (is_possible, count, is_exact, Reverse(choice.kinds.len()));
                 if best.is_none_or(|(best, _)| rank > best) {
                     best = Some((rank, choice.want));
                 }
@@ -1042,7 +1093,8 @@ impl<'py> Maker for Typed<'py, '_> {
                     _ => unfit(want),
                 };
             }
-            List::Raw { read, .. } => return self.read_raw(read),
+            // See `of_text`.
+            List::Raw { .. } => return Ok(None),
             List::Never => return unfit(want),
         }))
     }
@@ -1117,6 +1169,10 @@ impl<'py> Maker for Typed<'py, '_> {
         member: Want,
     ) -> Result<()> {
         match (object, name) {
+            (Unfinished::Members(members), Some(name)) if member.slot() == Want::OTHERS => {
+                let others = members.others.get_or_insert_with(|| PyDict::new(self.py));
+                others.set_item(name, value)?;
+            }
             (Unfinished::Members(members), _) => {
                 let place = &mut members.all_mut()[member.slot()];
                 if member.has(Want::SHARED) && place.is_some() {
@@ -1141,7 +1197,7 @@ impl<'py> Maker for Typed<'py, '_> {
         member: Want,
     ) -> Option<Value<'py>> {
         match object {
-            Unfinished::Members(members) => Some(members.all()[member.slot()].clone()),
+            Unfinished::Members(members) => members.all().get(member.slot()).cloned(),
             Unfinished::Dict(dict) => dict.get_item(name.as_ref()?).ok()?.map(Some),
             Unfinished::Nothing => None,
         }
@@ -1149,6 +1205,8 @@ impl<'py> Maker for Typed<'py, '_> {
 
     fn count(&mut self, object: &Unfinished<'py>) -> usize {
         match object {
+            // Nothing is learned about objects with others.
+            Unfinished::Members(Members { others: Some(_), .. }) => usize::MAX,
             Unfinished::Members(members) => members.all().iter().flatten().count(),
             Unfinished::Dict(dict) => dict.len(),
             Unfinished::Nothing => 0,
@@ -1164,8 +1222,8 @@ impl<'py> Maker for Typed<'py, '_> {
                 _ => unfit(want),
             },
             Unfinished::Dict(dict) => self.finish_dict(dict, want),
-            Unfinished::Nothing if want.has(Want::UNUSED) => Ok(None),
-            Unfinished::Nothing => self.finish_raw(want),
+            // Nobody wants it, or see `of_text`.
+            Unfinished::Nothing => Ok(None),
         }
     }
 
@@ -1259,7 +1317,7 @@ impl<'py> Maker for Typed<'py, '_> {
                 }
                 self.finish_dict(dict, want)
             }
-            _ => self.finish_raw(want),
+            _ => Ok(None),
         }
     }
 
@@ -1337,23 +1395,29 @@ impl<'py> Maker for Typed<'py, '_> {
     const CHOOSES: bool = true;
 
     #[inline(always)]
-    fn is_open(&self, want: Want, is_object: bool) -> bool {
-        want.has(if is_object { Want::OBJECT_FIRST } else { Want::LIST_FIRST })
+    fn is_open(&self, want: Want) -> bool {
+        want.has(Want::OBJECT_OPEN)
     }
 
-    fn choose(&mut self, want: Want, is_object: bool, ahead: &mut dyn Ahead) -> Result<Want> {
-        if !is_object {
-            self.raw = ahead.whole().unwrap_or_default();
-            return Ok(want);
-        }
+    #[inline(never)]
+    fn known(&self, start: usize, want: Want) -> Option<Want> {
+        let text = self.text.get(start..)?;
+        let is_same = |known: &&Tagged| {
+            known.want == want && text.starts_with(&self.text[known.place.clone()])
+        };
+        self.choosing.as_ref()?.tagged.iter().find(is_same).map(|known| known.class)
+    }
+
+    fn choose(&mut self, start: usize, want: Want, ahead: &mut dyn Ahead) -> Result<Want> {
         let want = match &self.plan.node(want).object {
-            Object::Several(several) => self.class_of(several, want, ahead)?,
+            Object::Several(several) => self.class_of(start, several, want, ahead)?,
             _ => want,
         };
-        if let Object::Raw { members, other, .. } = &self.plan.node(want).object {
-            let is_first = self.plan.mode == Mode::Careful && !members.is_empty();
-            let mut is_new = is_first && other.is_none();
-            let mut count = 0;
+        if let Object::Raw { members, other: None, .. } = &self.plan.node(want).object
+            && self.plan.mode == Mode::Careful
+            && !members.is_empty()
+        {
+            let (mut is_new, mut count) = (true, 0);
             while is_new && let Some((name, _)) = ahead.member() {
                 is_new = members.find(name).is_none();
                 count += 1;
@@ -1362,9 +1426,31 @@ impl<'py> Maker for Typed<'py, '_> {
                 // It could be that the right object is inside of this one.
                 return unfit(want);
             }
-            self.raw = ahead.whole().unwrap_or_default();
         }
         Ok(want)
+    }
+
+    #[inline(always)]
+    fn needs_text(&self, want: Want, is_object: bool) -> bool {
+        // If an object could be several things, it is clear by now what it is.
+        want.has(if is_object { Want::OBJECT_OPEN } else { Want::LIST_RAW })
+    }
+
+    #[inline(never)]
+    fn of_text(&mut self, place: Range<usize>, want: Want, is_object: bool) -> Result<Value<'py>> {
+        let node = self.plan.node(want);
+        let read = match (&node.list, &node.object) {
+            (List::Raw { read, .. }, _) if !is_object => read.bind(self.py),
+            (_, Object::Raw { read, .. }) if is_object => read.bind(self.py),
+            _ => return unfit(want),
+        };
+        let text = self.text.get(place).unwrap_or_default();
+        match self.source {
+            // If it is the whole document, there is no need for a copy.
+            Some(source) if text.len() == self.text.trim_ascii().len() => call(read, source),
+            _ => call(read, PyBytes::new(self.py, text)),
+        }
+        .map(Some)
     }
 
     #[inline(always)]
@@ -1434,10 +1520,13 @@ impl<'py> Maker for Typed<'py, '_> {
             return Err(Error { kind: ErrorKind::NotUtf8, position: 0 }.into());
         }
         if !object.has(Want::UNUSED)
-            && let Object::Pydantic(Pydantic { is_closed: true, .. }) =
-                &self.plan.node(object).object
+            && let Object::Pydantic(of) = &self.plan.node(object).object
         {
-            return unfit(object);
+            return if of.is_closed {
+                unfit(object)
+            } else {
+                Ok(of.others.unwrap_or(Want::NOBODY))
+            };
         }
         Ok(Want::NOBODY)
     }

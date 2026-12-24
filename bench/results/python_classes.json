@@ -1,0 +1,268 @@
+{
+ "tweets plain": [
+  {
+   "who": "boltjson",
+   "bytes": 631515,
+   "best_us": 172.9,
+   "median_us": 179.9
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 631515,
+   "best_us": 238.0,
+   "median_us": 243.2
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 631515,
+   "best_us": 314.4,
+   "median_us": 322.0
+  },
+  {
+   "who": "msgspec-struct",
+   "bytes": 631515,
+   "best_us": 321.8,
+   "median_us": 332.8
+  },
+  {
+   "who": "msgspec",
+   "bytes": 631515,
+   "best_us": 361.7,
+   "median_us": 372.2
+  },
+  {
+   "who": "pydantic",
+   "bytes": 631515,
+   "best_us": 897.3,
+   "median_us": 922.1
+  }
+ ],
+ "catalog plain": [
+  {
+   "who": "fastsimdjson",
+   "bytes": 1727204,
+   "best_us": 1372.8,
+   "median_us": 1396.45
+  },
+  {
+   "who": "boltjson",
+   "bytes": 1727204,
+   "best_us": 1436.1,
+   "median_us": 1473.8
+  },
+  {
+   "who": "msgspec-struct",
+   "bytes": 1727204,
+   "best_us": 2008.8,
+   "median_us": 2043.8
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 1727204,
+   "best_us": 2659.3,
+   "median_us": 2995.45
+  },
+  {
+   "who": "msgspec",
+   "bytes": 1727204,
+   "best_us": 3205.2,
+   "median_us": 3323.3
+  },
+  {
+   "who": "pydantic",
+   "bytes": 1727204,
+   "best_us": 7073.9,
+   "median_us": 7565.4
+  }
+ ],
+ "events plain": [
+  {
+   "who": "fastsimdjson",
+   "bytes": 65132,
+   "best_us": 23.0,
+   "median_us": 23.6
+  },
+  {
+   "who": "boltjson",
+   "bytes": 65132,
+   "best_us": 24.5,
+   "median_us": 25.4
+  },
+  {
+   "who": "msgspec-struct",
+   "bytes": 65132,
+   "best_us": 28.875,
+   "median_us": 29.675
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 65132,
+   "best_us": 32.625,
+   "median_us": 34.05
+  },
+  {
+   "who": "msgspec",
+   "bytes": 65132,
+   "best_us": 37.025,
+   "median_us": 38.025
+  },
+  {
+   "who": "pydantic",
+   "bytes": 65132,
+   "best_us": 84.2,
+   "median_us": 86.7
+  }
+ ],
+ "embeddings plain": [
+  {
+   "who": "boltjson",
+   "bytes": 1925338,
+   "best_us": 1440.0,
+   "median_us": 1486.5
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 1925338,
+   "best_us": 3213.7,
+   "median_us": 3316.5
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 1925338,
+   "best_us": 3406.7,
+   "median_us": 3524.7
+  },
+  {
+   "who": "msgspec-struct",
+   "bytes": 1925338,
+   "best_us": 3893.1,
+   "median_us": 3968.9
+  },
+  {
+   "who": "msgspec",
+   "bytes": 1925338,
+   "best_us": 3891.7,
+   "median_us": 4001.2
+  },
+  {
+   "who": "pydantic",
+   "bytes": 1925338,
+   "best_us": 5953.3,
+   "median_us": 6259.049999999999
+  }
+ ],
+ "people plain": [
+  {
+   "who": "msgspec-struct",
+   "bytes": 273589,
+   "best_us": 625.9,
+   "median_us": 646.2
+  },
+  {
+   "who": "boltjson",
+   "bytes": 273589,
+   "best_us": 840.9,
+   "median_us": 869.4
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 273589,
+   "best_us": 896.8,
+   "median_us": 916.6
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 273589,
+   "best_us": 986.4,
+   "median_us": 1009.4
+  },
+  {
+   "who": "msgspec",
+   "bytes": 273589,
+   "best_us": 1368.0,
+   "median_us": 1423.0
+  },
+  {
+   "who": "pydantic",
+   "bytes": 273589,
+   "best_us": 2494.4,
+   "median_us": 2667.6
+  }
+ ],
+ "answer plain": [
+  {
+   "who": "msgspec-struct",
+   "bytes": 113,
+   "best_us": 0.2953125,
+   "median_us": 0.3048828125
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 113,
+   "best_us": 0.422265625,
+   "median_us": 0.4328125
+  },
+  {
+   "who": "boltjson",
+   "bytes": 113,
+   "best_us": 0.427734375,
+   "median_us": 0.4359375
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 113,
+   "best_us": 0.45,
+   "median_us": 0.457421875
+  },
+  {
+   "who": "msgspec",
+   "bytes": 113,
+   "best_us": 0.4875,
+   "median_us": 0.505078125
+  },
+  {
+   "who": "pydantic",
+   "bytes": 113,
+   "best_us": 1.4296875,
+   "median_us": 1.4890625
+  }
+ ],
+ "account plain": [
+  {
+   "who": "msgspec-struct",
+   "bytes": 62,
+   "best_us": 0.1369140625,
+   "median_us": 0.14931640625
+  },
+  {
+   "who": "boltjson",
+   "bytes": 62,
+   "best_us": 0.2060546875,
+   "median_us": 0.215234375
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 62,
+   "best_us": 0.228125,
+   "median_us": 0.2357421875
+  },
+  {
+   "who": "msgspec",
+   "bytes": 62,
+   "best_us": 0.2259765625,
+   "median_us": 0.237890625
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 62,
+   "best_us": 0.24921875,
+   "median_us": 0.263671875
+  },
+  {
+   "who": "pydantic",
+   "bytes": 62,
+   "best_us": 0.61875,
+   "median_us": 0.634765625
+  }
+ ]
+}

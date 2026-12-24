@@ -22,6 +22,12 @@ run bench/py_race.py $(each dumps_sorted "$some") $(each dumps_indented "$some")
 run bench/py_race.py $(each dumps "$files") --only boltjson,boltjson-safe,fastsimdjson,ssrjson,orjson \
   --rounds 7 --save bench/results/python_safe.json
 run bench/py_types.py --rounds 7 --save bench/results/python_types.json
+cases="tweets catalog events embeddings people answer account"
+in_style() {
+  for case in $cases; do echo "$case:$1"; done
+}
+run bench/py_typed.py $(in_style plain) --rounds 7 --save bench/results/python_classes.json
+run bench/py_typed.py $(in_style model) --rounds 7 --save bench/results/python_models.json
 run bench/py_small.py --rounds 7 --save bench/results/python_small.json
 run bench/stream/compare.py --save bench/results/stream.json
 run bench/repair/compare.py --held-out --rounds 20 --save bench/results/repair.json

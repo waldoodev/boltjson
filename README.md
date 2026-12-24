@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>JSON for Python, about twice as fast as orjson, and it can read what AI models write.</b><br>
-  Same functions as orjson. Repairs broken JSON, and reads answers while they are still coming in. Written in Rust.
+  Same functions as orjson. Repairs broken JSON, reads answers while they are still coming in, and fills your dataclasses and Pydantic models. Written in Rust.
 </p>
 
 <p align="center">
@@ -50,6 +50,7 @@ b'{"name":"Ann","tags":["a","b"],"score":0.5}'
 
 - `loads` and `dumps` with the arguments, options and results of orjson, so in most programs you only change the import. orjson's own tests run against it: <!-- suite -->1,620 of 1,633<!-- /suite --> pass, and [the rest are listed](docs/benchmarks.md#orjsons-own-tests) with the reason.
 - `loads(text, repair=True)` for JSON that is not quite JSON: text around it, code fences, missing brackets and quotes, single quotes, comments, trailing commas, `None` and `True`, answers that were cut off. Valid JSON always comes back unchanged.
+- `loads(text, type=User)` for objects of your own classes instead of dicts: dataclasses, `TypedDict`, models of Pydantic and more. With `repair=True`, `"4"` becomes the `4` that your class wants. [More about that](#into-your-own-classes).
 - `Stream` for answers that are still being written. Feed it the pieces as they come, and `value` always has everything so far as normal Python objects. It goes on where it stopped instead of starting over.
 - Errors that say what is wrong and where: `there is nothing after this comma: line 1 column 9 (char 8)`.
 - The same engine as a Rust crate that fills your structs, faster than serde_json and mostly faster than simdjson. [More about that](#the-engine-for-rust).
@@ -144,6 +145,69 @@ boltjson --repair answer.txt
 ```
 
 Without a file it takes what you paste or pipe into it, and without `--repair` it only makes JSON readable, like `python -m json.tool`. The rules are in [docs/repair.md](docs/repair.md). If your model breaks JSON in a way that boltjson gets wrong, I'd like to see it.
+
+## Into your own classes
+
+If you know what the answer should look like, say so. Then you get an object of your class, or an error that says what doesn't fit:
+
+````python
+>>> import boltjson
+>>> from dataclasses import dataclass
+>>> from typing import Literal
+
+>>> @dataclass
+... class Review:
+...     stars: int
+...     mood: Literal["good", "bad"]
+...     tags: list[str]
+...     would_buy_again: bool | None = None
+
+>>> boltjson.loads('{"stars": 4, "mood": "good", "tags": []}', type=Review)
+Review(stars=4, mood='good', tags=[], would_buy_again=None)
+
+>>> boltjson.loads('[{"stars": 4, "mood": "good", "tags": ["cheap", 5]}]', type=list[Review])
+Traceback (most recent call last):
+    ...
+boltjson.ValidationError: [0].tags[1] should be a str, but this is 5: line 1 column 49 (char 48)
+
+>>> answer = '''Sure! Here is the review:
+... ```json
+... {"stars": "4", "mood": "Good", "tags": "cheap", "wouldBuyAgain": "yes",}
+... '''
+>>> boltjson.loads(answer, type=Review, repair=True)
+Review(stars=4, mood='good', tags=['cheap'], would_buy_again=True)
+
+````
+
+It works with dataclasses, `TypedDict`, `NamedTuple`, classes of attrs and models of Pydantic, and with lists, dicts and unions of them. For a model of Pydantic, the result is the same as with its own `model_validate_json`, only that it takes less time:
+
+<!-- models -->
+| µs | boltjson | Pydantic | orjson, then Pydantic |
+|---|--:|--:|--:|
+| twitter.json, 13 of about 90 members of each tweet | **240** | 846 | 1,064 |
+| citm_catalog.json, all of it | **3,688** | 9,745 | 8,482 |
+| github_events.json, 10 members of each event | **49.6** | 89.8 | 91.6 |
+| embeddings, all of it | **1,566** | 6,168 | 4,843 |
+| 5,000 people with 4 members each, 267 KB | **1,696** | 3,172 | 3,845 |
+| an answer, 113 bytes | **1.24** | 1.77 | 1.99 |
+| a user, 62 bytes | **0.49** | 0.76 | 0.90 |
+<!-- /models -->
+
+And with dataclasses:
+
+<!-- classes -->
+| µs | boltjson | fastsimdjson | ssrjson | msgspec | msgspec, its own classes | Pydantic |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 13 of about 90 members of each tweet | **180** | 243 | 322 | 372 | 333 | 922 |
+| citm_catalog.json, all of it | 1,474 | **1,396** | 2,995 | 3,323 | 2,044 | 7,565 |
+| github_events.json, 10 members of each event | 25.4 | **23.6** | 34.0 | 38.0 | 29.7 | 86.7 |
+| embeddings, all of it | **1,486** | 3,525 | 3,316 | 4,001 | 3,969 | 6,259 |
+| 5,000 people with 4 members each, 267 KB | 869 | 917 | 1,009 | 1,423 | **646** | 2,668 |
+| an answer, 113 bytes | 0.44 | 0.46 | 0.43 | 0.51 | **0.30** | 1.49 |
+| a user, 62 bytes | 0.22 | 0.26 | 0.24 | 0.24 | **0.15** | 0.63 |
+<!-- /classes -->
+
+What else it can do, and what's different from Pydantic, is in [docs/types.md](docs/types.md).
 
 ## Answers that are still coming in
 
@@ -254,7 +318,8 @@ Not there yet: `flatten`, `with`, `from`/`into`, a `Value` type, and writing to 
 |---|---|---|
 | `json` | It is always there | Speed |
 | orjson | Known by everybody, runs in big programs for years | No repair, no streaming, no version for Python without the lock, and see the table above |
-| msgspec | Reading into your own types and checking them, MessagePack | No repair, no streaming |
+| msgspec | Reading into its own classes, which are faster to make than dataclasses, and MessagePack | No repair, no streaming, no union of two dataclasses |
+| Pydantic | Checking data by your own rules | No repair, and reading JSON takes longer, see above. boltjson can read into its models |
 | ssrjson | Very fast writing, reading into dataclasses | No repair, no streaming, no dates, no UUIDs, no `default`, no sorting; Python 3.11 and up |
 | fastsimdjson | Very fast reading, also into dataclasses, many documents at once, or only a part of one | No repair, no streaming; dates, UUIDs and dataclasses need a `default` function when you write them |
 | jiter, partial-json-parser | JSON that isn't complete yet | They read it from the start each time |
@@ -264,12 +329,14 @@ Not there yet: `flatten`, `with`, `from`/`into`, a `Value` type, and writing to 
 
 - [docs/benchmarks.md](docs/benchmarks.md): all numbers, how they were measured, and how to run it yourself
 - [docs/repair.md](docs/repair.md): what gets repaired, and how it decides
+- [docs/types.md](docs/types.md): reading into your own classes
 - [docs/how-it-works.md](docs/how-it-works.md): why it is fast, and a map of the code
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build and test it
 
 ## What's next
 
-- Reading straight into dataclasses and `TypedDict`
+- `Stream` with a type
+- Other names in JSON for the members of a dataclass
 - The missing Rust features from above
 
 Bug reports are welcome. If you find a document that crashes it or comes out wrong, that's the one I want to hear about first.

@@ -58,7 +58,7 @@ def run(who, case, style, ms, version):
 
 
 def main():
-    args, jobs, rounds, ms, only, version, save = sys.argv[1:], [], 5, 200, None, None, None
+    args, jobs, rounds, ms, only, version, save = sys.argv[1:], [], 5, 300, None, None, None
     if args[:1] == ["--one"]:
         import py_run
         text, read = reader(*args[1:4])

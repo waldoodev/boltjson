@@ -181,7 +181,9 @@ class Anything(Kind):
     says, hint = "anything", typing.Any
 
     def write(self, style):
-        text = style.rng.choice([*OTHERS, '{"a": [1, {"b": null}], "a": 2}', '[[1.5, 2.5], "é"]'])
+        # No class has a member with this name. If an unknown member had something for the class in it, then with
+        # `repair=True`, that would be what counts.
+        text = style.rng.choice([*OTHERS, '{"nobody": [1, {"b": null}], "nobody": 2}', '[[1.5, 2.5], "é"]'])
         return text, json.loads(text)
 
     def takes(self, text):
@@ -446,8 +448,10 @@ class Choice(Kind):
             return super().write_wrong(style)
         chosen = style.rng.choice(self.options)
         text, way, message = chosen.write_wrong(style) or ("", (), "")
-        # If the member is missing that says which one it is, the error can be about any of them.
-        is_clear = text and way and way[0] != "kind" and message != "is missing"
+        # If the member is missing that says which one it is, the error can be about any of them. That can also be any
+        # other member that all of them have, for example with another enum in each.
+        shared = set.intersection(*({member.name for member in option.members} for option in self.options))
+        is_clear = text and way and message != "is missing" and not (len(way) == 1 and way[0] in shared)
         return (text, way, message) if is_clear else None
 
     def takes(self, text):

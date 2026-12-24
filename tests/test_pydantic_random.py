@@ -130,6 +130,9 @@ SIMPLE = [
 ]
 
 
+CALM = [(kind, fine) for kind, fine in SIMPLE if not re.search("function (double|fail)", str(kind))]
+
+
 @checked_dataclass
 class Row:
     row_id: int
@@ -179,7 +182,7 @@ def any_type(rng, depth):
     """Returns a type, and a function that makes a text for it."""
     how = rng.random()
     if depth <= 0 or how < 0.45:
-        kind, fine = rng.choice(SIMPLE)
+        kind, fine = rng.choice(CALM if rng.is_calm else SIMPLE)
         return kind, texts(*fine)
     if how < 0.7:
         return collection(rng, depth)
@@ -198,7 +201,7 @@ def any_type(rng, depth):
         return Page[kind], lambda rng, deep: f'{{"content": {make(rng, deep)}, "next_page": {rng.choice(["null", "5"])}}}'
     if how < 0.92:
         return tagged(rng, depth)
-    return model(rng, depth)
+    return root_model(rng, depth) if how < 0.94 else model(rng, depth)
 
 
 def collection(rng, depth):
@@ -303,6 +306,9 @@ DEFAULTS = [None, 5, "a", 1.5, [], {}, [1, []], {"a": []}, (1, 2), Color.RED, se
 class Random(random.Random):
     """If this `is_tidy`, all names in the documents are those that the models expect. Values can still be wrong."""
     is_tidy = False
+    # In a union, pydantic calls the functions of all models, also with values that are for another one. Boltjson does not do
+    # that if a member says which model it is. So there must not be functions that fail with something else than a ValueError.
+    is_calm = False
 
 
 def settings(rng):
@@ -384,13 +390,34 @@ def model(rng, depth, first=None):
 
 def tagged(rng, depth):
     """A member says which one of several models it is."""
-    makes, kinds = [], []
+    makes, kinds, is_told, was_calm = [], [], rng.random() < 0.6, rng.is_calm
+    rng.is_calm = was_calm or not is_told
     for tag in rng.sample(["a", "b", "c", "żółw"], rng.choice([2, 3])):
         kind, make = model(rng, depth - 1, (Literal[tag], texts(f'"{tag}"')))
         kinds.append(kind)
         makes.append(make)
-    kind = Annotated[Union[tuple(kinds)], rng.choice([Field(discriminator="kind"), Discriminator("kind")])]
+    kind, rng.is_calm = Union[tuple(kinds)], was_calm
+    if is_told:
+        kind = Annotated[kind, rng.choice([Field(discriminator="kind"), Discriminator("kind")])]
     return kind, lambda rng, deep: rng.choice(makes)(rng, deep)
+
+
+def root_model(rng, depth):
+    """A model that is only another name for some type."""
+    kind, make = any_type(rng, depth - 1)
+    more, options = {}, {name: value for name, value in settings(rng).items() if name != "extra"}
+    if rng.random() < 0.2:
+        more["check"] = model_validator(mode=rng.choice(["after", "after", "before"]))(lambda value: value)
+    if rng.random() < 0.2:
+        more["root"], more["__annotations__"] = Field(rng.choice(DEFAULTS)), {"root": kind}
+    return type(BaseModel)("Root", (RootModel[kind],), {"__module__": __name__, "model_config": options, **more}), make
+
+
+class Same:
+    """Says nothing at all, but only pydantic knows that."""
+
+    def __get_pydantic_core_schema__(self, source, handler):
+        return handler(source)
 
 
 def all_of(value):
@@ -475,16 +502,26 @@ def random_models(rng, count):
     while count:
         rng.is_tidy = rng.random() < 0.5
         try:
-            kind, make = model(rng, rng.choice([1, 2, 2, 3]))
+            what = rng.random()
+            kind, make = (model if what < 0.7 else root_model if what < 0.8 else any_type)(rng, rng.choice([1, 2, 2, 3]))
+            if what > 0.8:
+                # Something that is no model, but still for pydantic.
+                kind = Annotated[kind, Same()]
             how = rng.random()
             if how < 0.1:
                 kind, make = list[kind], in_a_list(make)
             elif how < 0.2:
                 kind, make = list[kind], many_alike(make)
+            elif how < 0.25:
+                kind, make = rng.choice([(dict[str, kind], in_a_dict(make)), (Optional[kind], make), (tuple[kind, ...], in_a_list(make))])
             yield kind, make, TypeAdapter(kind).validate_json
         except (pydantic.errors.PydanticUserError, TypeError, RuntimeError):
             continue
         count -= 1
+
+
+def in_a_dict(make):
+    return lambda rng, deep: "{" + ", ".join(f'"{name}": {make(rng, deep)}' for name in rng.sample("abcdef", rng.choice([0, 1, 5]))) + "}"
 
 
 def in_a_list(make):
@@ -526,7 +563,7 @@ def test_random_models(part):
                 continue
             wrong += 1
             assert isinstance(result, Exception), about
-            if typing.get_origin(kind) is list:
+            if typing.get_origin(kind) in (list, dict, tuple, Union):
                 continue  # Pydantic reads all of them, but this ends with the first model that is wrong.
             # A function of the user can raise anything. If that can be about the value, the path to it is there as well.
             is_about_value = isinstance(right, (ValueError, TypeError, ArithmeticError))

@@ -8,6 +8,7 @@ import decimal
 import enum
 import functools
 import gc
+import itertools
 import re
 import sys
 import threading
@@ -250,6 +251,47 @@ def test_inheritance():
     for kind in (Child, Plain):
         assert difference(boltjson.loads('{"a": 1, "b": "x"}', type=kind), kind(1.0, "x", 1.0)) is None
         assert difference(boltjson.loads("{}", type=kind), kind()) is None
+
+
+def test_a_member_with_other_values_in_each_class():
+    # Nobody has said that `size` tells which class it is, but it does. So the message names all of the values.
+    class Shirt(enum.Enum):
+        SMALL = "S"
+        LARGE = "L"
+
+    class Shoe(enum.IntEnum):
+        SMALL = 38
+        LARGE = 45
+
+    @dataclasses.dataclass
+    class Top:
+        size: Shirt
+        color: str = "white"
+
+    @dataclasses.dataclass
+    class Boot:
+        size: Shoe
+        color: str = "black"
+
+    assert boltjson.loads('[{"size": 38}, {"size": "L"}]', type=list[Top | Boot]) == [Boot(Shoe.SMALL), Top(Shirt.LARGE)]
+    with pytest.raises(boltjson.ValidationError) as error:
+        boltjson.loads('{"color": "red", "size": 39}', type=Top | Boot)
+    assert error.value.msg == 'size should be one of 38, 45, "S", "L", but this is 39'
+    assert error.value.path == ("size",)
+
+
+@pytest.mark.parametrize("kind", [Cat | Dog, Dog | Cat | None])
+def test_objects_with_the_same_start(kind):
+    """What an object is does not depend on the ones before it."""
+    parts = ['"kind": "cat"', '"kind": "dog"', '"lives": 5', '"age": 5', '"kind": null', '"other": 1']
+    first = ['{"kind": "cat"}', '{"kind": "dog", "age": 1}', '{"age": 1, "kind": "dog"}']
+    for length in 1, 2, 3:
+        for some in itertools.product(parts, repeat=length):
+            text = "{" + ", ".join(some) + "}"
+            for repair in False, True:
+                alone = outcome(boltjson.loads, f"[{text}]", type=list[kind], repair=repair)
+                together = outcome(boltjson.loads, f"[{', '.join(first)}, {text}]", type=list[kind], repair=repair)
+                assert (together if isinstance(alone, str) else together[3:]) == alone, text
 
 
 def test_generic_classes():

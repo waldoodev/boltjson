@@ -25,6 +25,15 @@ Here the text is the smaller part of the work. Most of the time goes into making
 - The name `"id"` is the same Python object in every dict, so it's made only once.
 - Python's garbage collector wakes up after some hundred new lists and dicts and looks through them for garbage. In the middle of `loads` there can't be any, so for larger documents boltjson switches it off and right on again afterwards.
 
+## Reading into your classes
+
+- The first time it sees a type, it makes a plan of it: which members there are, what each of them has to be, and what happens if one is missing. Later, there is only one question for each value, and mostly it's answered by looking at one bit.
+- Members that your class doesn't have are only checked. No Python object is made of them.
+- What objects look like is remembered here as well. If the next one has the same members in the same order, all of its values are read first, and then the class is called once with all of them in their right places.
+- For `Cat | Dog`, it has to know which one it is before it reads the object. So it looks ahead to the member that says it. The next object that starts with the same text is the same class.
+- Pydantic has a description of each of its models, the core schema. It says what has to happen with each value. boltjson reads that and does the simple things itself. When a value isn't just as it should be, it asks Pydantic, and it also lets Pydantic make the object in the end. If there is something in the description that it doesn't know, Pydantic gets the whole text.
+- With `repair=True`, a document that doesn't fit is read once more, by another plan that also takes a `"5"` for a number. This plan is slower, so it's only used then.
+
 ## Writing
 
 - Between two values there is always the same text: a quote, a comma, the next name, a colon. In Rust, the derive macro puts all of that together when you compile your program. In Python, it's remembered from the dicts before. Either way it is copied in one step.
@@ -102,7 +111,7 @@ What boltjson remembers also belongs to one interpreter. Some programs have more
 | `crates/core/src/live.rs` | reading a document that is still coming in |
 | `crates/derive` | `#[derive(FromJson, ToJson)]` |
 | `crates/peek` | what was said above |
-| `crates/py` | the functions for Python |
+| `crates/py` | the functions for Python. `typed` is for reading into classes: `types.py` makes the plan, `maker.rs` follows it |
 | `python/boltjson` | the package itself, with the types for your editor |
 | `tests` | the tests for Python, those for Rust are in `crates/core/tests` |
 | `fuzz` | random documents for the reader, the writer, the repair and the stream |

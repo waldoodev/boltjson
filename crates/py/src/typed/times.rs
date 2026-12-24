@@ -1,7 +1,7 @@
 //! Dates and times, as in ISO 8601 and RFC 3339.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyDate, PyDateTime, PyDelta, PyTime, PyTzInfo};
+use pyo3::types::{PyDate, PyDateTime, PyDelta, PyDict, PyTime, PyTzInfo};
 
 /// Takes numbers from the start of a text.
 struct Digits<'a>(&'a [u8]);
@@ -102,6 +102,51 @@ pub(crate) fn date_time<'py>(py: Python<'py>, text: &str) -> Option<Bound<'py, P
     Some(new.into_any())
 }
 
+/// The same, but only if it is written in the way that is most usual: `2026-12-24T18:30:00.5+01:00`. The
+/// zones are those of somebody else.
+pub(crate) fn moment<'py>(
+    text: &str,
+    zones: &Bound<'py, PyDict>,
+    zone: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyAny>> {
+    let (day, rest) = text.split_once('T')?;
+    let (mut day, mut rest) = (Digits(day.as_bytes()), Digits(rest.as_bytes()));
+    let date = day.day()?;
+    let (year, month, day) = day.all(date)?;
+    let hour = rest.number(2)? as u8;
+    let minute = rest.takes(b":").then(|| rest.number(2))?? as u8;
+    let second = rest.takes(b":").then(|| rest.number(2))?? as u8;
+    let mut micros = 0;
+    if rest.takes(b".") {
+        let count = rest.0.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        micros = rest.number(count)?.checked_mul(10_u32.pow(6_u32.checked_sub(count as u32)?))?;
+        if count == 0 {
+            return None;
+        }
+    }
+    let seconds = match rest.0 {
+        [] => None,
+        b"Z" => Some(0),
+        [b'+' | b'-', _, _, b':', _, _] => rest.zone()?,
+        _ => return None,
+    };
+    let zone = match seconds {
+        None => None,
+        Some(seconds) => Some(match zones.get_item(seconds).ok()? {
+            Some(zone) => zone,
+            None => {
+                let new = zone.call1((seconds,)).ok()?;
+                zones.set_item(seconds, &new).ok()?;
+                new
+            }
+        }),
+    };
+    let zone = zone.as_ref().map(|zone| zone.cast::<PyTzInfo>()).transpose().ok()?;
+    let new =
+        PyDateTime::new(zones.py(), year, month, day, hour, minute, second, micros, zone).ok()?;
+    Some(new.into_any())
+}
+
 pub(crate) fn date<'py>(py: Python<'py>, text: &str) -> Option<Bound<'py, PyAny>> {
     let mut text = Digits(text.as_bytes());
     let day = text.day()?;
@@ -117,15 +162,23 @@ pub(crate) fn time<'py>(py: Python<'py>, text: &str) -> Option<Bound<'py, PyAny>
     Some(PyTime::new(py, hour, minute, second, micros, zone.as_ref()).ok()?.into_any())
 }
 
-/// Is this a UUID like `12345678-1234-5678-1234-567812345678`, or the same without the hyphens?
-pub(crate) fn is_uuid(text: &str) -> bool {
-    let text = text.as_bytes();
-    let is_hyphen = |i: usize| text.len() == 36 && [8, 13, 18, 23].contains(&i);
-    matches!(text.len(), 32 | 36)
-        && text.iter().enumerate().all(|(i, byte)| match is_hyphen(i) {
-            true => *byte == b'-',
-            false => byte.is_ascii_hexdigit(),
-        })
+/// The number of a UUID like `12345678-1234-5678-1234-567812345678`, or of the same without the hyphens.
+pub(crate) fn uuid(text: &str) -> Option<u128> {
+    let has_hyphens = text.len() == 36;
+    if !has_hyphens && text.len() != 32 {
+        return None;
+    }
+    let mut number = 0;
+    for (i, byte) in text.bytes().enumerate() {
+        if has_hyphens && matches!(i, 8 | 13 | 18 | 23) {
+            if byte != b'-' {
+                return None;
+            }
+            continue;
+        }
+        number = number << 4 | (byte as char).to_digit(16)? as u128;
+    }
+    Some(number)
 }
 
 /// Is this a number as in JSON?

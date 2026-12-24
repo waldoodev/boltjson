@@ -4,6 +4,7 @@ fastsimdjson==2.3.0
 ssrjson==0.0.27; python_version >= "3.11"
 msgspec==0.23.0
 jiter==0.21.0
+pydantic==2.13.4
 yyjson==4.0.6
 pysimdjson==8.0.0
 ujson==6.1.0

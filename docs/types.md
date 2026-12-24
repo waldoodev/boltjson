@@ -1,6 +1,6 @@
 # Reading into your classes
 
-`boltjson.loads(text, type=User)` gives you a `User` instead of a dict. There is no base class and no decorator of mine for that. It works with dataclasses, `TypedDict`, `NamedTuple` and with everything else that you write in type hints anyway.
+`boltjson.loads(text, type=User)` gives you a `User` instead of a dict. There is no base class and no decorator of mine for that. It works with dataclasses, `TypedDict`, `NamedTuple`, [the models of Pydantic](#pydantic) and the classes of attrs, and with lists, dicts and unions of all these.
 
 ```python
 >>> import boltjson
@@ -39,14 +39,15 @@ The error also has the way there for your program, `error.path` is `("friends", 
 | `list[T]`, `set[T]`, `frozenset[T]`, `tuple[T, ...]`, `deque[T]`, `Sequence[T]` and the like | a list |
 | `tuple[int, str]` | a list of exactly these two |
 | `dict[str, T]`, `Mapping[str, T]`, `OrderedDict[str, T]` | an object. In `dict[int, T]`, the names have to be numbers, and dates, enums and so on work as well |
-| dataclasses, `TypedDict`, `NamedTuple`, classes with type hints in their `__init__` | an object. For a `NamedTuple`, it can also be a list |
+| dataclasses, `TypedDict`, `NamedTuple`, classes of attrs, other classes with type hints in their `__init__` | an object. For a `NamedTuple`, it can also be a list |
+| models of Pydantic, and everything else that Pydantic has its own rules for, like `HttpUrl` | what Pydantic says |
 | `datetime`, `date`, `time`, `UUID` | a text, written like `dumps` does it |
 | `Decimal` | a number, with all of its digits, or a text with a number in it |
 | `Enum`, `Literal` | one of the values |
 | `Cat \| Dog`, `int \| None` | one of them |
 | `Any` | anything |
 
-Generic classes, `Annotated`, `NewType`, `Self` and `type Name = ...` work too.
+Generic classes, `NewType`, `Self` and `type Name = ...` work too. In `Annotated`, everything is ignored that isn't for Pydantic.
 
 `5` is fine for a `float` and becomes `5.0`. Other than that, nothing is converted: `5.0` is no `int`, `1` is no `bool` and `"5"` is no number. Members that your class doesn't have are left out, but they still have to be valid JSON.
 
@@ -70,7 +71,7 @@ For `Cat | Dog`, it looks at the object before it makes anything. It's best if t
 
 ```
 
-Without one, it takes the class that has all it needs and that knows the most members of the object. Their order in the type makes no difference.
+Without one, it takes a class that the object fits, and if there are several, the one that knows the most of its members. Their order in the type makes no difference.
 
 ## Your own code
 
@@ -93,6 +94,38 @@ boltjson.ValidationError: film: 7 stars? There are 1 to 5: line 1 column 32 (cha
 
 Your error is the `__cause__` of this one. That goes for a `ValueError`, a `TypeError` and an `ArithmeticError`, because these are about the value. All others arrive as they are.
 
+## Pydantic
+
+If you have models of Pydantic, you can keep them:
+
+```python
+>>> from pydantic import BaseModel, Field
+
+>>> class Item(BaseModel):
+...     name: str
+...     price: float = Field(gt=0)
+...     made: date | None = None
+
+>>> boltjson.loads('[{"name": "lamp", "price": "9.50", "made": "2026-12-24"}]', type=list[Item])
+[Item(name='lamp', price=9.5, made=datetime.date(2026, 12, 24))]
+
+```
+
+That's exactly what Pydantic's `model_validate_json` makes of the same text, with its conversions, validators, aliases and defaults. The reason to do it here is the time: with [the models in my tests](benchmarks.md#python-your-own-classes) it takes 1.4 to 4.3 times less. For most models, boltjson knows what Pydantic would do with a value that is just as it should be. So it only asks Pydantic about the others, and lets it make the object in the end.
+
+Some models are more than that, and Pydantic reads them itself: those with a `model_validator` in the mode `before` or `wrap`, with a function that wants to see `info`, with an `__init__` of their own, or with an `AliasPath`. You get the same result, but it isn't faster than Pydantic alone, more like 5 % slower.
+
+What's different from Pydantic:
+
+- `NaN`, `Infinity` and `1e400` are errors.
+- The error is the `ValidationError` of boltjson with the path, and the one of Pydantic is its `__cause__`. In a list of models, it's only about the first one that is wrong.
+- A `TypeError` or a `ZeroDivisionError` in one of your validators becomes a `ValidationError` as well.
+- If something doesn't fit, Pydantic reads it again to say what's wrong. So your validators can run twice.
+- In a union of models, Pydantic tries all of them, and calls their validators. Here, a member like `kind: Literal["cat"]` is enough to know which one it is.
+- Around the models, the rules of this page count: for `list[Item | int]`, `"5"` is an error.
+
+Limits also work without a model, for example `Annotated[int, Field(ge=1, le=5)]` in a dataclass. Such a value is read by Pydantic's rules, so you need to have Pydantic, and there `"4"` is fine for an `int`.
+
 ## Answers of language models
 
 If you ask a model for JSON, the JSON often is fine, and still `stars` is `"4"` instead of `4`, one tag is not in a list, and `would_buy_again` is called `wouldBuyAgain`. With a type and `repair=True`, that's no problem:
@@ -114,7 +147,7 @@ Review(stars=4, mood='good', tags=['cheap'], would_buy_again=True)
 
 ````
 
-First, it reads the text as if you hadn't said `repair=True`. If that works, you get exactly that. Only if something doesn't fit, it's allowed to do this:
+A value that fits stays as it is. Only if something doesn't fit, or if a name is nearly one of yours, it's allowed to do this:
 
 | The text | The type | What you get |
 |---|---|---|
@@ -141,9 +174,26 @@ A member that is `null` although it can't be gets its default, if it has one. A 
 
 It never leaves out a part of a value to make it fit. `5.5` is no `int` and `"about 5"` isn't one either. Then you get the `ValidationError`, and its message is good enough to send it back to the model.
 
+With a model of Pydantic, names and values are put right in the same way, and Pydantic still has the last word:
+
+```python
+>>> from pydantic import BaseModel, Field
+
+>>> class Item(BaseModel):
+...     name: str
+...     price: float = Field(gt=0)
+...     made: date | None = None
+
+>>> boltjson.loads("Here it is: {name: 'lamp', Price: '9.50 ', made: 'December 24, 2026'}", type=Item, repair=True)
+Item(name='lamp', price=9.5, made=datetime.date(2026, 12, 24))
+
+```
+
+There is one exception: in a model with a `model_validator` in the mode `before` or `wrap`, names and values stay as they are, because your function may be waiting for exactly these.
+
 ## What it doesn't do
 
-- There is nothing like "from 1 to 5" or a pattern for texts in the types. Write that into `__post_init__`. If you need a lot of it, [Pydantic](https://docs.pydantic.dev) is made for that.
-- Members can't have another name in JSON than in your class. Only `repair=True` finds `createdAt` for `created_at`.
-- `bytes`, `timedelta` and the classes of attrs aren't there yet. The error says which member has a type that can't be read.
+- It has no limits or patterns of its own, like "from 1 to 5". Write that into `__post_init__`, or take Pydantic for it.
+- Members can't have another name in JSON than in your class, unless it's a model of Pydantic with an alias. Only `repair=True` finds `createdAt` for `created_at`.
+- `bytes` and `timedelta` aren't there yet, unless they are in a model of Pydantic. The error says which member has a type that can't be read.
 - `Stream` knows no types.

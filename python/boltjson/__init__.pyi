@@ -40,8 +40,8 @@ def loads(data: bytes | bytearray | memoryview | str, /, *, repair: bool = False
     models, closes what is still open, and corrects quotes, commas and much more. Valid documents do not get slower by
     this.
 
-    With a `type`, the result is an object of that type: a dataclass, a `TypedDict`, a `NamedTuple`, `list[int]`,
-    `int | None` and so on. Then `repair=True` also takes values that are written in another way than the type says,
+    With a `type`, the result is an object of that type: a dataclass, a `TypedDict`, a `NamedTuple`, a model of
+    Pydantic, `list[int]`, `int | None` and so on. Then `repair=True` also takes values that are written in another way than the type says,
     like `"5"` for a number.
 
     Raises `JSONDecodeError` if the document is not valid, or with `repair=True`, if there is no JSON in it. If it does

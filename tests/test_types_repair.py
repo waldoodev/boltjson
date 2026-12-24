@@ -234,6 +234,22 @@ def test_nothing_in_an_object_is_known(kind):
     assert boltjson.loads('{"invoice": {"number": "A1"}}', type=kind) == ({} if kind is DictTotal else kind())
 
 
+def test_wrapped_and_wrong():
+    """The object has nothing for the class, only one with the right names is in it. Without `repair=True`, nobody looks at
+    that. But if somebody wants to have it, it must not get lost only because there is something wrong with it."""
+    @dataclasses.dataclass
+    class Settings:
+        is_new: bool = False
+        size: int = 5
+
+    for text in ('{"settings": {"size": "large"}}', '{"settings": {"isNew": [1, 2], "size": 7}}'):
+        assert boltjson.loads(text, type=Settings) == Settings()
+        with pytest.raises(boltjson.ValidationError, match="^settings"):
+            boltjson.loads(text, type=Settings, repair=True)
+    for text in ('{"settings": {"length": "large"}}', '{"settings": {}}', '{"settings": 5}', "{}"):
+        assert boltjson.loads(text, type=Settings) == boltjson.loads(text, type=Settings, repair=True) == Settings()
+
+
 def test_the_class_that_knows_more():
     @dataclasses.dataclass
     class First:

@@ -1,4 +1,5 @@
 """Whatever happens, all memory has to come back in the end."""
+import dataclasses
 import datetime
 import decimal
 import gc
@@ -7,6 +8,7 @@ import json
 import random
 import sys
 import typing
+import uuid
 
 import pytest
 
@@ -55,6 +57,31 @@ def in_pieces(document, repair=False, close=True, look=True):
 PETS = json.dumps([{"kind": "cat", "lives": i} if i % 3 else {"age": i, "kind": "dog", "friends": [{"kind": "cat"}]} for i in range(300)]).encode()
 USERS = json.dumps([{"id": i, "name": f"name {i}", "tags": ["a", "é"], "boss": {"id": 5, "name": "Bo"}, "x": [1]} for i in range(100)]).encode()
 CLASSES = [own_new(), own_class()]
+IDS = json.dumps([{"id": f"12345678-1234-4234-8234-{i:012}", "more": ["0" * 32]} for i in range(100)]).encode()
+
+
+@dataclasses.dataclass
+class FailsAfter:
+    a: int
+    b: object = None
+
+    def __post_init__(self):
+        if self.a == 5:
+            raise ValueError("no")
+
+
+class FailsBefore:
+    def __init__(self, a: int, b: object = None):
+        if a == 5:
+            raise KeyError(a, b)
+        self.a, self.b = a, b
+
+
+def code_that_fails():
+    document = b'[{"a": 1, "b": [2]}, {"a": 5, "b": "x"}]'
+    assert outcome(boltjson.loads, document, type=list[FailsAfter]) == "ValidationError"
+    with pytest.raises(KeyError):
+        boltjson.loads(document, type=list[FailsBefore])
 NOT_KEPT = typing.Annotated[list[User | Cat | Box[int]], {}]
 
 
@@ -87,7 +114,8 @@ WORK = {
     "typed, a mistake": lambda: [outcome(boltjson.loads, USERS.replace(b"%d," % n, b'"x",'), type=list[User]) for n in range(1, 100, 7)],
     "typed, broken": lambda: [outcome(boltjson.loads, USERS[:n], type=list[User]) for n in range(1, 5000, 501)],
     "typed, member is missing": typed(b'[{"id": 1, "name": "Ann"}, {"id": 1, "boss": {}}]', list[User]),
-    "typed, error in own code": typed(b'{"kind": "cat"}', failing),
+    "typed, error in own code": code_that_fails,
+    "typed, unique numbers": typed(IDS, list[typing.TypedDict("WithId", {"id": uuid.UUID, "more": list[uuid.UUID]})]),
     "typed, repair": typed(USERS.replace(b'"id": 5', b'"Id": "5",'), list[User], repair=True),
     "typed, repair, one of several": typed(PETS.replace(b"cat", b"CAT")[:-1], list[Cat | Dog], repair=True),
     "typed, repair, in strings": typed(json.dumps(json.dumps({"id": "5", "name": "Ann", "boss": "none"})), User, repair=True),

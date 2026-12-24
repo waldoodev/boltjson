@@ -34,6 +34,8 @@ def test_there_is_something_to_check():
 
 @pytest.mark.parametrize("page, block", SESSIONS, ids=lambda part: getattr(part, "name", ""))
 def test_sessions(page, block, monkeypatch):
+    if "pydantic" in block:
+        pytest.importorskip("pydantic")
     # The first block of a page has the imports for the others.
     first = next(text for other, text in SESSIONS if other == page)
     # Classes look for the module that they are in.

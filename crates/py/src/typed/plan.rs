@@ -44,13 +44,16 @@ impl Want {
     /// It can be a list, or an object.
     pub const LIST: u16 = 1 << 11;
     pub const OBJECT: u16 = 1 << 12;
-    /// Somebody has to look at such a list or object before it is read.
-    pub const LIST_FIRST: u16 = 1 << 13;
-    pub const OBJECT_FIRST: u16 = 1 << 14;
+    /// Somebody else makes such a list of its text.
+    pub const LIST_RAW: u16 = 1 << 13;
+    /// The same for an object, or it has to be found out first what it is.
+    pub const OBJECT_OPEN: u16 = 1 << 14;
     /// This member of a model has more than one name.
     pub const SHARED: u16 = 1 << 15;
 
     pub const NOBODY: Want = Want { node: u32::MAX, slot: 0, ways: Want::UNUSED };
+    /// The place of all members of a model that it does not know.
+    pub const OTHERS: usize = u16::MAX as usize;
 
     #[inline(always)]
     pub fn has(self, way: u16) -> bool {
@@ -89,9 +92,12 @@ pub(crate) enum Way {
     /// A string that is a number for this function.
     Number(Py<PyAny>),
     DateTime,
+    /// The same in the way that is most usual, but the zone is what this function makes of the seconds
+    /// between it and UTC. Those that are known already are in the dict.
+    Moment(Py<PyDict>, Py<PyAny>),
     Date,
     Time,
-    Uuid(Py<PyAny>),
+    Uuid(Uuid),
     /// The first one that works.
     First(Box<[Way]>),
     /// Called with the value, and it does not fit if this returns `NotImplemented`.
@@ -112,6 +118,14 @@ pub(crate) enum Way {
     },
     /// A string with at least and at most so many characters.
     Length(usize, usize),
+}
+
+/// How to make a UUID.
+pub(crate) struct Uuid {
+    pub class: Py<PyAny>,
+    /// Makes an empty one, sets its number, and says how safe that is. This is much faster than to call
+    /// the class.
+    pub parts: Option<[Py<PyAny>; 4]>,
 }
 
 pub(crate) enum List {
@@ -281,8 +295,9 @@ pub(crate) struct Class {
 /// How to make a model of pydantic, see `Core` in `types.py`.
 pub(crate) struct Pydantic {
     /// Pydantic itself, but only the last step of what it does. This gets the `__dict__` of the
-    /// model, None, and a set with the names of the members that were there, all in one tuple. If
-    /// it is not there, the tuple is all that is needed here, because somebody else makes the model.
+    /// model, a dict with the members that it does not know if it keeps them, and a set with the names
+    /// of all members that were there. That is one tuple. If this is not there, the tuple is all that is
+    /// needed here, because somebody else makes the model.
     pub make: Option<Py<PyAny>>,
     /// The `__dict__` if all members are missing. Those without a default only keep their place.
     pub start: Py<PyDict>,
@@ -293,6 +308,8 @@ pub(crate) struct Pydantic {
     pub missing: Box<[Missing]>,
     /// There must be no members that it does not know.
     pub is_closed: bool,
+    /// If it keeps them, they can be anything.
+    pub others: Option<Want>,
 }
 
 /// What a member of a model is if it is missing.
@@ -585,12 +602,12 @@ fn ways_of(node: &Bound<'_, PyAny>) -> PyResult<u16> {
             all |= bits_of(&way, keep)?;
         }
     }
-    let kinds = [(6, Want::LIST, Want::LIST_FIRST), (7, Want::OBJECT, Want::OBJECT_FIRST)];
-    for (i, fits, first) in kinds {
+    let kinds = [(6, Want::LIST, Want::LIST_RAW), (7, Want::OBJECT, Want::OBJECT_OPEN)];
+    for (i, fits, more) in kinds {
         let kind = node.get_item(i)?;
         if !kind.is_none() {
             all |= match kind.get_item(0)?.extract::<String>()?.as_str() {
-                "raw" | "several" => fits | first,
+                "raw" | "several" => fits | more,
                 _ => fits,
             };
         }
@@ -652,9 +669,10 @@ impl Way {
             "call" => Way::Call(function()?),
             "number" => Way::Number(function()?),
             "datetime" => Way::DateTime,
+            "moment" => Way::Moment(get(1)?.cast_into::<PyDict>()?.unbind(), get(2)?.unbind()),
             "date" => Way::Date,
             "time" => Way::Time,
-            "uuid" => Way::Uuid(function()?),
+            "uuid" => Way::Uuid(Uuid { class: function()?, parts: get(2)?.extract()? }),
             "first" => {
                 let ways = get(1)?.try_iter()?.map(|way| Way::new(&way?));
                 Way::First(ways.collect::<PyResult<_>>()?)
@@ -743,6 +761,9 @@ impl Object {
             "model" => {
                 let places = get(3)?.extract::<Vec<(u16, bool)>>()?.into_iter();
                 let place = |((name, node), (slot, is_shared)): ((String, usize), (u16, bool))| {
+                    if slot as usize == Want::OTHERS {
+                        return (name, Want::NOBODY);
+                    }
                     let mut want = Want { slot, ..want(node) };
                     if is_shared {
                         // It has to come each time, or nobody would see that it is there twice.
@@ -753,6 +774,7 @@ impl Object {
                 let members = members(2)?.into_iter().zip(places).map(place).collect();
                 let (names, defaults) = (names(4)?, get(5)?.cast_into::<PyDict>()?);
                 let made = get(6)?.extract::<Vec<String>>()?;
+                let others = get(7)?.extract::<String>()?;
                 let (py, start) = (object.py(), PyDict::new(object.py()));
                 let mut missing = Vec::new();
                 for name in &names {
@@ -771,7 +793,8 @@ impl Object {
                     members: Names::new(members, mode)?,
                     names,
                     missing: missing.into(),
-                    is_closed: get(7)?.extract()?,
+                    is_closed: others == "forbid",
+                    others: (others == "allow").then(|| Want { slot: u16::MAX, ..want(0) }),
                 })
             }
             "raw" => Object::Raw {

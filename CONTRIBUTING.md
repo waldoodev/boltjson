@@ -9,7 +9,7 @@ You need a recent stable Rust and Python 3.10 or newer. In a virtual environment
 ```sh
 git clone https://github.com/waldoodev/boltjson
 cd boltjson
-pip install . -r tests/requirements.txt orjson
+pip install . -r tests/requirements.txt orjson pydantic attrs
 python -m pytest tests -q       # the Python package
 cargo test -p boltjson          # the engine
 ```

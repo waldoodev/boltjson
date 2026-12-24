@@ -174,22 +174,41 @@ pub trait Maker {
     fn opens(&mut self, want: Self::Want, _is_object: bool) -> Result<Self::Want, Self::Error> {
         Ok(want)
     }
-    /// Are there lists or objects that it has to look at before they are read? For example, an
-    /// object can be one of several kinds.
+    /// Are there objects that it has to look at before they are read, because they can be one of
+    /// several kinds? Or lists and objects that somebody else makes?
     const CHOOSES: bool = false;
-    /// Is this the case here?
+    /// Does it have to look at this object first?
     #[inline(always)]
-    fn is_open(&self, _: Self::Want, _is_object: bool) -> bool {
+    fn is_open(&self, _: Self::Want) -> bool {
         false
+    }
+    /// Is it clear already what is wanted of the object at this place of the document?
+    #[inline(always)]
+    fn known(&self, _start: usize, _: Self::Want) -> Option<Self::Want> {
+        None
     }
     /// Finds out what is wanted of it.
     fn choose(
         &mut self,
+        _start: usize,
         want: Self::Want,
-        _is_object: bool,
         _: &mut dyn Ahead,
     ) -> Result<Self::Want, Self::Error> {
         Ok(want)
+    }
+    /// Does somebody else make this list or object of its text? Then it is read as if nobody uses it,
+    /// and in the end, `of_text` gets its place in the document.
+    #[inline(always)]
+    fn needs_text(&self, _: Self::Want, _is_object: bool) -> bool {
+        false
+    }
+    fn of_text(
+        &mut self,
+        _: Range<usize>,
+        _: Self::Want,
+        _is_object: bool,
+    ) -> Result<Self::Value, Self::Error> {
+        Ok(self.nothing())
     }
     /// What is wanted of an item in a list, and if this is the same for all of them.
     #[inline(always)]
@@ -222,13 +241,13 @@ pub trait Maker {
     fn fails_at(&mut self, _position: usize) {}
 }
 
-/// A list or an object that has not been read yet.
+/// An object that has not been read yet.
 pub trait Ahead {
-    /// Goes to the next member of an object. Returns its name and the text of its value. There is
-    /// nothing at the end, or if the text is not JSON.
+    /// Goes to the next member. Returns its name and the text of its value. There is nothing at the
+    /// end, or if the text is not JSON.
     fn member(&mut self) -> Option<(&[u8], &[u8])>;
-    /// Where all of it is in the document. There is nothing if it does not end.
-    fn whole(&mut self) -> Option<Range<usize>>;
+    /// The place in the document where the last one of them ends.
+    fn place(&self) -> usize;
 }
 
 /// So many values can be inside of each other.
@@ -834,7 +853,7 @@ impl Looks {
     }
 }
 
-/// Looks at a list or an object without reading it.
+/// Looks at an object without reading it.
 struct LookAhead<'r, 'a, S: Simd> {
     reader: &'r mut Reader<'a, S>,
     looks: &'r mut Looks,
@@ -875,13 +894,8 @@ impl<S: Simd> Ahead for LookAhead<'_, '_, S> {
         Some((text.get(start + 1..name.after() - 1)?, value))
     }
 
-    fn whole(&mut self) -> Option<Range<usize>> {
-        let end = match self.looks.end(self.start) {
-            Some(end) => end,
-            None => self.reader.place(self.start)?.after(),
-        };
-        self.looks.note(self.reader.text(), end - self.start);
-        Some(self.start..end)
+    fn place(&self) -> usize {
+        self.at
     }
 }
 
@@ -1122,6 +1136,9 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             }
             b'{' => {
                 let want = self.opens(pos, want, true)?;
+                if M::CHOOSES && self.maker.needs_text(want, true) {
+                    return self.of_others(pos, spot, want, true);
+                }
                 if second == b'}' {
                     self.reader.go_to(pos + 2);
                     let object = ok!(self, self.maker.object(want));
@@ -1132,6 +1149,9 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
             }
             b'[' => {
                 let want = self.opens(pos, want, false)?;
+                if M::CHOOSES && self.maker.needs_text(want, false) {
+                    return self.of_others(pos, spot, want, false);
+                }
                 if second == b']' {
                     self.reader.go_to(pos + 2);
                     return Some(ok!(self, self.maker.list(std::iter::empty(), want)));
@@ -1158,8 +1178,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
     #[inline(always)]
     fn opens(&mut self, pos: usize, want: M::Want, is_object: bool) -> Option<M::Want> {
         match self.maker.opens(want, is_object) {
-            Ok(want) if M::CHOOSES && self.maker.is_open(want, is_object) => {
-                self.choose(pos, want, is_object)
+            Ok(want) if M::CHOOSES && is_object && self.maker.is_open(want) => {
+                self.maker.known(pos, want).or_else(|| self.choose(pos, want))
             }
             Ok(want) => Some(want),
             Err(error) => {
@@ -1169,9 +1189,28 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         }
     }
 
-    /// Lets the maker look at the list or object at `pos` first.
+    /// Somebody else makes the list or object at `pos` of its text. So this only goes over it.
     #[inline(never)]
-    fn choose(&mut self, pos: usize, want: M::Want, is_object: bool) -> Option<M::Want> {
+    fn of_others(
+        &mut self,
+        pos: usize,
+        spot: u32,
+        want: M::Want,
+        is_object: bool,
+    ) -> Option<M::Value> {
+        self.reader.go_to(pos + 1);
+        if is_object {
+            self.object(spot, want)?
+        } else {
+            self.list(spot, want)?
+        };
+        let place = pos..self.reader.position();
+        Some(ok!(self, self.maker.of_text(place, want, is_object)))
+    }
+
+    /// Lets the maker look at the object at `pos` first.
+    #[inline(never)]
+    fn choose(&mut self, pos: usize, want: M::Want) -> Option<M::Want> {
         self.reader.simd().vectorize(
             #[inline(always)]
             || {
@@ -1182,7 +1221,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                     start: pos,
                     at: pos + 1,
                 };
-                let choice = self.maker.choose(want, is_object, &mut ahead);
+                let choice = self.maker.choose(pos, want, &mut ahead);
                 self.reader.go_to(pos);
                 Some(ok!(self, choice))
             },
@@ -1554,6 +1593,8 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
 
     #[inline(always)]
     fn steep_here(&mut self, mut inner: Unfinished<M>) -> Option<M::Value> {
+        // Where the inner one starts. For the first one, only the caller has to know.
+        let mut start = 0;
         let mut outer = Vec::new();
         loop {
             let value = if let Some(want) = self.goes_on(&mut inner)? {
@@ -1574,25 +1615,32 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                         return self.error(ErrorKind::TooDeep);
                     }
                     self.reader.go_to(pos + 1);
-                    outer.push(std::mem::replace(&mut inner, next));
+                    outer.push((std::mem::replace(&mut inner, next), start));
+                    start = pos;
                     continue;
                 }
                 self.next_value(ROOT, &mut { Luck::NEW }, want)?
             } else {
-                let value = match inner {
+                let (value, want, is_object) = match inner {
                     Unfinished::List(base, want) => {
                         let items = self.values.drain(base..).map(|(_, value)| value);
-                        ok!(self, self.maker.list(items, want))
+                        (ok!(self, self.maker.list(items, want)), want, false)
                     }
                     Unfinished::Object(object, _, want) => {
-                        ok!(self, self.maker.finish(object, want))
+                        (ok!(self, self.maker.finish(object, want)), want, true)
                     }
                 };
-                match outer.pop() {
-                    Some(next) => inner = next,
-                    None => return Some(value),
+                let Some((next, place)) = outer.pop() else {
+                    return Some(value);
+                };
+                inner = next;
+                let start = std::mem::replace(&mut start, place);
+                if M::CHOOSES && self.maker.needs_text(want, is_object) {
+                    let place = start..self.reader.position();
+                    ok!(self, self.maker.of_text(place, want, is_object))
+                } else {
+                    value
                 }
-                value
             };
             match &mut inner {
                 Unfinished::Object(object, Some((name, member)), _) => {

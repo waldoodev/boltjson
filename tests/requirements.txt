@@ -1,5 +1,5 @@
 # What the tests need. Without any but the first one, the tests that need it are skipped. Some of them
-# also compare with orjson, which has no package for free-threaded Python, so it is not in this list.
+# also need orjson, pydantic or attrs. The first two have no package for each Python, so they are not in this list.
 pytest
 numpy
 python-dateutil
