@@ -59,6 +59,8 @@ jobs:
       # Many tests compare with it, but it has no package for free-threaded Python.
       - run: python -m pip install --only-binary ":all:" orjson
         if: ${{ !endsWith(matrix.python, 't') }}
+      # Some tests use the documents of the benchmarks.
+      - run: python bench/get_data.py
       - run: python -m pytest tests -q
 
   # `dumps` reads Python's objects right from memory. This is the same without that, once switched
@@ -83,6 +85,7 @@ jobs:
       - run: python -m pip install . -r tests/requirements.txt orjson
         env:
           MATURIN_PEP517_ARGS: ${{ matrix.args }}
+      - run: python bench/get_data.py
       - run: env "${{ matrix.env }}=1" python -m pytest tests -q
 
   # All computers here have AVX2 or an ARM processor. This is what older ones get.

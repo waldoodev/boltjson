@@ -76,11 +76,15 @@ The libraries that boltjson is built on have `unsafe` code of their own: [PyO3](
 
 Since 3.13 there is a second kind of Python, where threads really run at the same time. In it, each dict and each list has a small lock of its own, and Python only changes one of them while it holds that lock. So `peek` takes the same lock before it looks into a dict or a list, and gives it back afterwards.
 
-While it has the lock, it must not do anything that could take long or wait for another thread. So it goes through the whole dict once, writes everything simple right away, and puts everything else aside, with the text that comes after it. When the lock is gone, it writes the rest. That's why each dict comes out as it was at one moment, even if another thread is changing it. It's the same with lists of up to 64 items. Longer ones are read in pieces, so there can be a change between two of them.
+While it has the lock, it must not do anything that could take long or wait for another thread. It doesn't even drop a reference, because Python can take that as the moment to clean up after another thread, and then the code of any other object can run. So it goes through the whole dict once, writes everything simple right away, and puts everything else aside, with the text that comes after it. When the lock is gone, it writes the rest. That's why each dict comes out as it was at one moment, even if another thread is changing it. It's the same with lists of up to 64 items. Longer ones are read in pieces, so there can be a change between two of them.
 
 A small dict inside of another one is written while the outer lock is still held. It needs its own lock for that, and if somebody else has it right now, nobody waits: that dict is put aside like everything else.
 
 What boltjson remembers about documents belongs to one thread at a time, so threads don't get in each other's way.
+
+## Several interpreters in one process
+
+What boltjson remembers also belongs to one interpreter. Some programs have more than one of them in a process, for example Apache with mod_wsgi if several applications share it. The first interpreter that imports boltjson can use it, all others get an `ImportError`.
 
 ## A map of the code
 

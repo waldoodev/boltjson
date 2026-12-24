@@ -11,7 +11,7 @@
 //! change either as long as there is a `Lock` for it.
 
 use std::marker::PhantomData;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::slice;
 #[cfg(Py_GIL_DISABLED)]
 use std::sync::atomic::{AtomicIsize, AtomicPtr, Ordering};
@@ -515,6 +515,23 @@ impl<'a, 'py> Dict<'a, 'py> {
     pub fn len(self) -> usize {
         // SAFETY: each dict starts with this.
         unsafe { now(&raw const (*self.head()).ma_used) as usize }
+    }
+
+    /// The member at this position or after it, whatever kind of dict this is, because Python itself
+    /// looks for it. The position moves on to the one after it.
+    #[inline(always)]
+    pub fn next(self, position: &mut usize) -> Option<(Seen<'a, 'py>, Seen<'a, 'py>)> {
+        let (mut name, mut value) = (ptr::null_mut(), ptr::null_mut());
+        let mut at = *position as ffi::Py_ssize_t;
+        // SAFETY: this is a dict, and it works with any position.
+        let is_there =
+            unsafe { ffi::PyDict_Next(self.0.object.as_ptr(), &mut at, &mut name, &mut value) };
+        if is_there == 0 {
+            return None;
+        }
+        *position = at as usize;
+        let seen = |object| Some(Seen { object: NonNull::new(object)?, lives: PhantomData });
+        Some((seen(name)?, seen(value)?))
     }
 
     /// If other dicts have the same one, there can be more entries in it at any time, even if this

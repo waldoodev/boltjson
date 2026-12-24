@@ -15,9 +15,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyDict, PyInt, PyString};
 
 use crate::lock::{Lock, Section};
-use crate::objects::{Dict, Entry, Items, Seen, Text, Walk, Whole, address};
-#[cfg(not(Py_GIL_DISABLED))]
-use crate::objects::{List, Tuple};
+use crate::objects::{Dict, Entry, Items, List, Seen, Text, Tuple, Walk, Whole, address};
 use crate::shapes::{Home, Member, NONE, Shapes, TEXT, Turn};
 use crate::{Characters, DEEPEST_LINE, HAS_LOCK, Line, Spot, Stop, check};
 #[cfg(not(Py_GIL_DISABLED))]
@@ -46,6 +44,43 @@ pub struct Direct {
     /// Are the dicts written in the order of their names?
     #[cfg(Py_GIL_DISABLED)]
     pub(crate) is_sorted: bool,
+}
+
+/// The same as a `Stop`, but there is no reference to the value yet. So nothing happens if this is
+/// not needed after all. That matters as long as there is a `Lock`, because then no reference must be
+/// dropped.
+#[derive(Clone, Copy)]
+pub(crate) enum Halt<'a, 'py> {
+    End,
+    Full,
+    Kind,
+    Member,
+    Text(Text<'a, 'py>),
+    Whole(Whole<'a, 'py>),
+    Float(f64),
+    Dict(Dict<'a, 'py>),
+    List(List<'a, 'py>),
+    Tuple(Tuple<'a, 'py>),
+    Other(Seen<'a, 'py>),
+}
+
+impl<'py> Halt<'_, 'py> {
+    #[inline(always)]
+    pub fn owned(self) -> Stop<'py> {
+        match self {
+            Halt::End => Stop::End,
+            Halt::Full => Stop::Full,
+            Halt::Kind => Stop::Kind,
+            Halt::Member => Stop::Member,
+            Halt::Text(text) => Stop::Text(text.owned()),
+            Halt::Whole(number) => Stop::Whole(number.owned()),
+            Halt::Float(number) => Stop::Float(number),
+            Halt::Dict(dict) => Stop::Dict(dict.owned()),
+            Halt::List(list) => Stop::List(list.owned()),
+            Halt::Tuple(tuple) => Stop::Tuple(tuple.owned()),
+            Halt::Other(value) => Stop::Other(value.owned()),
+        }
+    }
 }
 
 /// A text of up to 7 bytes, and how long it is in the last one.
@@ -151,7 +186,9 @@ impl Direct {
     ) -> Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
         let mut section = Section::new();
         let _lock = Lock::new(dict, &mut section);
-        check::next(dict, position)
+        // SAFETY: the same as in `members`.
+        let (name, value) = unsafe { Dict::new(dict) }.next(position)?;
+        Some((name.owned(), value.owned()))
     }
 
     /// The `kind` of this dict.
@@ -223,15 +260,16 @@ impl Direct {
         let _lock = Lock::new(dict, &mut section);
         // SAFETY: the same as in `members`.
         let dict = unsafe { Dict::new(dict) };
-        if let Some(members) = dict.members() {
+        let halt = if let Some(members) = dict.members() {
             self.ordered_members::<_, PRETTY>(simd, members, shapes, order, room, line)
         } else if let Some(members) = dict.hashed_members() {
             self.ordered_members::<_, PRETTY>(simd, members, shapes, order, room, line)
         } else if let Some(members) = dict.shared_members() {
             self.ordered_members::<_, PRETTY>(simd, members, shapes, order, room, line)
         } else {
-            Stop::Kind
-        }
+            Halt::Kind
+        };
+        halt.owned()
     }
 
     #[inline(always)]
@@ -243,18 +281,18 @@ impl Direct {
         order: u16,
         room: &mut [u8],
         line: &mut Line,
-    ) -> Stop<'py> {
-        let Some(last) = room.len().checked_sub(SPACE) else { return Stop::Full };
+    ) -> Halt<'a, 'py> {
+        let Some(last) = room.len().checked_sub(SPACE) else { return Halt::Full };
         let (mut turn, mut at) = (line.position, line.at);
         #[cfg_attr(not(Py_GIL_DISABLED), allow(unused_mut))]
         let (mut turns, mut known) = shapes.turns_and_members(order);
         let stop = loop {
-            let Some(&Turn { position, member }) = turns.get(turn) else { break Stop::End };
+            let Some(&Turn { position, member }) = turns.get(turn) else { break Halt::End };
             let entry = members.at(position as usize);
-            let Some(Entry { name, value: Some(value) }) = entry else { break Stop::Kind };
+            let Some(Entry { name, value: Some(value) }) = entry else { break Halt::Kind };
             if at > last {
                 cold_path();
-                break Stop::Full;
+                break Halt::Full;
             }
             let first = if turn == 0 { b'{' } else { b',' };
             #[cfg(Py_GIL_DISABLED)]
@@ -291,15 +329,15 @@ impl Direct {
     /// start with another byte than usual, `first` says which one. Returns how long that is, and
     /// also why it has stopped. Then everything before the value is there, or nothing at all.
     #[inline(always)]
-    fn put_member<'py, S: Simd, const PRETTY: bool>(
+    fn put_member<'a, 'py, S: Simd, const PRETTY: bool>(
         &self,
         simd: S,
         member: &mut Member,
-        name: Option<Seen<'_, 'py>>,
-        value: Seen<'_, 'py>,
+        name: Option<Seen<'a, 'py>>,
+        value: Seen<'a, 'py>,
         first: Option<u8>,
         window: &mut [u8; WINDOW],
-    ) -> (usize, Option<Stop<'py>>) {
+    ) -> (usize, Option<Halt<'a, 'py>>) {
         window[..TEXT].copy_from_slice(&member.text);
         if let Some(first) = first {
             window[0] = first;
@@ -313,13 +351,13 @@ impl Direct {
             let first = first.unwrap_or(member.text[0]);
             match name.and_then(|name| put_long_name(simd, name, first, window)) {
                 Some(end @ 1..NAME) => len = end,
-                _ => return (0, Some(Stop::Member)),
+                _ => return (0, Some(Halt::Member)),
             }
         }
         if member.watched > 0 {
             cold_path();
             if member.has_come_twice(value.address()) {
-                return (0, Some(Stop::Member));
+                return (0, Some(Halt::Member));
             }
         }
         if PRETTY {
@@ -356,14 +394,14 @@ impl Direct {
         let dict = unsafe { Dict::new(dict) };
         if KIND == kind::SHARED {
             let Some(members) = dict.shared_members() else { return Stop::Kind };
-            return self.known_members::<_, PRETTY>(simd, members, shapes, room, spot);
+            return self.known_members::<_, PRETTY>(simd, members, shapes, room, spot).owned();
         }
         if KIND == kind::HASHED {
             let Some(members) = dict.hashed_members() else { return Stop::Kind };
-            return self.known_members::<_, PRETTY>(simd, members, shapes, room, spot);
+            return self.known_members::<_, PRETTY>(simd, members, shapes, room, spot).owned();
         }
         let Some(members) = dict.members() else { return Stop::Kind };
-        self.known_members::<_, PRETTY>(simd, members, shapes, room, spot)
+        self.known_members::<_, PRETTY>(simd, members, shapes, room, spot).owned()
     }
 
     #[inline(always)]
@@ -374,15 +412,15 @@ impl Direct {
         shapes: &mut Shapes,
         room: &mut [u8],
         spot: &mut Spot,
-    ) -> Stop<'py> {
-        let Some(last) = room.len().checked_sub(SPACE) else { return Stop::Full };
+    ) -> Halt<'a, 'py> {
+        let Some(last) = room.len().checked_sub(SPACE) else { return Halt::Full };
         if !members.go_to(spot.position) {
-            return Stop::End;
+            return Halt::End;
         }
         let (mut here, mut at) = (spot.here, spot.at);
         let mut known = shapes.members.as_mut_slice();
         let stop = loop {
-            let Some(entry) = members.next() else { break Stop::End };
+            let Some(entry) = members.next() else { break Halt::End };
             let Some(value) = entry.value else {
                 cold_path();
                 members.go_on();
@@ -396,14 +434,14 @@ impl Direct {
                     here = find(shapes, entry.name, home, here);
                     known = shapes.members.as_mut_slice();
                     if here == NONE {
-                        break Stop::Member;
+                        break Halt::Member;
                     }
                     member = &mut known[here as usize];
                 }
             }
             if at > last {
                 cold_path();
-                break Stop::Full;
+                break Halt::Full;
             }
             #[cfg(Py_GIL_DISABLED)]
             if member.is_small {
@@ -457,15 +495,16 @@ impl Direct {
         let _lock = Lock::new(dict, &mut section);
         // SAFETY: the same as in `members`.
         let dict = unsafe { Dict::new(dict) };
-        if let Some(members) = dict.members() {
+        let halt = if let Some(members) = dict.members() {
             self.any_members::<_, PRETTY>(simd, members, is_class, room, line)
         } else if let Some(members) = dict.hashed_members() {
             self.any_members::<_, PRETTY>(simd, members, is_class, room, line)
         } else if let Some(members) = dict.shared_members() {
             self.any_members::<_, PRETTY>(simd, members, is_class, room, line)
         } else {
-            Stop::Kind
-        }
+            Halt::Kind
+        };
+        halt.owned()
     }
 
     #[inline(always)]
@@ -477,16 +516,16 @@ impl Direct {
         room: &mut [u8],
         line: &mut Line,
         #[cfg(Py_GIL_DISABLED)] (shapes, place): (&mut Shapes, u16),
-    ) -> Stop<'py> {
-        let Some(last) = room.len().checked_sub(SPACE) else { return Stop::Full };
+    ) -> Halt<'a, 'py> {
+        let Some(last) = room.len().checked_sub(SPACE) else { return Halt::Full };
         if !members.go_to(line.position) {
-            return Stop::End;
+            return Halt::End;
         }
         let Line { mut at, mut is_first, depth, .. } = *line;
         #[cfg(Py_GIL_DISABLED)]
         let mut are_small = shapes.are_small(place, true);
         let stop = loop {
-            let Some(entry) = members.next() else { break Stop::End };
+            let Some(entry) = members.next() else { break Halt::End };
             let Some(value) = entry.value else {
                 cold_path();
                 members.go_on();
@@ -494,7 +533,7 @@ impl Direct {
             };
             if at > last {
                 cold_path();
-                break Stop::Full;
+                break Halt::Full;
             }
             let all = &mut *room;
             let room = part(all, at);
@@ -503,9 +542,9 @@ impl Direct {
                 if PRETTY { (start_line(room, first, depth), b' ') } else { (0, first) };
             let window = part(room, start);
             let end = entry.name.and_then(|name| put_name(simd, name, first, window));
-            let Some(mut len @ 1..NAME) = end else { break Stop::Member };
+            let Some(mut len @ 1..NAME) = end else { break Halt::Member };
             if is_class && window[2] == b'_' {
-                break Stop::Member;
+                break Halt::Member;
             }
             if PRETTY {
                 window[len] = b' ';
@@ -557,28 +596,28 @@ impl Direct {
                 Row::Tuple(tuple) => Tuple::new(tuple).items(),
             }
         };
-        self.some_items::<_, PRETTY>(simd, items, look, room, line)
+        self.some_items::<_, PRETTY>(simd, items, look, room, line).owned()
     }
 
     #[inline(always)]
-    pub(crate) fn some_items<'py, S: Simd, const PRETTY: bool>(
+    pub(crate) fn some_items<'a, 'py, S: Simd, const PRETTY: bool>(
         &self,
         simd: S,
-        items: Items<'_, 'py>,
+        items: Items<'a, 'py>,
         look: usize,
         room: &mut [u8],
         line: &mut Line,
         #[cfg(Py_GIL_DISABLED)] (shapes, place): (&mut Shapes, u16),
-    ) -> Stop<'py> {
-        let Some(last) = room.len().checked_sub(SPACE) else { return Stop::Full };
+    ) -> Halt<'a, 'py> {
+        let Some(last) = room.len().checked_sub(SPACE) else { return Halt::Full };
         let Line { mut position, mut at, mut is_first, depth } = *line;
         #[cfg(Py_GIL_DISABLED)]
         let mut are_small = shapes.are_small(place, true);
         let stop = loop {
-            let Some(&Some(value)) = items.get(position) else { break Stop::End };
+            let Some(&Some(value)) = items.get(position) else { break Halt::End };
             if at > last {
                 cold_path();
-                break Stop::Full;
+                break Halt::Full;
             }
             let all = &mut *room;
             let room: &mut [u8; SPACE] = part(all, at);
@@ -603,11 +642,11 @@ impl Direct {
             let room = part(room, start);
             match self.put(simd, value, room) {
                 Ok(end) => at += end,
-                Err(Stop::Float(number)) if position < look => match put_float(number, room) {
+                Err(Halt::Float(number)) if position < look => match put_float(number, room) {
                     Some(end) => at += end,
                     None => {
                         at += 1;
-                        break Stop::Float(number);
+                        break Halt::Float(number);
                     }
                 },
                 Err(stop) => {
@@ -623,16 +662,16 @@ impl Direct {
 
     /// Writes a value to `room[1..]` if it has no others inside, and returns where it ends.
     #[inline(always)]
-    fn put<'py, S: Simd>(
+    fn put<'a, 'py, S: Simd>(
         &self,
         simd: S,
-        value: Seen<'_, 'py>,
+        value: Seen<'a, 'py>,
         room: &mut Room,
-    ) -> Result<usize, Stop<'py>> {
+    ) -> Result<usize, Halt<'a, 'py>> {
         if let Some(text) = value.as_text() {
             let Some(bytes) = text.ascii() else {
                 let end = put_any_text(simd, text, room);
-                return end.ok_or_else(|| Stop::Text(text.owned()));
+                return end.ok_or(Halt::Text(text));
             };
             if bytes.len() < SHORT {
                 room[1] = b'"';
@@ -640,7 +679,7 @@ impl Direct {
                     return Ok(len + 3);
                 }
             }
-            return put_text(simd, bytes, room).ok_or_else(|| Stop::Text(text.owned()));
+            return put_text(simd, bytes, room).ok_or(Halt::Text(text));
         }
         let place = value.address();
         if let Some(number) = value.as_whole() {
@@ -656,7 +695,7 @@ impl Direct {
                     return Ok(put_whole(simd, size, is_negative, room));
                 }
             }
-            return Err(Stop::Whole(number.owned()));
+            return Err(Halt::Whole(number));
         }
         // There is no guessing which one of these three it is.
         let text = if place == self.yes { word("true") } else { 0 };
@@ -666,34 +705,34 @@ impl Direct {
             text
         } else if let Some(dict) = value.as_dict() {
             if dict.len() > 0 {
-                return Err(Stop::Dict(dict.owned()));
+                return Err(Halt::Dict(dict));
             }
             word("{}")
         } else if let Some(list) = value.as_list() {
             if !list.is_empty() {
-                return Err(Stop::List(list.owned()));
+                return Err(Halt::List(list));
             }
             word("[]")
         } else if let Some(number) = value.as_float() {
-            return Err(Stop::Float(number));
+            return Err(Halt::Float(number));
         } else if let Some(tuple) = value.as_tuple() {
-            return Err(Stop::Tuple(tuple.owned()));
+            return Err(Halt::Tuple(tuple));
         } else {
-            return Err(Stop::Other(value.owned()));
+            return Err(Halt::Other(value));
         };
         *part(room, 1) = text.to_le_bytes();
         Ok(1 + (text >> 56) as usize)
     }
 
     #[inline(always)]
-    fn put_or_float<'py, S: Simd>(
+    fn put_or_float<'a, 'py, S: Simd>(
         &self,
         simd: S,
-        value: Seen<'_, 'py>,
+        value: Seen<'a, 'py>,
         room: &mut Room,
-    ) -> Result<usize, Stop<'py>> {
+    ) -> Result<usize, Halt<'a, 'py>> {
         match self.put(simd, value, room) {
-            Err(Stop::Float(number)) => put_float(number, room).ok_or(Stop::Float(number)),
+            Err(Halt::Float(number)) => put_float(number, room).ok_or(Halt::Float(number)),
             result => result,
         }
     }
@@ -843,9 +882,9 @@ fn find(shapes: &mut Shapes, name: Option<Seen<'_, '_>>, home: Home, here: u16) 
     if member.name_address() != name.address() && member.has_new_name(name.address()) {
         #[cfg(not(Py_GIL_DISABLED))]
         rename(member, name);
-        // Dropping the old name could take a while, and there is a lock right now.
+        // There is a lock right now, so the old name cannot be dropped yet.
         #[cfg(Py_GIL_DISABLED)]
-        shapes.rename_now_and_drop_later(found, name.owned());
+        shapes.rename_now_and_drop_later(found, || name.owned().unbind());
     }
     found
 }

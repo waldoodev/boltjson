@@ -15,6 +15,13 @@ mod boltjson {
     use pyo3::exceptions::PyTypeError;
     use pyo3::prelude::*;
 
+    /// There is nothing in here. But if a process has several interpreters, PyO3 only lets the
+    /// first one have a module like this, which is inside of another one. For all others, the
+    /// import ends with an `ImportError`. And it does so before they get anything else from here:
+    /// all that is remembered between the calls belongs to the first one.
+    #[pymodule]
+    mod only_one_interpreter {}
+
     #[pymodule_export]
     use super::errors::JSONDecodeError;
     #[pymodule_export]

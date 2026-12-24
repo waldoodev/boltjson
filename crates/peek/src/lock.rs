@@ -73,8 +73,12 @@ mod each {
     ///
     /// Meanwhile, nothing must be done that could wait for something or run any Python code: the one
     /// that it waits for could need this object. So only looking at objects is fine, taking new
-    /// references to them, and `Lock::now`. Not even a reference must be dropped if it could be the
-    /// last one.
+    /// references to them, and `Lock::now`.
+    ///
+    /// Above all, no reference must be dropped, even if it is not the last one. The object can belong
+    /// to another thread, and then Python puts it into the queue of that one. For that, it needs
+    /// another lock, and sometimes it even empties the queue right away. This runs the code of
+    /// objects that have nothing to do with the document.
     pub(crate) struct Lock<'a> {
         object: NonNull<ffi::PyObject>,
         /// This is only there if Python had to wait. Then nobody can move it until the end of this.

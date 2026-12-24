@@ -3,9 +3,6 @@
 //! This runs once in each process, before anything else here is used. Whatever a layout says about
 //! sizes is looked at first. Only if that is right, addresses that depend on it are used.
 
-use std::ptr;
-
-use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple, PyType};
 
@@ -216,17 +213,15 @@ fn is_dict_known(object: &Bound<'_, PyDict>, kind: u8, count: usize) -> bool {
         return false;
     }
     match (dict.members(), dict.hashed_members(), dict.shared_members()) {
-        (Some(members), None, None) => are_members_known(object, members),
-        (None, Some(members), None) => are_members_known(object, members),
-        (None, None, Some(members)) => are_members_known(object, members),
+        (Some(members), None, None) => are_members_known(dict, members),
+        (None, Some(members), None) => are_members_known(dict, members),
+        (None, None, Some(members)) => are_members_known(dict, members),
         _ => false,
     }
 }
 
-fn are_members_known<'a, 'py>(
-    dict: &'a Bound<'py, PyDict>,
-    mut members: impl Walk<'a, 'py>,
-) -> bool {
+/// Are these the same members as those that Python finds?
+fn are_members_known<'a, 'py>(dict: Dict<'a, 'py>, mut members: impl Walk<'a, 'py>) -> bool {
     let mut others = 0;
     loop {
         let found = members.next();
@@ -234,12 +229,12 @@ fn are_members_known<'a, 'py>(
             members.go_on();
             continue;
         }
-        let right = next(dict, &mut others);
+        let right = dict.next(&mut others);
         match (found, right) {
             (Some(entry), Some((name, value))) => {
                 members.go_on();
-                let is_right = address(entry.name) == name.as_ptr() as usize
-                    && address(entry.value) == value.as_ptr() as usize
+                let is_right = address(entry.name) == name.address()
+                    && address(entry.value) == value.address()
                     && members.position() == others;
                 if !is_right {
                     return false;
@@ -248,26 +243,6 @@ fn are_members_known<'a, 'py>(
             (None, None) => return true,
             _ => return false,
         }
-    }
-}
-
-/// The next member as Python sees it. The position moves on to the one after it.
-#[inline(always)]
-pub(crate) fn next<'py>(
-    dict: &Bound<'py, PyDict>,
-    position: &mut usize,
-) -> Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-    let (mut name, mut value) = (ptr::null_mut(), ptr::null_mut());
-    let mut at = *position as ffi::Py_ssize_t;
-    // SAFETY: this is what Python has for it. It works with any position, and if there is a
-    // member, the dict has a reference to both of them.
-    unsafe {
-        if ffi::PyDict_Next(dict.as_ptr(), &mut at, &mut name, &mut value) == 0 {
-            return None;
-        }
-        *position = at as usize;
-        let py = dict.py();
-        Some((Bound::from_borrowed_ptr(py, name), Bound::from_borrowed_ptr(py, value)))
     }
 }
 

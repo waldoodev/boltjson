@@ -9,6 +9,8 @@ use boltjson::{FromJson, ToJson};
 use serde::{Deserialize, Serialize};
 
 mod numbers;
+// Everywhere else there is `perf` or something like it.
+#[cfg(windows)]
 mod prof;
 mod small;
 
@@ -103,6 +105,7 @@ fn race(job: &str, name: &str, bytes: usize, ms: f64, mut f: impl FnMut()) {
     // Without other memory, Windows takes larger blocks back each time. See common.h.
     let other = vec!["x".repeat(100_000); 320];
     black_box(&other);
+    #[cfg(windows)]
     if std::env::args().nth(1).is_some_and(|job| job.starts_with("prof_")) {
         return prof::run(ms, f);
     }

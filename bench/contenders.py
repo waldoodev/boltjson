@@ -15,6 +15,8 @@ ALL = ["boltjson", "orjson", "fastsimdjson", "ssrjson", "msgspec", "jiter", "yyj
 # pip install -r bench/requirements.txt is all it takes. On the PC of the author, some of them are in folders of their
 # own, because they need other versions of the same packages.
 FOLDERS = {"rapidjson": "py_more/python-rapidjson", "jiter": "py_stream"}
+# Not in ALL, only on demand: boltjson when it asks Python for everything instead of reading its objects from memory.
+SAFE = "boltjson-safe"
 
 
 def styled(who, style):
@@ -22,7 +24,8 @@ def styled(who, style):
     `both`. This is `None` if it cannot do that."""
     is_sorted, is_indented = style != "indented", style != "sorted"
     get(who)  # finds the module
-    name = {"msgspec": "msgspec.json"}.get(who, "boltjson" if (ROOT / "bench/out/py_kept" / who).is_dir() else who)
+    ours = who == SAFE or (ROOT / "bench/out/py_kept" / who).is_dir()
+    name = "msgspec.json" if who == "msgspec" else "boltjson" if ours else who
     module = importlib.import_module(name)
     if name in ("boltjson", "orjson", "fastsimdjson"):
         option = is_sorted * module.OPT_SORT_KEYS | is_indented * module.OPT_INDENT_2
@@ -53,6 +56,9 @@ def get(who):
         return module.decode, module.encode
     if who == "pysimdjson":
         return importlib.import_module("simdjson").loads, None
+    if who == SAFE:
+        os.environ["BOLTJSON_SAFE"] = "1"
+        who = "boltjson"
     kept = ROOT / "bench/out/py_kept" / who
     if who == "boltjson" or kept.is_dir():
         place = kept if kept.is_dir() else os.environ.get("BOLTJSON_PLACE") or ROOT / "bench/out/py"

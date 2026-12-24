@@ -59,6 +59,21 @@ With `OPT_SORT_KEYS`, with `OPT_INDENT_2`, and with both. A dash means that the 
 | github_events.json, both | **10.5** | 56.5 | - | 28.1 | 70.8 | 681.7 |
 <!-- /all styles -->
 
+### With the unsafe part switched off
+
+`dumps` gets much of its speed from [reading Python's objects right from memory](how-it-works.md#where-the-unsafe-code-is). With `BOLTJSON_SAFE=1` it doesn't do that, and writing takes this long, in µs. Reading is the same with and without it.
+
+<!-- safe -->
+| µs | boltjson | with `BOLTJSON_SAFE=1` | fastsimdjson | ssrjson | orjson |
+|---|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **71.3** | 146.8 | 164.9 | 100.6 | 174.8 |
+| citm_catalog.json, 1.7 MB | **194** | 329 | 271 | 250 | 329 |
+| github_events.json, 65 KB | **7.14** | 14.20 | 13.32 | 10.65 | 16.18 |
+| twitter.json without spaces, 467 KB | **71.5** | 146.5 | 167.0 | 104.6 | 179.3 |
+| canada.json, 2.3 MB | 1,134 | **1,122** | 3,097 | 1,881 | 1,812 |
+| embeddings, 2.0 MB | 1,060 | **1,007** | 2,925 | 2,052 | 3,801 |
+<!-- /safe -->
+
 ### What these numbers don't show
 
 Benchmarks like this one use the same file again and again, and boltjson remembers what documents look like. So I also measured what happens when that doesn't help as much:

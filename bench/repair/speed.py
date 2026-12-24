@@ -36,6 +36,7 @@ def damages(text, value):
 
 
 def run_node(texts):
+    OUT.mkdir(exist_ok=True)
     paths = [OUT / "repair_texts.json", OUT / "repair_results.json"]
     paths[0].write_text(json.dumps(texts), encoding="utf-8")
     folder = ROOT / "bench" / "rivals" / "jsonrepair"

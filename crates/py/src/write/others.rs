@@ -96,7 +96,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
             }
         }
         // Some of the others run Python code.
-        self.calls += 1;
+        self.known.calls += 1;
         match self.known.known_class(value) {
             Some(&Class { base: Some(base), .. }) if !self.has(PASSTHROUGH_SUBCLASS) => {
                 match base {
@@ -279,6 +279,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
 
     #[inline(never)]
     fn date_time(&mut self, time: &Bound<'py, PyDateTime>, mut at: usize) -> Option<usize> {
+        // Anybody can write a zone of their own.
+        self.known.calls += 1;
         let offset = self.known.offset(time);
         let offset = self.good(offset)?;
         let Ok(room) = self.out.window(&mut at);
@@ -474,6 +476,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         if let Some(name) = exactly::<PyString>(name) {
             return Some(Name::Str(name.clone()));
         }
+        // There are zones and errors in here as well.
+        self.known.calls += 1;
         let class = self.known.class_of(name);
         let Class { kind, base } = self.good(class)?;
         if let Some(Base::Str) = base {

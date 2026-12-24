@@ -3,7 +3,7 @@
 use std::ptr;
 
 use boltjson::__open::SMALL;
-use peek::shapes::{CLASSES, Home, Member, NONE, Shapes, TEXT, Turn};
+use peek::shapes::{Home, Member, NONE, Shapes, TEXT, Turn};
 use peek::{Direct, HAS_LOCK};
 use pyo3::PyTypeInfo;
 use pyo3::prelude::*;
@@ -65,6 +65,12 @@ fn remember(member: &mut Member, value: &Bound<'_, PyAny>, spaces: usize) {
 
 pub(super) struct Known {
     pub shapes: Shapes,
+    /// How often some Python code can have run. It can change everything that is being written.
+    ///
+    /// There are more reasons for that than one would think. For example, there is an error if a
+    /// number is too large for something, and that is a new object. This can be the moment when the
+    /// garbage collector starts, and it runs the code of all objects that it finds.
+    pub calls: u64,
     /// How many members have been learned in all this time, and how much has been written.
     learned: u64,
     written: u64,
@@ -111,7 +117,8 @@ impl Known {
     fn with(spaces: usize, zero: usize, direct: Option<Direct>) -> Self {
         let (shapes, classes, zones) = (Shapes::default(), Classes::new(), Zones::default());
         let rooms = Rooms::default();
-        Known { shapes, learned: 0, written: 0, classes, spaces, zero, direct, zones, rooms }
+        let (calls, learned, written) = (0, 0, 0);
+        Known { shapes, calls, learned, written, classes, spaces, zero, direct, zones, rooms }
     }
 
     /// The same for documents with lines. Their texts are other ones.
@@ -143,13 +150,8 @@ impl Known {
         let member = &mut self.shapes.members[here as usize];
         if member.watched > 0 && member.has_come_twice(value.as_ptr() as usize) {
             remember(member, value, self.spaces);
+            self.calls += 1;
         }
-    }
-
-    /// The place of the objects of a class. As some of their members are not written, it must
-    /// never be the place of a dict.
-    pub fn add_class(&mut self) -> u16 {
-        if self.shapes.has_room_for_places() { self.shapes.add_place() } else { CLASSES }
     }
 
     /// The order for the dicts that end with this member. If it is not known yet, now it will be.
@@ -241,6 +243,7 @@ impl Known {
         let (name, after) = (Some(name.clone().unbind()), home.after());
         let mut member = Member { text, name, after, place, len, watched, ..Member::NONE };
         remember(&mut member, value, self.spaces);
+        self.calls += 1;
         self.learned += 1;
         self.shapes.add(hash, home, member)
     }

@@ -17,6 +17,11 @@ use crate::memory::{collect, no_memory};
 use crate::write::Writer;
 use crate::write::steep::{Name, STEEP, Unfinished};
 
+/// If a dict does not have more members than this, it takes hardly any time to look if all of its
+/// names are still there.
+#[cfg(not(Py_GIL_DISABLED))]
+const FEW_NAMES: usize = 64;
+
 /// The text of a name that has been collected.
 fn text_of<'a>(name: &'a Bound<'_, PyAny>) -> PyResult<&'a str> {
     name.cast::<PyString>()?.to_str()
@@ -49,7 +54,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
             }
             #[cfg(not(Py_GIL_DISABLED))]
             if let Some(order) = self.direct_order(direct, dict, place) {
-                return self.direct_sorted(direct, dict, order, at);
+                return self.direct_sorted(direct, dict, place, order, at);
             }
         }
         self.usual_sorted(dict, place, at)
@@ -80,6 +85,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         place: u16,
     ) -> Option<u16> {
         let here = self.known.shapes.first(place)?;
+        #[cfg(not(Py_GIL_DISABLED))]
+        let calls = self.known.calls;
         let mut spot = Spot { place, position: 0, here, before: NONE, at: 0, depth: 0 };
         while !direct.names(dict, &mut self.known.shapes, &mut spot) {
             let (name, value) = direct.member(dict, &mut spot.position)?;
@@ -90,15 +97,27 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         let mut order = self.known.order_after(dict.py(), spot.before)?;
         if spot.position != dict.len() {
             // Some members have been deleted, so the others are not where they would be.
+            #[cfg(not(Py_GIL_DISABLED))]
+            if self.in_use.contains(&self.known.shapes.order_with_gaps(place)) {
+                return None;
+            }
+            if !self.known.shapes.has_room_for_orders() {
+                return None;
+            }
             let (mut position, mut positions) = (0, Vec::new());
             while direct.member(dict, &mut position).is_some() {
                 positions.push(u16::try_from(position - 1).ok()?);
             }
-            // Another thread can have changed the dict meanwhile.
-            if !HAS_LOCK && positions.len() != self.known.shapes.turns(order).len() {
+            // Somebody can have changed the dict meanwhile.
+            if positions.len() != self.known.shapes.turns(order).len() {
                 return None;
             }
             order = self.known.shapes.add_order_with_gaps(place, order, &positions);
+        }
+        // Without the global lock, somebody else has to look at the names again in any case.
+        #[cfg(not(Py_GIL_DISABLED))]
+        if self.known.calls != calls && !direct.has_names(dict, &self.known.shapes, order) {
+            return None;
         }
         self.known.shapes.set_last_order(place, order);
         Some(order)
@@ -110,10 +129,15 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         &mut self,
         direct: &Direct,
         dict: &Bound<'py, PyDict>,
+        place: u16,
         order: u16,
         at: usize,
     ) -> Option<usize> {
-        let (count, calls) = (dict.len(), self.calls);
+        let (count, mut calls) = (dict.len(), self.known.calls);
+        let has_gaps = self.known.shapes.order_with_gaps(place) == order;
+        if has_gaps {
+            self.in_use.push(order);
+        }
         self.depth += 1;
         let mut line = Line { position: 0, at, is_first: true, depth: self.depth };
         loop {
@@ -143,15 +167,22 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
                 }
             }
             line.position += 1;
-            if self.calls != calls {
-                return self.rest_of_sorted(dict, count, order, line);
+            if self.known.calls != calls {
+                if count > FEW_NAMES || !direct.has_names(dict, &self.known.shapes, order) {
+                    line.at = self.rest_of_sorted(dict, count, order, line)?;
+                    break;
+                }
+                calls = self.known.calls;
             }
+        }
+        if has_gaps {
+            self.in_use.pop();
         }
         self.depth -= 1;
         Some(self.close(*b"{}", false, line.at))
     }
 
-    /// Writes the rest after some Python code has run. It can have changed the dict.
+    /// Writes the other members after some Python code has run. It can have changed the dict.
     #[cfg(not(Py_GIL_DISABLED))]
     #[cold]
     #[inline(never)]
@@ -174,8 +205,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
             line.at = self.known_member(member, &name, &value, line.position == 0, line.at)?;
             line.position += 1;
         }
-        self.depth -= 1;
-        Some(self.close(*b"{}", false, line.at))
+        Some(line.at)
     }
 
     /// The value that comes with this name now.
@@ -198,7 +228,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         place: u16,
         mut at: usize,
     ) -> Option<usize> {
-        let (start, first_key, calls) = (self.held.len(), self.keys.len(), self.calls);
+        let (start, first_key, calls) = (self.held.len(), self.keys.len(), self.known.calls);
         let had_others = self.hold(dict)?;
         let count = self.held.len() - start;
         let is_steep = self.depth >= STEEP;
@@ -231,7 +261,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
                 None => (self.keys[first_key + i].1, NONE),
             };
             let (name, mut value) = self.held[start + position].clone();
-            if can_change && self.calls != calls {
+            if can_change && self.known.calls != calls {
                 if dict.len() != count {
                     return self.changed();
                 }

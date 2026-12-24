@@ -14,7 +14,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::memory::no_memory;
-use crate::write::numbers::{FEW, MANY, row_of};
+use crate::write::numbers::{FEW, MANY, Numbers, row_of};
 use crate::write::{LONG_RUN, OTHERS, Writer, after};
 
 /// Texts of up to so many bytes are copied without a look at how long they are.
@@ -387,15 +387,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         let most = MANY / row;
         self.numbers.prepare()?;
         let is_all = loop {
-            let numbers = &mut *self.numbers;
-            let found = direct.numbers::<N>(
-                items,
-                position + count,
-                row,
-                most,
-                #[inline(always)]
-                |number, is_whole| numbers.push(number, is_whole),
-            );
+            let Numbers { all, cuts } = &mut *self.numbers;
+            let found = direct.numbers::<N>(items, position + count, row, most, (all, cuts));
             if has_to_be_all && !found.is_all {
                 self.numbers.clear();
                 return None;

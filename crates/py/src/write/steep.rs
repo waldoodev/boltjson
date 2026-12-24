@@ -49,7 +49,10 @@ impl<'py> Unfinished<'py> {
     /// The attributes of an object that has a `CLASS`, or simply a dict.
     pub fn dict<const CLASS: bool>(dict: &Bound<'py, PyDict>) -> PyResult<Self> {
         let is_visible = |name: &_| !CLASS || !exactly(name).is_some_and(classes::is_hidden);
-        let members = peek::members(dict)?.filter(|(name, _)| is_visible(name));
+        // Python code can change the dict as soon as anything else happens, even if a name has to be
+        // looked at.
+        let members = collect(peek::members(dict)?)?.into_iter();
+        let members = members.filter(|(name, _)| is_visible(name));
         let members = collect(members.map(|(name, value)| (Name::Object(name), value)))?;
         Ok(Self::members(members))
     }

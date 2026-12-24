@@ -14,6 +14,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
 
 use crate::Stop;
+#[cfg(direct)]
+use crate::{direct::Halt, objects::Seen};
 
 /// So much room there is at least for the next text.
 #[cfg_attr(not(direct), allow(dead_code))]
@@ -143,7 +145,8 @@ impl Later {
 }
 
 /// These are called while there is a lock, all but the first one. So none of them must ever drop a
-/// value, not even if there is no memory for it.
+/// reference, not even if there is no memory. That is why the room for a value is there before there
+/// is a reference to it.
 #[cfg(direct)]
 impl Later {
     /// Makes sure that there is room for one more part. This has to be called before the lock is
@@ -157,16 +160,16 @@ impl Later {
     }
 
     #[inline(always)]
-    pub(crate) fn push(&mut self, value: Stop<'_>, place: u16) -> Result<(), NoMemory> {
+    pub(crate) fn push(&mut self, value: Halt<'_, '_>, place: u16) -> Result<(), NoMemory> {
         let value = match value {
-            Stop::Text(text) => Value::Text(text.unbind()),
-            Stop::Whole(number) => Value::Whole(number.unbind()),
-            Stop::Float(number) => Value::Float(number),
-            Stop::Dict(dict) => Value::Dict(dict.unbind()),
-            Stop::List(list) => Value::List(list.unbind()),
-            Stop::Tuple(tuple) => Value::Tuple(tuple.unbind()),
-            Stop::Other(value) => Value::Other(value.unbind()),
-            Stop::End | Stop::Full | Stop::Kind | Stop::Member => Value::Nothing,
+            Halt::Text(text) => Value::Text(text.owned().unbind()),
+            Halt::Whole(number) => Value::Whole(number.owned().unbind()),
+            Halt::Float(number) => Value::Float(number),
+            Halt::Dict(dict) => Value::Dict(dict.owned().unbind()),
+            Halt::List(list) => Value::List(list.owned().unbind()),
+            Halt::Tuple(tuple) => Value::Tuple(tuple.owned().unbind()),
+            Halt::Other(value) => Value::Other(value.owned().unbind()),
+            Halt::End | Halt::Full | Halt::Kind | Halt::Member => Value::Nothing,
         };
         self.parts.push(Waiting { name: None, value, place, end: self.end });
         self.prepare()
@@ -174,11 +177,11 @@ impl Later {
 
     pub(crate) fn push_member(
         &mut self,
-        name: Bound<'_, PyAny>,
-        value: Bound<'_, PyAny>,
+        name: Seen<'_, '_>,
+        value: Seen<'_, '_>,
         here: u16,
     ) -> Result<(), NoMemory> {
-        let (name, value) = (Some(name.unbind()), Value::Other(value.unbind()));
+        let (name, value) = (Some(name.owned().unbind()), Value::Other(value.owned().unbind()));
         self.parts.push(Waiting { name, value, place: here, end: self.end });
         self.prepare()
     }

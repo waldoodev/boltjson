@@ -78,22 +78,12 @@ impl Numbers {
         false
     }
 
-    /// Makes room for `MANY` numbers. With that, `push` never needs any memory for them.
+    /// Makes room for `MANY` numbers.
     #[cfg(Py_GIL_DISABLED)]
     pub fn prepare(&mut self) -> Option<()> {
         self.clear();
         self.all.try_reserve(MANY).ok()?;
         self.cuts.try_reserve(MANY).ok()
-    }
-
-    #[cfg(Py_GIL_DISABLED)]
-    #[inline(always)]
-    pub fn push(&mut self, number: f64, is_whole: bool) {
-        if is_whole {
-            self.cuts.resize(self.all.len(), 0);
-            self.cuts.push(2);
-        }
-        self.all.push(number);
     }
 
     /// Call this before they are written.
@@ -105,7 +95,8 @@ impl Numbers {
 }
 
 /// How long the rows are if the items of a list are written many at a time, or 1 if there are
-/// no rows. This one is the next item, and there are `left` more after it.
+/// no rows. This one is the next item, and there are `left` more after it. No row is longer than
+/// `LONGEST_ROW`.
 ///
 /// This is only faster if there are floats, but then there can be whole numbers as well.
 #[inline(always)]
@@ -114,10 +105,13 @@ pub(super) fn row_of(item: &Bound<'_, PyAny>, left: usize) -> Option<usize> {
         return (left + 1 >= FEW).then_some(1);
     }
     let (row, is_worth_it) = if let Some(list) = exactly::<PyList>(item) {
-        (list.len(), has_floats(list.len(), left, list.iter()))
+        // Without the global lock, it can be another one if somebody asks again.
+        let row = list.len();
+        (row, has_floats(row, left, list.iter()))
     } else {
         let tuple = exactly::<PyTuple>(item)?;
-        (tuple.len(), has_floats(tuple.len(), left, tuple.iter()))
+        let row = tuple.len();
+        (row, has_floats(row, left, tuple.iter()))
     };
     is_worth_it.then_some(row)
 }

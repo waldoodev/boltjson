@@ -68,7 +68,7 @@ def run(exe, job, who, ms):
 
 def main():
     global DATA
-    args, rounds, ms, only, jobs, save = sys.argv[1:], 5, 250, None, [], OUT / "last_race.json"
+    args, rounds, ms, only, jobs, save = sys.argv[1:], 5, 250, None, [], None
     also = None
     while args:
         a = args.pop(0)
@@ -114,7 +114,8 @@ def main():
         for who, why in failed.items():
             print(f"  {who:12}  - {why[:90]}")
         results[job] = [dict(who=w, bytes=s, best_ns=b, median_ns=m) for w, s, b, m in table]
-    save.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if save:
+        save.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
 main()

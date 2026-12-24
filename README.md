@@ -163,7 +163,7 @@ result = stream.close()      # the same as loads(the whole text)
 ## What safe means here
 
 - Reading, repairing and streaming have no `unsafe` code of mine, and the compiler enforces that. The libraries underneath do have some: PyO3 for talking to Python, fearless_simd for the vector instructions and simdutf8 for checking UTF-8.
-- Writing has one part with `unsafe` code: it reads Python's own dicts, lists, texts and numbers and the arrays of numpy right from memory, like Python itself does. It only reads, it checks at the start that this Python looks as expected, and it never sees text from outside. If you don't want that, set the environment variable `BOLTJSON_SAFE=1`. Then it asks Python for everything and is about half as fast.
+- Writing has one part with `unsafe` code: it reads Python's own dicts, lists, texts and numbers and the arrays of numpy right from memory, like Python itself does. It only reads, it checks at the start that this Python looks as expected, and it never sees text from outside. If you don't want that, set the environment variable `BOLTJSON_SAFE=1`. Then it asks Python for everything. Reading stays as fast as it is, and writing takes about twice as long for most documents. That's [still as fast as orjson, or faster](docs/benchmarks.md#with-the-unsafe-part-switched-off).
 - About 190 million random documents went through the reader, the writer, the repair and the stream on my PC without a crash or a wrong result, and the checks on GitHub go on with that.
 - If there is not enough memory, you get a `MemoryError`. Nesting is limited to 1,024 levels.
 

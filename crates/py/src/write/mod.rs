@@ -64,8 +64,9 @@ struct Writer<'r, 'py, S, O, const PRETTY: bool> {
     /// The members of all dicts that are just being sorted, and what they are sorted by.
     held: Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>,
     keys: Vec<(u64, usize)>,
-    /// How often Python code can have run.
-    calls: u64,
+    /// The orders of all dicts around this place that have gaps. Nobody must change them.
+    #[cfg(not(Py_GIL_DISABLED))]
+    in_use: Vec<u16>,
     /// What has been taken out of the dicts and lists around this place, but is not written yet.
     #[cfg(Py_GIL_DISABLED)]
     later: &'r mut Later,
@@ -336,6 +337,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         if self.options & STRICT_INTEGER != 0 {
             return self.error(TOO_LARGE);
         }
+        // There was an error already, because it does not fit into 64 bits with a sign.
+        self.known.calls += 1;
         if let Ok(number) = number.extract::<u64>() {
             return Some(self.plain(&number, at));
         }
@@ -476,6 +479,10 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
             count += self.numbers.all.len();
             at = self.collected::<N>(row, before, at);
         }
+        if next.is_some() {
+            // It could be a number that is too large, and then there was an error.
+            self.known.calls += 1;
+        }
         (at, next, count)
     }
 
@@ -527,7 +534,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         let mut members = self.good(members)?;
         let count = members.len();
         let Some(mut here) = self.known.shapes.first(place) else {
-            return self.others::<CLASS>(dict, members, (count, true), place, at);
+            return self.others::<CLASS>(dict, members, count, (count, true), place, at);
         };
         let mut before = NONE;
         for i in 0..count {
@@ -542,7 +549,7 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
                         self.known.shapes.were_known(place, false);
                         let rest = std::iter::once((name, value)).chain(members);
                         let left = (count - i, before == NONE);
-                        return self.others::<CLASS>(dict, rest, left, place, at);
+                        return self.others::<CLASS>(dict, rest, count, left, place, at);
                     }
                 }
             }
@@ -572,11 +579,11 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
                 }
             }
             at = self.value(&value, inside, at)?;
+            self.known.watch(here, &value);
             // Python code can have run meanwhile, and it can have changed the dict.
             if peek::has_changed(dict, count) {
                 return self.changed();
             }
-            self.known.watch(here, &value);
             (before, here) = (here, next);
         }
         self.known.shapes.were_known(place, true);
@@ -665,18 +672,18 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         Some(self.colon(at))
     }
 
-    /// Writes the rest of a dict without remembering anything. There are so many members `left`,
-    /// and nothing has been written so far if this `is_first`.
+    /// Writes the rest of a dict without remembering anything. It had so many members at first, and
+    /// there are so many `left`. Nothing has been written so far if this `is_first`.
     #[inline(never)]
     fn others<const CLASS: bool>(
         &mut self,
         dict: &Bound<'py, PyDict>,
         mut members: impl Iterator<Item = (Bound<'py, PyAny>, Bound<'py, PyAny>)>,
+        count: usize,
         (left, mut is_first): (usize, bool),
         place: u16,
         mut at: usize,
     ) -> Option<usize> {
-        let count = dict.len();
         let shared = self.known.shapes.shared(place);
         for _ in 0..left {
             if peek::has_changed(dict, count) {
@@ -725,7 +732,7 @@ impl Walk<'_, '_> {
         } else {
             known
         };
-        let (depth, waiting, calls) = (0, None, 0);
+        let (depth, waiting) = (0, None);
         let (held, keys) = (Vec::new(), Vec::new());
         let largest = if options & STRICT_INTEGER != 0 { LARGEST_WHOLE } else { u64::MAX };
         let direct = known.direct.map(|direct| direct.up_to(largest));
@@ -740,7 +747,8 @@ impl Walk<'_, '_> {
             waiting,
             held,
             keys,
-            calls,
+            #[cfg(not(Py_GIL_DISABLED))]
+            in_use: Vec::new(),
             #[cfg(Py_GIL_DISABLED)]
             later,
             direct: direct.as_ref(),

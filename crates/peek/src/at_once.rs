@@ -11,14 +11,12 @@ use boltjson::__open::{LARGEST_WHOLE, Simd};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use crate::direct::{Direct, SPACE, are_there, known_names, part, start_line};
+use crate::direct::{Direct, Halt, SPACE, are_there, known_names, part, start_line};
 use crate::later::{Later, NoMemory};
 use crate::lock::{Lock, Section};
 use crate::objects::{Dict, Entry, Items, List, Seen, Tuple, Walk};
 use crate::shapes::{NONE, Shapes, TEXT, Turn};
-use crate::{
-    Characters, DEEPEST_LINE, Found, Line, MOST_ITEMS, Once, Row, SMALL_TEXT, Spot, Stop, check,
-};
+use crate::{Characters, DEEPEST_LINE, Found, Line, MOST_ITEMS, Once, Row, SMALL_TEXT, Spot, Stop};
 
 /// The longest rows of numbers.
 const LONGEST_ROW: usize = 32;
@@ -52,7 +50,7 @@ fn take_member(
     if is_class && is_hidden(name) {
         return Ok(());
     }
-    later.push_member(name.owned(), value.owned(), here)
+    later.push_member(name, value, here)
 }
 
 /// The order of the names of a dict with so many members at this place, if there was one with just
@@ -156,17 +154,14 @@ impl Direct {
                 let members = dict.shared_members()?;
                 self.known_members::<_, PRETTY>(simd, members, shapes, room, &mut spot)
             };
-            if let Stop::End = stop {
-                mem::forget(stop);
+            if let Halt::End = stop {
                 shapes.were_known(place, true);
                 return match spot.before {
                     NONE => None,
                     _ => close::<PRETTY>(b'}', room, spot.at, depth),
                 };
             }
-            (is_dict, is_full) = (true, matches!(stop, Stop::Full));
-            // This is not the last reference to the value as long as the dict is locked.
-            drop(stop);
+            (is_dict, is_full) = (true, matches!(stop, Halt::Full));
         } else {
             let _lock;
             let items = if let Some(list) = value.as_list() {
@@ -183,13 +178,10 @@ impl Direct {
             let inside = (&mut *shapes, place);
             let stop =
                 self.some_items::<_, PRETTY>(simd, items, usize::MAX, room, &mut line, inside);
-            if let Stop::End = stop {
-                mem::forget(stop);
+            if let Halt::End = stop {
                 return close::<PRETTY>(b']', room, line.at, depth);
             }
-            (is_dict, is_full) = (false, matches!(stop, Stop::Full));
-            // The same with the list.
-            drop(stop);
+            (is_dict, is_full) = (false, matches!(stop, Halt::Full));
         }
         // If there was just no room for it, the next one can be written here again.
         if is_cut || !is_full {
@@ -225,18 +217,15 @@ impl Direct {
             let order = order_of(&members, count, place, shapes)?;
             self.ordered_members::<_, PRETTY>(simd, members, shapes, order, room, &mut line)
         };
-        if let Stop::End = stop {
-            mem::forget(stop);
+        if let Halt::End = stop {
             return match line.position {
                 0 => None,
                 _ => close::<PRETTY>(b'}', room, line.at, depth),
             };
         }
-        if is_cut || !matches!(stop, Stop::Full) {
+        if is_cut || !matches!(stop, Halt::Full) {
             shapes.set_small(place, true, false);
         }
-        // This is not the last reference to the value as long as the dict is locked.
-        drop(stop);
         None
     }
 
@@ -303,26 +292,24 @@ impl Direct {
         let seen = unsafe { Dict::new(dict) };
         let result = if let Some(members) = seen.members() {
             let stop = self.known_members::<_, PRETTY>(simd, members.clone(), shapes, room, spot);
-            if let Stop::End = stop {
-                mem::forget(stop);
+            if let Halt::End = stop {
                 return Once::Done;
             }
             self.rest_of_members::<_, PRETTY>(
                 simd, members, stop, is_class, shapes, room, spot, later,
             )
         } else {
-            self.other_kinds::<_, PRETTY>(simd, dict, seen, is_class, shapes, room, spot, later)
+            self.other_kinds::<_, PRETTY>(simd, seen, is_class, shapes, room, spot, later)
         };
         result.unwrap_or(Once::NoMemory)
     }
 
-    /// The same for a dict that is not of the usual kind. There has to be a `Lock` for it.
+    /// The same for a dict that is not of the usual kind.
     #[inline(never)]
-    fn other_kinds<'py, S: Simd, const PRETTY: bool>(
+    fn other_kinds<S: Simd, const PRETTY: bool>(
         &self,
         simd: S,
-        dict: &Bound<'py, PyDict>,
-        seen: Dict<'_, 'py>,
+        seen: Dict<'_, '_>,
         is_class: bool,
         shapes: &mut Shapes,
         room: &mut [u8],
@@ -340,7 +327,7 @@ impl Direct {
                 simd, members, stop, is_class, shapes, room, spot, later,
             )
         } else {
-            all_as_they_are(dict, is_class, later)
+            all_as_they_are(seen, is_class, later)
         }
     }
 
@@ -350,7 +337,7 @@ impl Direct {
         &self,
         simd: S,
         members: impl Walk<'a, 'py> + Clone,
-        mut stop: Stop<'py>,
+        mut stop: Halt<'a, 'py>,
         is_class: bool,
         shapes: &mut Shapes,
         room: &mut [u8],
@@ -360,12 +347,12 @@ impl Direct {
         let start = later.mark();
         loop {
             match stop {
-                Stop::End => return Ok(Once::Done),
-                Stop::Full if later.mark() != start => {}
-                Stop::Full if spot.before == NONE => return Ok(Once::Full),
+                Halt::End => return Ok(Once::Done),
+                Halt::Full if later.mark() != start => {}
+                Halt::Full if spot.before == NONE => return Ok(Once::Full),
                 // From here on, the text goes to `later` as well. There is always more room.
-                Stop::Full => later.push(Stop::Full, 0)?,
-                Stop::Kind | Stop::Member => {
+                Halt::Full => later.push(Halt::Full, 0)?,
+                Halt::Kind | Halt::Member => {
                     let mut left = members.clone();
                     left.go_to(spot.position);
                     if is_class && left.next().and_then(|entry| entry.name).is_some_and(is_hidden) {
@@ -381,7 +368,7 @@ impl Direct {
                     }
                 }
                 value => {
-                    let is_dict = matches!(value, Stop::Dict(_));
+                    let is_dict = matches!(value, Halt::Dict(_));
                     let member = &shapes.members[spot.here as usize];
                     let (place, next) = (member.place, member.next);
                     later.push(value, place)?;
@@ -451,11 +438,8 @@ impl Direct {
             self.ordered_members::<_, PRETTY>(simd, members, shapes, order, room, line)
         };
         match stop {
-            Stop::End => {
-                mem::forget(stop);
-                Ok(Some(Once::Done))
-            }
-            Stop::Full if line.position == 0 => Ok(Some(Once::Full)),
+            Halt::End => Ok(Some(Once::Done)),
+            Halt::Full if line.position == 0 => Ok(Some(Once::Full)),
             _ => self.rest_in_order::<_, PRETTY>(simd, members, stop, shapes, order, line, later),
         }
     }
@@ -466,7 +450,7 @@ impl Direct {
         &self,
         simd: S,
         members: impl Walk<'a, 'py> + Clone,
-        mut stop: Stop<'py>,
+        mut stop: Halt<'a, 'py>,
         shapes: &mut Shapes,
         order: u16,
         line: &mut Line,
@@ -475,23 +459,23 @@ impl Direct {
         let start = later.mark();
         loop {
             match stop {
-                Stop::End => return Ok(Some(Once::Done)),
+                Halt::End => return Ok(Some(Once::Done)),
                 // From the first stop on, the text goes to `later` as well.
-                Stop::Full if later.mark() != start => {}
-                Stop::Full => later.push(Stop::Full, 0)?,
+                Halt::Full if later.mark() != start => {}
+                Halt::Full => later.push(Halt::Full, 0)?,
                 // All names have been there just now, and nobody else can change that.
-                Stop::Kind => return Ok(None),
+                Halt::Kind => return Ok(None),
                 value => {
                     let Some(&Turn { position, member: here }) =
                         shapes.turns(order).get(line.position)
                     else {
                         return Ok(None);
                     };
-                    if let Stop::Member = value {
+                    if let Halt::Member = value {
                         let Some(entry) = members.at(position as usize) else { return Ok(None) };
                         take_member(entry, here, false, later)?;
                     } else {
-                        let is_dict = matches!(value, Stop::Dict(_));
+                        let is_dict = matches!(value, Halt::Dict(_));
                         let place = shapes.members[here as usize].place;
                         later.push(value, place)?;
                         // If the last one was small, the next one is not left for later.
@@ -534,7 +518,7 @@ impl Direct {
         } else if let Some(members) = seen.hashed_members() {
             self.all_strangers::<_, PRETTY>(simd, members, is_class, inside, room, line, later)
         } else {
-            all_as_they_are(dict, is_class, later)
+            all_as_they_are(seen, is_class, later)
         };
         result.unwrap_or(Once::NoMemory)
     }
@@ -563,11 +547,11 @@ impl Direct {
                 later.fill(mem::replace(&mut line.at, at));
             }
             match stop {
-                Stop::End => return Ok(Once::Done),
-                Stop::Full if is_there => {}
-                Stop::Full if line.is_first => return Ok(Once::Full),
-                Stop::Full => later.push(Stop::Full, 0)?,
-                Stop::Kind | Stop::Member => {
+                Halt::End => return Ok(Once::Done),
+                Halt::Full if is_there => {}
+                Halt::Full if line.is_first => return Ok(Once::Full),
+                Halt::Full => later.push(Halt::Full, 0)?,
+                Halt::Kind | Halt::Member => {
                     // Its name is not a simple one, or it is hidden, and then there is nothing.
                     let mut left = members.clone();
                     left.go_to(line.position);
@@ -612,37 +596,38 @@ impl Direct {
         let look = if is_short && !starts_with_numbers(items) { usize::MAX } else { look };
         let inside = (&mut *shapes, place);
         let stop = self.some_items::<_, PRETTY>(simd, items, look, room, line, inside);
-        match stop {
-            Stop::End => Ok(stop),
-            Stop::Full if !is_short || line.position == 0 => Ok(stop),
-            Stop::Float(_) | Stop::List(_) | Stop::Tuple(_) if line.position >= look => Ok(stop),
+        let stop = match stop {
+            Halt::End => stop,
+            Halt::Full if !is_short || line.position == 0 => stop,
+            Halt::Float(_) | Halt::List(_) | Halt::Tuple(_) if line.position >= look => stop,
             _ => {
                 let (how, inside) = ((look, is_short), (shapes, place));
-                self.rest_of_items::<_, PRETTY>(simd, items, stop, how, inside, line, later)
+                self.rest_of_items::<_, PRETTY>(simd, items, stop, how, inside, line, later)?
             }
-        }
+        };
+        Ok(stop.owned())
     }
 
     #[inline(never)]
-    fn rest_of_items<'py, S: Simd, const PRETTY: bool>(
+    fn rest_of_items<'a, 'py, S: Simd, const PRETTY: bool>(
         &self,
         simd: S,
-        items: Items<'_, 'py>,
-        mut stop: Stop<'py>,
+        items: Items<'a, 'py>,
+        mut stop: Halt<'a, 'py>,
         (look, is_short): (usize, bool),
         (shapes, place): (&mut Shapes, u16),
         line: &mut Line,
         later: &mut Later,
-    ) -> Result<Stop<'py>, NoMemory> {
+    ) -> Result<Halt<'a, 'py>, NoMemory> {
         let start = later.mark();
         let mut left = MOST_ITEMS;
         while is_short || left > 0 {
             match stop {
-                Stop::Full if is_short && later.mark() != start => {}
+                Halt::Full if is_short && later.mark() != start => {}
                 // From here on, the text goes to `later` as well. There is always more room.
-                Stop::Full if is_short => later.push(Stop::Full, 0)?,
-                Stop::End | Stop::Full | Stop::Kind | Stop::Member => break,
-                Stop::Float(_) | Stop::List(_) | Stop::Tuple(_) if line.position >= look => break,
+                Halt::Full if is_short => later.push(Halt::Full, 0)?,
+                Halt::End | Halt::Full | Halt::Kind | Halt::Member => break,
+                Halt::Float(_) | Halt::List(_) | Halt::Tuple(_) if line.position >= look => break,
                 value => {
                     later.push(value, 0)?;
                     line.position += 1;
@@ -662,8 +647,8 @@ impl Direct {
     /// else `N` of them, because then the items are lists or tuples themselves. If that is 0, they
     /// have `row` numbers. This stops at any other item, and after so many of them.
     ///
-    /// `add` gets each number, and whether it is a whole one. It must not do anything else than to
-    /// put it somewhere.
+    /// All of them go to the first list. If there are whole numbers, the second one gets a 2 for
+    /// each of them, and a 0 for each float before the last of them.
     #[inline(always)]
     pub fn numbers<const N: usize>(
         &self,
@@ -671,8 +656,15 @@ impl Direct {
         position: usize,
         row: usize,
         most: usize,
-        mut add: impl FnMut(f64, bool),
+        (all, cuts): (&mut Vec<f64>, &mut Vec<u8>),
     ) -> Found {
+        let mut add = |number, is_whole| {
+            if is_whole {
+                cuts.resize(all.len(), 0);
+                cuts.push(2);
+            }
+            all.push(number);
+        };
         let mut section = Section::new();
         let _lock = Lock::of_row(items, &mut section);
         // SAFETY: the same as in `dict_at_once`.
@@ -764,19 +756,17 @@ fn numbers_of(value: Seen<'_, '_>, numbers: &mut [(f64, bool)]) -> bool {
         })
 }
 
-/// Lets Python say what is in a dict that is of no known kind. There has to be a `Lock` for it.
+/// Lets Python say what is in a dict that is of no known kind.
 #[cold]
 #[inline(never)]
 fn all_as_they_are(
-    dict: &Bound<'_, PyDict>,
+    dict: Dict<'_, '_>,
     is_class: bool,
     later: &mut Later,
 ) -> Result<Once, NoMemory> {
     let mut position = 0;
-    // These can be dropped again right away, because the dict still has both of them.
-    while let Some((name, value)) = check::next(dict, &mut position) {
-        // SAFETY: this only looks at the characters of a name, and those never change.
-        if !is_class || !is_hidden(unsafe { Seen::new(&name) }) {
+    while let Some((name, value)) = dict.next(&mut position) {
+        if !is_class || !is_hidden(name) {
             later.push_member(name, value, NONE)?;
         }
     }

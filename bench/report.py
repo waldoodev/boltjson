@@ -180,6 +180,17 @@ def free_table(job):
     return table(["µs", *shown], rows)
 
 
+def safe_table():
+    """What it costs when `dumps` does not read Python's objects right from memory."""
+    found = results("python_safe")
+    shown = [OURS, "boltjson-safe", "fastsimdjson", "ssrjson", "orjson"]
+    rows = []
+    for file, name in FILES.items():
+        row = times(found[f"dumps {file}"])
+        rows.append((name, [row[who] for who in shown]))
+    return table(["µs", OURS, "with `BOLTJSON_SAFE=1`", *shown[2:]], rows)
+
+
 def everybody(job):
     found = times(results(f"python_{job}")[f"{job} twitter"])
     return sorted(found, key=found.get)
@@ -317,6 +328,7 @@ def tables():
         "all dumps": lambda: python_table("dumps", everybody("dumps")),
         "styles": lambda: styles_table("twitter"),
         "all styles": lambda: styles_table("twitter", "citm_catalog", "github_events"),
+        "safe": safe_table,
         "types": types_table,
         "tiny loads": lambda: tiny_table("loads"),
         "tiny dumps": lambda: tiny_table("dumps"),

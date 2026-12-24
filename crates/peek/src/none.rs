@@ -231,7 +231,7 @@ impl Direct {
         position: usize,
         row: usize,
         most: usize,
-        add: impl FnMut(f64, bool),
+        (all, cuts): (&mut Vec<f64>, &mut Vec<u8>),
     ) -> Found {
         match *self {}
     }

@@ -218,6 +218,9 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
                     let found = self.known.find(&name, &value, place, spot.before);
                     // This one again, now that it is known what to do with it.
                     spot.position = i;
+                    if dict.len() != count {
+                        return self.changed();
+                    }
                     let Some(found) = found else {
                         self.known.shapes.were_known(place, false);
                         let Spot { position, before, at, depth, .. } = spot;

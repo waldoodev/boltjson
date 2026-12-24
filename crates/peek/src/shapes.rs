@@ -20,11 +20,13 @@ pub const NONE: u16 = 0;
 /// The place of the document itself.
 pub const ROOT: u16 = 0;
 /// The place of the objects of all classes that did not get their own.
-pub const CLASSES: u16 = 1;
+const CLASSES: u16 = 1;
+/// The place of all other values that did not get their own. What is inside of them is there as well.
+const OTHERS: u16 = 2;
 
 /// How many members are remembered at most.
 const MOST: usize = 4096;
-/// So many places can there be before there are no new ones for classes.
+/// There are no new places after so many. Then those that are already there have to do.
 const MOST_PLACES: usize = 1 << 15;
 /// The table is at most half full, so that most names are found at once.
 const SLOTS: usize = 2 * MOST;
@@ -232,8 +234,9 @@ impl Default for Shapes {
     fn default() -> Self {
         // This way it is never on the stack.
         let table = vec![NONE; SLOTS].try_into().expect("it has the right size");
-        let (members, places) = (vec![Member::NONE], vec![Place::default(); 2]);
-        let (orders, inside) = (vec![Box::default()], HashMap::new());
+        let mut places = vec![Place::default(); 3];
+        places[OTHERS as usize].shared = OTHERS;
+        let (members, orders, inside) = (vec![Member::NONE], vec![Box::default()], HashMap::new());
         Shapes {
             members,
             orders,
@@ -319,15 +322,12 @@ impl Shapes {
     /// lock of a dict.
     #[cfg(Py_GIL_DISABLED)]
     #[inline(never)]
-    pub fn rename_now_and_drop_later(&mut self, here: u16, name: Bound<'_, PyString>) {
-        let known = &mut self.members[here as usize].name;
+    pub fn rename_now_and_drop_later(&mut self, here: u16, name: impl FnOnce() -> Py<PyString>) {
         // If there is no memory, the old one is as good as the new one.
-        let other = match self.old_names.try_reserve(1) {
-            Ok(()) => known.replace(name.unbind()),
-            // The dict still has this one.
-            Err(_) => return,
-        };
-        self.old_names.extend(other);
+        if self.old_names.try_reserve(1).is_ok() {
+            let old = self.members[here as usize].name.replace(name());
+            self.old_names.extend(old);
+        }
     }
 
     /// Has to be called after each document.
@@ -361,12 +361,21 @@ impl Shapes {
         self.places[place as usize].order = order;
     }
 
+    /// The order for dicts with gaps that this place has right now, or 0 if there is none.
+    #[inline(always)]
+    pub fn order_with_gaps(&self, place: u16) -> u16 {
+        self.places[place as usize].own
+    }
+
     /// Adds an order for a dict at this place that has gaps, because some members have been deleted.
-    /// Without the gaps, it would be `order`. These are the positions of all members that are left.
-    /// The one that the place has had before is gone after this.
+    /// Without the gaps, it would be `order`. These are the positions of all members that are left,
+    /// and there have to be just as many of them.
+    ///
+    /// The one that the place has had before is gone after this. So nobody must be in the middle of
+    /// it: a dict can be at the same place as another one that is around it.
     pub fn add_order_with_gaps(&mut self, place: u16, order: u16, positions: &[u16]) -> u16 {
-        let without = |turn: &Turn| Turn { position: positions[turn.position as usize], ..*turn };
-        let turns = self.turns(order).iter().map(without).collect::<Box<_>>();
+        let with_gaps = |turn: &Turn| Turn { position: positions[turn.position as usize], ..*turn };
+        let turns = self.turns(order).iter().map(with_gaps).collect::<Box<_>>();
         self.turns += turns.len();
         let own = self.places[place as usize].own;
         if own != 0 {
@@ -453,14 +462,24 @@ impl Shapes {
         self.places[place as usize].shared
     }
 
-    pub fn add_place(&mut self) -> u16 {
-        self.places.push(Place::default());
-        // There are far less than 2^16: at most two for each member, and those for classes.
-        (self.places.len() - 1) as u16
+    /// A new place, or the one for all others if there is no room any more.
+    fn add_place(&mut self) -> u16 {
+        self.new_place().unwrap_or(OTHERS)
     }
 
-    /// Is there still room for more places? If not, there are none for classes.
-    pub fn has_room_for_places(&self) -> bool {
+    /// A new place for the objects of a class. As some of their attributes are not written, it must
+    /// never be the place of a dict.
+    pub fn add_class(&mut self) -> u16 {
+        self.new_place().unwrap_or(CLASSES)
+    }
+
+    fn new_place(&mut self) -> Option<u16> {
+        let place = self.has_room_for_places().then_some(self.places.len() as u16)?;
+        self.places.push(Place::default());
+        Some(place)
+    }
+
+    fn has_room_for_places(&self) -> bool {
         self.places.len() < MOST_PLACES
     }
 

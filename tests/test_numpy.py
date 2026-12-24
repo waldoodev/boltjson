@@ -132,6 +132,17 @@ def test_kinds_of_arrays(letter):
             assert boltjson.dumps(way, option=NUMPY) == text
 
 
+@pytest.mark.parametrize("letter", [*DIRECT, "e", "M8[s]"])
+def test_empty_arrays_at_odd_addresses(letter):
+    """For numpy, an array without any items is aligned wherever it is."""
+    for shape in [(0,), (3, 0), (0, 3), (0,) * 9, (3, 0) * 5]:
+        numbers = np.ndarray(shape, letter, bytearray(20), offset=1)
+        assert numbers.flags.aligned
+        written = json.dumps(numbers.tolist(), separators=(",", ":")).encode()
+        assert boltjson.dumps(numbers, option=NUMPY) == written
+        assert boltjson.dumps([numbers, 1], option=NUMPY) == b"[%b,1]" % written
+
+
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_arrays_that_change():
     """An array can become another one at any time: other numbers, another shape, another type."""

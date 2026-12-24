@@ -254,7 +254,9 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         let is_native: bool = dtype.getattr(intern!(py, "isnative"))?.extract()?;
         let flags = array.getattr(intern!(py, "flags"))?;
         let is_aligned: bool = flags.getattr(intern!(py, "aligned"))?.extract()?;
-        if !is_native || !is_aligned {
+        // For numpy, an array without any items is aligned wherever it is. PyO3 looks at the address.
+        let is_empty = array.getattr(intern!(py, "size"))?.extract::<usize>()? == 0;
+        if !is_native || !is_aligned || is_empty {
             // The bytes are in the order of another kind of processor, or the numbers are at odd
             // addresses. A copy has neither.
             let order = dtype.call_method1(intern!(py, "newbyteorder"), ("=",))?;

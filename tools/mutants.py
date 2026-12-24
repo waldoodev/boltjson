@@ -5,7 +5,7 @@ WORD is a part of a file name or of what is wrong. This works on copies in bench
 on the real files. If it says NOT NOTICED, a test is missing.
 
 Python without the global lock has its own way to write, so it has its own list of mistakes. That is the
-one for `--python 3.15t` or 3.14t, from tools/get_pythons.py.
+one for `--python 3.15t` or 3.14t, from tools/get_pythons.py. There is also a short one for 3.10 and 3.11.
 """
 import argparse
 import os
@@ -127,7 +127,21 @@ MISTAKES = [
     (PY + "known.rs", "names are sorted by length",
      "turns.sort_unstable_by(|(a, _), (b, _)| a.as_bytes().cmp(b.as_bytes()));",
      "turns.sort_unstable_by(|(a, _), (b, _)| a.as_bytes().len().cmp(&b.as_bytes().len()));"),
-    (PY + "others.rs", "nobody knows that other code has run", "        self.calls += 1;\n", ""),
+    (PY + "others.rs", "nobody knows that other code has run",
+     "        // Some of the others run Python code.\n        self.known.calls += 1;\n", ""),
+    (PY + "others.rs", "zones have no code of their own",
+     "        // Anybody can write a zone of their own.\n        self.known.calls += 1;\n", ""),
+    (PY + "mod.rs", "no other code runs for a large number",
+     "        // There was an error already, because it does not fit into 64 bits with a sign.\n        self.known.calls += 1;\n", ""),
+    (PY + "sorted.rs", "the order of a dict can change while it is in use",
+     """            if self.in_use.contains(&self.known.shapes.order_with_gaps(place)) {
+                return None;
+            }
+""", ""),
+    (PY + "sorted.rs", "nobody says which orders are in use", "            self.in_use.push(order);\n", ""),
+    (PEEK + "shapes.rs", "there are more places than numbers for them", "self.places.len() < MOST_PLACES", "true"),
+    (PEEK + "shapes.rs", "the last places are shared with objects", "self.new_place().unwrap_or(OTHERS)", "self.new_place().unwrap_or(CLASSES)"),
+    (LOADS + "lib.rs", "each interpreter can use it", "    #[pymodule]\n    mod only_one_interpreter {}\n", ""),
     (PY + "others.rs", "enums that are texts are not written as texts",
      "        // What an object is comes before all that its class says.\n        if let Some(base) = base\n",
      "        if let (Some(base), None) = (base, kind)\n"),
@@ -148,7 +162,9 @@ MISTAKES = [
     (PY + "arrays.rs", "the first part comes again and again", "arrays.copy(array, start + first, items)", "arrays.copy(array, start, items)"),
     (PY + "arrays.rs", "arrays can be as deep as they want",
      "        if self.depth == DEEPEST {\n            return self.error(\"Recursion limit reached\");\n        }\n", ""),
-    (PY + "arrays.rs", "numbers can lie anywhere", "if !is_native || !is_aligned {", "if !is_native {"),
+    (PY + "arrays.rs", "numbers can lie anywhere", "if !is_native || !is_aligned || is_empty {", "if !is_native || is_empty {"),
+    (PY + "arrays.rs", "there can be nothing at an odd address",
+     "if !is_native || !is_aligned || is_empty {", "if !is_native || !is_aligned || is_empty && false {"),
     (LOADS + "read.rs", "half a character is only wrong at the end of a text",
      "Some(first) if first < 0xDC00 && all.peek().is_none() =>", "Some(first) if first < 0xDC00 =>"),
     (LOADS + "read.rs", "a text that ends in the middle of a character has one more",
@@ -239,11 +255,15 @@ FREE = [
      "if turns.len() == count && are_there(members.clone(), turns, &shapes.members) {", "if turns.len() == count {"),
     (PEEK + "at_once.rs", "sorted dicts can have more members than the last one",
      "if turns.len() == count && are_there(", "if are_there("),
-    (PEEK + "at_once.rs", "a value is never given back",
-     """            // This is not the last reference to the value as long as the dict is locked.
-            drop(stop);
-        } else {
-""", "            mem::forget(stop);\n        } else {\n"),
+    (PEEK + "at_once.rs", "a reference is dropped while there is a lock",
+     "            (is_dict, is_full) = (true, matches!(stop, Halt::Full));\n",
+     "            (is_dict, is_full) = (true, matches!(stop, Halt::Full));\n            drop(stop.owned());\n"),
+    (PEEK + "at_once.rs", "a reference is dropped while a sorted dict is locked",
+     "        if is_cut || !matches!(stop, Halt::Full) {\n            shapes.set_small(place, true, false);\n        }\n        None\n",
+     "        shapes.set_small(place, true, false);\n        drop(stop.owned());\n        None\n"),
+    (PY + "numbers.rs", "the length of a row is read twice",
+     "        let row = list.len();\n        (row, has_floats(row, left, list.iter()))\n",
+     "        (list.len(), has_floats(list.len(), left, list.iter()))\n"),
     (PEEK + "at_once.rs", "a value that is left for later does not count",
      "                    (spot.before, spot.here) = (spot.here, next);\n", "                    spot.here = next;\n"),
     (PY + "at_once.rs", "the text goes on at its old place",
@@ -252,7 +272,7 @@ FREE = [
      "let is_first = before == NONE && shared.is_none();", "let is_first = before == NONE;"),
     (PY + "at_once.rs", "values are kept after an error", "        self.later.finish();\n", ""),
     (PEEK + "at_once.rs", "a short list is read in pieces if there is no room left",
-     "            Stop::Full if !is_short || line.position == 0 => Ok(stop),\n", "            Stop::Full => Ok(stop),\n"),
+     "            Halt::Full if !is_short || line.position == 0 => stop,\n", "            Halt::Full => stop,\n"),
     (PEEK + "at_once.rs", "many numbers can start anywhere in a short list",
      "let look = if is_short && !starts_with_numbers(items) { usize::MAX } else { look };", "let _ = starts_with_numbers(items);"),
     (PY + "at_once.rs", "the first number of a short list is from another moment",
@@ -262,7 +282,19 @@ FREE = [
     (PY + "mod.rs", "deep lists are read piece by piece",
      "if self.depth >= STEEP || self.direct.is_none() {", "if self.direct.is_none() {"),
     (PY + "sorted.rs", "nobody can change a dict in between",
-     "if !HAS_LOCK && positions.len() != self.known", "if false && positions.len() != self.known"),
+     "if positions.len() != self.known", "if false && positions.len() != self.known"),
+]
+
+# For 3.10 and 3.11. There, the garbage collector can start with any new object, even if that is only an error that nobody
+# gets to see. And then it runs the code of others.
+OLD = [
+    (PY + "known.rs", "nothing can happen while something is learned",
+     "        self.calls += 1;\n        self.learned += 1;\n", "        self.learned += 1;\n"),
+    (PY + "sorted.rs", "all names are still there after they have been learned",
+     """        if self.known.calls != calls && !direct.has_names(dict, &self.known.shapes, order) {
+            return None;
+        }
+""", "        let _ = calls;\n"),
 ]
 lock = threading.Lock()
 
@@ -327,7 +359,7 @@ def test_with(copy, target, python, in_rust):
 
 
 def work(number, left, unnoticed, version):
-    copy, target = COPIES / str(number), ROOT / f"target/mutants{version}{number}"
+    copy, target = COPIES / f"{version}_{number}", ROOT / f"target/mutants{version}{number}"
     python = ROOT / "bench/tools/python" / version / "tools/python.exe" if version else sys.executable
     while True:
         try:
@@ -355,7 +387,7 @@ def main():
     parser.add_argument("--python", default="")
     args = parser.parse_args()
     left, unnoticed = queue.Queue(), []
-    for file, wrong, old, new in FREE if args.python else MISTAKES:
+    for file, wrong, old, new in FREE if args.python.endswith("t") else OLD if args.python in ("3.10", "3.11") else MISTAKES:
         count = (ROOT / file).read_text(encoding="utf-8").count(old)
         assert count == 1, f"{file} has changed, so this one has to change as well: {wrong} ({count})"
         if not args.words or any(word in f"{file}: {wrong}" for word in args.words):

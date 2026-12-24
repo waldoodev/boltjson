@@ -19,6 +19,8 @@ run bench/py_race.py $(each dumps "$files") --rounds 7 --save bench/results/pyth
 some="twitter citm_catalog github_events"
 run bench/py_race.py $(each dumps_sorted "$some") $(each dumps_indented "$some") $(each dumps_both "$some") \
   --rounds 7 --save bench/results/python_styles.json
+run bench/py_race.py $(each dumps "$files") --only boltjson,boltjson-safe,fastsimdjson,ssrjson,orjson \
+  --rounds 7 --save bench/results/python_safe.json
 run bench/py_types.py --rounds 7 --save bench/results/python_types.json
 run bench/py_small.py --rounds 7 --save bench/results/python_small.json
 run bench/stream/compare.py --save bench/results/stream.json

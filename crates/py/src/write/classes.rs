@@ -296,7 +296,7 @@ impl Known {
         let has_slots =
             class.getattr(intern!(py, "__dict__"))?.contains(intern!(py, "__slots__"))?;
         if !has_slots && value.getattr_opt(intern!(py, "__dict__"))?.is_some() {
-            return Ok(Kind::Dataclass(self.add_class()));
+            return Ok(Kind::Dataclass(self.shapes.add_class()));
         }
         let mut names = Vec::new();
         for (name, field) in peek::members(fields)? {
