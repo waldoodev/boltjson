@@ -2,8 +2,8 @@
 
 Usage: python bench/report.py            (or --check: only says if something is out of date)
 
-All numbers come from bench/results, which race.py and py_race.py write with --save. A table goes
-between `<!-- NAME -->` and `<!-- /NAME -->`.
+All numbers come from bench/results, which race.py and py_race.py write with --save, and from_log.py from the logs of
+other computers. A table goes between `<!-- NAME -->` and `<!-- /NAME -->`.
 """
 import json
 import re
@@ -160,13 +160,32 @@ FILES = {"twitter": "twitter.json, 632 KB", "citm_catalog": "citm_catalog.json, 
          "canada": "canada.json, 2.3 MB", "vectors": "embeddings, 2.0 MB"}
 
 
-def python_table(job, shown):
-    all_rows = results(f"python_{job}")
+def python_table(job, shown, all_rows=None):
+    all_rows = all_rows or results(f"python_{job}")
     rows = []
     for file, name in FILES.items():
         found = times(all_rows[f"{job} {file}"])
         rows.append((name, [found.get(who) for who in shown]))
     return table(["µs", *shown], rows)
+
+
+# What the processors in computers.json are called here.
+COMPUTERS = {"AMD EPYC 9V74 80-Core Processor": "AMD EPYC 9V74, Linux", "Neoverse-N2": "ARM Neoverse N2, Linux",
+             "Apple M2 Pro (Virtual)": "Apple M2 Pro, macOS"}
+
+
+def computers_table():
+    """One document on all of them."""
+    found, rows = results("computers"), []
+    for job, what in ("loads", "reading"), ("dumps", "writing"):
+        for processor, name in COMPUTERS.items():
+            row = times(found[processor]["tables"][f"{job} twitter"])
+            rows.append((f"{what}, {name}", [row.get(who) for who in FEW]))
+    return table(["µs", *FEW], rows)
+
+
+def computer_table(job, processor):
+    return python_table(job, FEW, results("computers")[processor]["tables"])
 
 
 def free_table(job):
@@ -326,6 +345,9 @@ def tables():
         "dumps": lambda: python_table("dumps", FEW),
         "all loads": lambda: python_table("loads", everybody("loads")),
         "all dumps": lambda: python_table("dumps", everybody("dumps")),
+        "computers": computers_table,
+        **{f"{name} {job}": lambda job=job, processor=processor: computer_table(job, processor)
+           for name, processor in zip(("AMD", "ARM", "Apple"), COMPUTERS) for job in ("loads", "dumps")},
         "styles": lambda: styles_table("twitter"),
         "all styles": lambda: styles_table("twitter", "citm_catalog", "github_events"),
         "safe": safe_table,

@@ -5,7 +5,7 @@ use std::hint::cold_path;
 use fearless_simd::prelude::*;
 use fearless_simd::{i8x32, mask8x32, u8x16, u8x32, u64x2};
 
-use crate::simd::Simd;
+use crate::simd::{Simd, bits};
 use crate::write::escapes::{put_block, put_few, put_long};
 use crate::write::open::Room;
 use crate::write::rows::Work;
@@ -66,7 +66,7 @@ impl<S: Simd> Watch<S> {
 /// Marks the characters that need an escape.
 #[inline(always)]
 pub(super) fn marks<S: Simd>(simd: S, bytes: u8x32<S>) -> u64 {
-    (turn(simd, bytes).simd_lt(LOWEST + 1) | bytes.simd_eq(b'\\')).to_bitmask() as u32 as u64
+    bits(turn(simd, bytes).simd_lt(LOWEST + 1) | bytes.simd_eq(b'\\')) as u64
 }
 
 /// Writes the text of a string, with escapes where they are needed.

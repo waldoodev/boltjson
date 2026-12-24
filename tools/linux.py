@@ -2,9 +2,10 @@
 
 Usage: python -I tools/linux.py [x86_64 aarch64] [--python 3.14 3.15t ...] [--engine] [--rounds N] [--seed N] [-k WHAT]
 
-Without --python, only the engine is tested, and --engine tests both. QEMU does the work of the processor, so nothing here
-says how fast something is: it all takes 10 to 100 times as long. Each part of the tests gets a computer of its own, and
---at-once says how many of them there are at the same time. Each one takes up to 1.5 GB of memory.
+Without --python, only the engine is tested, and --engine tests both. For Python, WHAT is what pytest takes, and for the
+engine it is a part of the name of a file with tests. QEMU does the work of the processor, so nothing here says how fast
+something is: it all takes 10 to 100 times as long. Each part of the tests gets a computer of its own, and --at-once says
+how many of them there are at the same time. Each one takes up to 1.5 GB of memory.
 
 It needs `python -I tools/get_std.py` first, 7-Zip, and about 3 GB on the disk. All the rest is downloaded into
 bench/tools the first time: QEMU, Zig as the linker, a kernel, the base of Ubuntu, and Python with the packages that the
@@ -45,7 +46,7 @@ SYSTEMS = {
     # This one is in many servers with ARM.
     "aarch64": ("arm64", "qemu-system-aarch64.exe", ["-M", "virt", "-cpu", "neoverse-n1"], "ttyAMA0"),
 }
-# The kernel hands over JOB, because it does not know what that is.
+# The kernel hands over JOB, because it does not know what that is. The last line needs a moment before the restart.
 INIT = """#!/bin/sh
 export PATH=/usr/bin:/usr/sbin HOME=/tmp LANG=C.UTF-8 BOLTJSON_ROUNDS={rounds} BOLTJSON_SEED={seed} BOLTJSON_PATIENCE=100
 mount -t proc proc /proc
@@ -58,6 +59,7 @@ cd /boltjson
 sh -c "$(sed -n "${{JOB}}p" /jobs)" > /tmp/output 2>&1
 echo "ended with $? on $(uname -sm)" >> /tmp/output
 sed '/^test .*\\(ok\\|60 seconds\\)$/d; /^running/d; /^\\.*\\( *\\[.*\\]\\)$/d; /^$/d' /tmp/output | tail -{lines}
+sync && sleep 2
 echo b > /proc/sysrq-trigger
 sleep 1000
 """
@@ -281,7 +283,8 @@ def main():
         for version in ["engine"] * (args.engine or not args.python) + args.python:
             if version == "engine":
                 engine, package = build_engine(arch), None
-                names, jobs = list(engine), [f"/engine/{name}" for name in engine]
+                names = [name for name in engine if args.k in name]
+                jobs = [f"/engine/{name}" for name in names]
             else:
                 engine, package = {}, build_package(arch, version)
                 command = f"/python/bin/python3 -m pytest -p part tests -q -p no:cacheprovider -k '{args.k}'"

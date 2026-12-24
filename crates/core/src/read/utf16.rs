@@ -8,7 +8,7 @@ use fearless_simd::prelude::*;
 use fearless_simd::{i8x32, i16x16, u8x16, u8x32, u16x8, u16x16};
 
 use crate::read::scan::high_bits;
-use crate::simd::Simd;
+use crate::simd::{Simd, bits};
 
 /// A text that is not UTF-8 any more.
 pub enum Wide<'t> {
@@ -179,7 +179,7 @@ fn step<S: Simd>(
     let is_small = second.bitcast::<i8x32<S>>().simd_lt(-0x60);
     let too_long = (here & 0xFE).simd_eq(0xC0) | here.simd_eq(0xE0) & is_small;
     let halves = here.simd_eq(0xED) & !is_small;
-    notes.wrong |= (too_long | halves).to_bitmask() as u32 & inside;
+    notes.wrong |= bits(too_long | halves) & inside;
 
     let third = u8x32::from_slice(simd, &bytes[2..STEP + 2]);
     let [(a1, b1), (a2, b2), (a3, b3)] = [here.widen(), second.widen(), third.widen()];

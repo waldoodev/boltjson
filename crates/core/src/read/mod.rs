@@ -5,6 +5,8 @@ pub(crate) mod check;
 pub(crate) mod eight;
 mod escapes;
 mod floats;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod fours;
 pub(crate) mod keys;
 pub(crate) mod layout;
 mod lists;

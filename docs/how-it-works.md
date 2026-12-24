@@ -15,7 +15,7 @@ So boltjson remembers what the last documents looked like and expects the next o
 - The digits of a number are turned into its value all together, not one by one. For floats, the last step is the algorithm of [Eisel and Lemire](https://arxiv.org/abs/2101.11408), which always gives the closest float.
 - In long lists of numbers, like coordinates or embeddings, four numbers are read at the same time.
 
-The code for vectors uses [fearless_simd](https://crates.io/crates/fearless_simd), so it is safe Rust. There is a version for AVX2, one for older Intel and AMD processors, one for ARM (NEON), and one without vectors. The fast way for long lists of numbers is only there for AVX2 so far. All other processors read and write them one by one.
+The code for vectors uses [fearless_simd](https://crates.io/crates/fearless_simd), so it is safe Rust. There is a version for AVX2, one for older Intel and AMD processors, one for ARM (NEON), and one without vectors. Long lists of numbers have a fast way for AVX2 and one for ARM. All other processors read and write them one by one.
 
 ## Reading in Python
 

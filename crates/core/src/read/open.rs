@@ -25,11 +25,10 @@ use crate::read::escapes::{Resolved, resolve};
 use crate::read::layout::{CHUNK, NONE};
 use crate::read::reader::{Place, Reader, TAIL, WINDOW, after_colon, put_short};
 use crate::read::rows;
-#[cfg(target_arch = "x86_64")]
 use crate::read::rows::{Fraction, Many};
 use crate::read::scan::{self, ScanError};
 use crate::read::utf16::{Wide, pays, widen};
-use crate::simd::{Simd, level, pick_simd};
+use crate::simd::{Simd, best, bits, level, pick_simd};
 
 /// Makes the values of another language.
 pub trait Maker {
@@ -338,7 +337,7 @@ impl<N> Entry<N> {
         match text.get(start..).and_then(|text| text.first_chunk()) {
             Some(name) if len < 32 => {
                 let known = u8x32::from_slice(simd, &self.text[..32]);
-                let same = u8x32::load_array_ref(simd, name).simd_eq(known).to_bitmask() as u32;
+                let same = bits(u8x32::load_array_ref(simd, name).simd_eq(known));
                 same.trailing_ones() as usize >= len
             }
             _ => text.get(start..end) == self.text.get(..len),
@@ -625,7 +624,6 @@ fn make<S: Simd, M: Maker>(
 
 /// Finds out if a text starts with a number, or with a list of a few numbers. Returns how many
 /// there are in that list or 0, and whether these are whole numbers.
-#[cfg(target_arch = "x86_64")]
 fn look_ahead(text: &[u8]) -> Option<(usize, bool)> {
     let is_row = text.first() == Some(&b'[');
     let (mut numbers, mut fractions, mut is_fraction) = (0, 0, false);
@@ -770,7 +768,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         let second = (look.eight >> 8) as u8;
         match look.first {
             b'"' => {
-                let quote = look.behind.simd_eq(b'"').to_bitmask() as u32;
+                let quote = bits(look.behind.simd_eq(b'"'));
                 let other = scan::specials(self.reader.simd(), look.behind);
                 let start = pos + 1;
                 // Is there anything special before the quote?
@@ -814,7 +812,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 let place = Place::scalar(pos, pos + length as usize);
                 self.reader.go_to(place.after());
                 let marks = look.here.simd_eq(b'.') | (look.here | 0x20).simd_eq(b'e');
-                let is_whole = marks.to_bitmask() as u32 & ((1 << length) - 1) == 0;
+                let is_whole = bits(marks) & ((1 << length) - 1) == 0;
                 self.number(place, is_whole)
             }
         }
@@ -833,7 +831,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         let recent = &mut self.memory.strings[hash(text) as usize % STRINGS];
         let known = u8x32::load_array_ref(self.reader.simd(), &recent.text);
         // The quote is a part of the text here, so the length has to be the same as well.
-        let same = known.simd_eq(behind).to_bitmask() as u32;
+        let same = bits(known.simd_eq(behind));
         if let Some(string) = &recent.string
             && same.trailing_ones() as usize > len
         {
@@ -1019,10 +1017,9 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
 
     /// If the next items of a list are numbers, or rows with a few of them, reads as many as
     /// there are at once.
-    #[cfg(target_arch = "x86_64")]
     #[inline(never)]
     fn numbers(&mut self) -> Option<()> {
-        let Some(simd) = self.reader.simd().level().as_avx2() else {
+        let Some(simd) = best(self.reader.simd()) else {
             return Some(());
         };
         let (text, start) = (self.reader.text(), self.reader.position());
@@ -1077,11 +1074,6 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         if let Some(end) = end {
             self.reader.go_to(end);
         }
-        Some(())
-    }
-
-    #[cfg(not(target_arch = "x86_64"))]
-    fn numbers(&mut self) -> Option<()> {
         Some(())
     }
 
@@ -1221,7 +1213,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
                 };
                 let text = u8x32::from_slice(simd, &window[..CHUNK]);
                 let same = text.simd_eq(u8x32::load_array_ref(simd, &step.text));
-                if same.to_bitmask() as u32 | step.spare != u32::MAX {
+                if bits(same) | step.spare != u32::MAX {
                     break 'same None;
                 }
                 let len = step.len as usize % 64;
@@ -1437,7 +1429,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         let start = self.reader.position() + 1;
         if let Some(window) = self.reader.window(start - 1) {
             let look = Look::new(self.reader.simd(), window, 0);
-            let quote = look.behind.simd_eq(b'"').to_bitmask() as u32;
+            let quote = bits(look.behind.simd_eq(b'"'));
             let other = scan::specials(self.reader.simd(), look.behind);
             let is_plain = quote != 0 && other & (quote ^ quote.wrapping_sub(1)) == 0;
             let len = quote.trailing_zeros() as usize % 32;

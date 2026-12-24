@@ -56,7 +56,7 @@ b'{"name":"Ann","tags":["a","b"],"score":0.5}'
 - `dumps` also writes dataclasses, dates, UUIDs, enums and numpy arrays, without a function of yours for them. [In my tests](docs/benchmarks.md#python-other-types) none of the other libraries was faster with these.
 - Python 3.10 to 3.15, and also [the versions without the global lock](docs/benchmarks.md#python-without-the-global-lock).
 
-> **This is early.** I built and tested it on Windows with an Intel processor. The versions for Linux, macOS and ARM processors are built and tested by GitHub, and nobody has measured their speed yet. No big program runs on it so far, so try it on a copy of your data before you trust it with real work.
+> **This is early.** I built it on Windows with an Intel processor. On Linux, macOS and ARM processors, it's tested and measured on GitHub's computers. No big program runs on it so far, so try it on a copy of your data before you trust it with real work.
 
 ## How fast it is
 
@@ -99,6 +99,19 @@ Indented (`OPT_INDENT_2`) and with sorted names (`OPT_SORT_KEYS`), for twitter.j
 <!-- /styles -->
 
 These are middle values of seven runs on one core of an i5-13600KF with Python 3.12 on Windows 11, and each library runs in a process of its own. They say how fast this computer reads and writes these files. Don't read more into them than that: your data and your processor are different, so [run it yourself](docs/benchmarks.md).
+
+This is twitter.json on three computers of GitHub, with Python 3.14. [The other files](docs/benchmarks.md#python-other-computers) are in the docs.
+
+<!-- computers -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| reading, AMD EPYC 9V74, Linux | **954** | 1,105 | 1,268 | 1,373 | 1,712 | 4,945 |
+| reading, ARM Neoverse N2, Linux | **1,012** | 1,063 | 1,230 | 1,210 | 1,479 | 4,236 |
+| reading, Apple M2 Pro, macOS | **715** | 760 | 952 | 902 | 1,174 | 3,705 |
+| writing, AMD EPYC 9V74, Linux | **143** | 299 | 176 | 274 | 375 | 2,985 |
+| writing, ARM Neoverse N2, Linux | **168** | 306 | 179 | 264 | 343 | 2,666 |
+| writing, Apple M2 Pro, macOS | **127** | 230 | 139 | 216 | 302 | 2,332 |
+<!-- /computers -->
 
 There are cases where others are ahead:
 
@@ -250,7 +263,6 @@ Not there yet: `flatten`, `with`, `from`/`into`, a `Value` type, and writing to 
 ## What's next
 
 - Reading straight into dataclasses and `TypedDict`
-- Speed on Linux, macOS and ARM processors, measured and not guessed
 - The missing Rust features from above
 - A page where you can paste a broken answer and see what comes out
 

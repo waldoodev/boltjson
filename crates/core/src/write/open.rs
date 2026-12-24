@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 
-use crate::simd::{Simd, level, with_simd};
+use crate::simd::{Simd, best, level, with_simd};
 use crate::write::digits::{FRONT, ROOM, put_number, put_up_to_nine};
 use crate::write::strings::part;
 use crate::write::{Out, Sink, Stage, Staged, floats, rows};
@@ -100,13 +100,7 @@ pub const LARGEST_WHOLE: u64 = (1 << 53) - 1;
 /// If `write_numbers` works on this kind of processor.
 #[inline(always)]
 pub fn has_numbers<S: Simd>(simd: S) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return simd.level().as_avx2().is_some();
-    #[cfg(not(target_arch = "x86_64"))]
-    return {
-        let _ = simd;
-        false
-    };
+    best(simd).is_some()
 }
 
 /// Writes many numbers at once, or rows with `row` numbers each if that is not 0. Before them

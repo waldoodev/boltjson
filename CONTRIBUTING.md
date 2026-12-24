@@ -59,7 +59,7 @@ If you change code with vectors, your computer probably only tests the version f
 
 ```sh
 python tools/py_other_processors.py old_intel   # the Python package without AVX2, on Windows and Linux
-python tools/other_processors.py                # the engine as WebAssembly, which takes the same way as ARM
+python tools/other_processors.py                # the engine as WebAssembly, with and without vectors
 ```
 
 If you only have Windows, like me: `tools/linux.py` runs all tests on Linux in an emulator, for Intel and for ARM, and `tools/other_systems.py` checks that everything compiles for all systems.

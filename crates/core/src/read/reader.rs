@@ -15,7 +15,7 @@ use crate::read::scan::{self, ScanError, Stop};
 use crate::read::skip::{Seen, skip_container};
 
 const VARIES: u8 = crate::read::layout::Step::VARIES;
-use crate::simd::Simd;
+use crate::simd::{Simd, bits};
 
 /// Where in the text a value is. For strings, this is without the quotes.
 ///
@@ -330,7 +330,6 @@ impl<'a, S: Simd> Reader<'a, S> {
 
     /// Continues further on, after text that is known to be ASCII. What comes before
     /// that must have been checked.
-    #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     pub(crate) fn go_on_at(&mut self, pos: usize) {
         self.checked = self.checked.max(pos);
@@ -427,7 +426,7 @@ impl<'a, S: Simd> Reader<'a, S> {
                 let v = u8x32::load_array_ref(self.simd, bytes);
                 let white =
                     v.simd_eq(b' ') | v.simd_eq(b'\n') | v.simd_eq(b'\r') | v.simd_eq(b'\t');
-                let count = (white.to_bitmask() as u32).trailing_ones() as usize;
+                let count = bits(white).trailing_ones() as usize;
                 self.pos += count;
                 if count < 32 {
                     return;
@@ -580,7 +579,7 @@ impl<'a, S: Simd> Reader<'a, S> {
                 };
                 let here = u8x32::from_slice(simd, &window[..CHUNK]);
                 let same = here.simd_eq(u8x32::load_array_ref(simd, &step.text));
-                if same.to_bitmask() as u32 | step.spare != u32::MAX {
+                if bits(same) | step.spare != u32::MAX {
                     at = step.other;
                     continue;
                 }
@@ -620,7 +619,7 @@ impl<'a, S: Simd> Reader<'a, S> {
                 let place;
                 if window[len] == b'"' {
                     let v = u8x32::from_slice(simd, &window[len + 1..len + 33]);
-                    let quote = v.simd_eq(b'"').to_bitmask() as u32;
+                    let quote = bits(v.simd_eq(b'"'));
                     let other = scan::specials(simd, v);
                     pos += 1;
                     if ((quote ^ usual) | other) & below == 0 {

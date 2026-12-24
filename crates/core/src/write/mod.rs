@@ -5,6 +5,8 @@
 //! compile time, so what is left to do between two values is one single copy.
 
 mod digits;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod eights;
 mod escapes;
 mod floats;
 mod lists;

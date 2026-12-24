@@ -13,7 +13,7 @@ use fearless_simd::prelude::*;
 use fearless_simd::u8x32;
 
 use crate::read::powers::{LEAST, POWERS};
-use crate::simd::Simd;
+use crate::simd::{Simd, bits};
 
 /// The two types of floating-point numbers.
 pub(crate) trait Float: FromStr {
@@ -132,7 +132,7 @@ fn usual<S: Simd>(simd: S, window: &[u8; WINDOW], len: usize) -> Option<Decimal>
 
     // How many digits come after the point? If there is none, this is 32.
     let text = u8x32::from_slice(simd, &window[1..]);
-    let point = (text.simd_eq(b'.').to_bitmask() as u32).leading_zeros() as usize;
+    let point = bits(text.simd_eq(b'.')).leading_zeros() as usize;
     let point = if point < len { point } else { 32 };
     let fraction = point % 32;
     let digits = len.wrapping_sub((point < 32) as usize);
@@ -160,13 +160,22 @@ fn usual<S: Simd>(simd: S, window: &[u8; WINDOW], len: usize) -> Option<Decimal>
 fn eights<S: Simd>(simd: S, digits: u8x32<S>) -> [u64; 4] {
     #[cfg(target_arch = "x86_64")]
     if let Some(level) = simd.level().as_avx2() {
-        let pairs = avx2::eights(level, digits.into());
-        return [pairs[0] & 0xFFFF_FFFF, pairs[0] >> 32, pairs[1] & 0xFFFF_FFFF, pairs[1] >> 32];
+        return apart(avx2::eights(level, digits.into()));
+    }
+    #[cfg(target_arch = "aarch64")]
+    if let Some(level) = simd.level().as_neon() {
+        return apart(neon::eights(level, digits.into()));
     }
     let _ = simd;
     let digits: [u8; 32] = digits.into();
     let (words, _) = digits.as_chunks::<8>();
     [0, 1, 2, 3].map(|i| eight(u64::from_le_bytes(words[i])))
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[inline(always)]
+fn apart([one, two]: [u64; 2]) -> [u64; 4] {
+    [one & 0xFFFF_FFFF, one >> 32, two & 0xFFFF_FFFF, two >> 32]
 }
 
 /// The number that eight digits stand for, the first one in the lowest byte.
@@ -197,6 +206,37 @@ mod avx2 {
                 #[inline(always)]
                 |half| _mm_cvtsi128_si64(half) as u64,
             )
+        }
+    );
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(super) mod neon {
+    use core::arch::aarch64::*;
+
+    fearless_simd::kernel!(
+        /// Turns two times 16 digits into four numbers with eight digits each.
+        #[inline(always)]
+        pub(in crate::read) fn tens(token: Neon, one: uint8x16_t, two: uint8x16_t) -> uint32x4_t {
+            let _ = token;
+            let weights = vreinterpretq_u8_u16(vdupq_n_u16(1 << 8 | 10));
+            let twos = vpaddq_u8(vmulq_u8(one, weights), vmulq_u8(two, weights));
+            // The first one of each pair is in the lower half, and it is worth more.
+            let twos = vreinterpretq_u16_u8(twos);
+            let first = vandq_u16(twos, vdupq_n_u16(0xFF));
+            let fours = vmlaq_n_u16(vshrq_n_u16::<8>(twos), first, 100);
+            let fours = vreinterpretq_u32_u16(fours);
+            let first = vandq_u32(fours, vdupq_n_u32(0xFFFF));
+            vmlaq_n_u32(vshrq_n_u32::<16>(fours), first, 10_000)
+        }
+    );
+
+    fearless_simd::kernel!(
+        /// Two numbers with eight digits in each half, the first one below.
+        #[inline(always)]
+        pub(super) fn eights(token: Neon, digits: uint8x16x2_t) -> [u64; 2] {
+            let eights = vreinterpretq_u64_u32(tens(token, digits.0, digits.1));
+            [vgetq_lane_u64::<0>(eights), vgetq_lane_u64::<1>(eights)]
         }
     );
 }

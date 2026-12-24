@@ -4,7 +4,7 @@ use fearless_simd::prelude::*;
 use fearless_simd::u8x32;
 
 use crate::read::scan::filter_entry;
-use crate::simd::Simd;
+use crate::simd::{Simd, bits};
 
 /// Names up to this long, with their closing quote, are compared in one step.
 const HEAD: usize = 32;
@@ -93,7 +93,7 @@ impl Keys {
             let i = left.trailing_zeros() as usize;
             left &= left - 1;
             let key = &self.keys[i];
-            let same = head.simd_eq(u8x32::load_array_ref(simd, &key.head)).to_bitmask() as u32;
+            let same = bits(head.simd_eq(u8x32::load_array_ref(simd, &key.head)));
             let len = key.name.len();
             if len >= HEAD {
                 if same == u32::MAX {
@@ -104,8 +104,8 @@ impl Keys {
             }
         }
         // No match so far, but the key could be spelled with escapes.
-        let quote = head.simd_eq(b'"').to_bitmask() as u32;
-        let slash = head.simd_eq(b'\\').to_bitmask() as u32;
+        let quote = bits(head.simd_eq(b'"'));
+        let slash = bits(head.simd_eq(b'\\'));
         if quote == 0 || slash & (quote ^ (quote - 1)) != 0 {
             return self.find_slowly(text, at, found);
         }

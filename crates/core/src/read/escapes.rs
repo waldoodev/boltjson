@@ -4,7 +4,7 @@ use fearless_simd::prelude::*;
 use fearless_simd::u8x32;
 
 use crate::read::scan::{ScanError, high_bits, padded, specials};
-use crate::simd::Simd;
+use crate::simd::{Simd, bits};
 
 /// Something that text can be added to.
 pub(crate) trait Sink {
@@ -167,7 +167,7 @@ pub(crate) fn resolve<S: Simd>(
         };
         let block = u8x32::load_array_ref(simd, bytes);
         block.store_slice(&mut room[..32]);
-        let marks = block.simd_eq(b'"').to_bitmask() as u32 | specials(simd, block);
+        let marks = bits(block.simd_eq(b'"')) | specials(simd, block);
         let before = marks.wrapping_sub(1) & !marks;
         foreign |= high_bits(block) & before != 0;
         if marks == 0 {

@@ -6,7 +6,7 @@
 //! What is checked on the way: strings contain no raw control characters, and
 //! every string and bracket is closed. The text is known to be UTF-8 by then.
 
-use crate::simd::Simd;
+use crate::simd::{Simd, bits, bits64};
 use fearless_simd::prelude::*;
 use fearless_simd::{i8x32, u8x32, u8x64};
 
@@ -46,7 +46,7 @@ pub(crate) fn equal_bytes<S: Simd>([a, b]: Block<S>, byte: u8) -> Block<S> {
 #[inline(always)]
 pub(crate) fn high_bits<S: Simd>(bytes: u8x32<S>) -> u32 {
     let signed: i8x32<S> = bytes.bitcast();
-    signed.simd_lt(0).to_bitmask() as u32
+    bits(signed.simd_lt(0))
 }
 
 /// The same for a block.
@@ -58,7 +58,7 @@ pub(crate) fn top_bits<S: Simd>([a, b]: Block<S>) -> u64 {
 /// One bit for each byte that equals `byte`.
 #[inline(always)]
 pub(crate) fn equal<S: Simd>([a, b]: Block<S>, byte: u8) -> u64 {
-    let (a, b) = (a.simd_eq(byte).to_bitmask() as u32, b.simd_eq(byte).to_bitmask() as u32);
+    let (a, b) = (bits(a.simd_eq(byte)), bits(b.simd_eq(byte)));
     a as u64 | (b as u64) << 32
 }
 
@@ -172,7 +172,7 @@ fn control_characters<S: Simd>(simd: S, block: u8x64<S>) -> u64 {
     // set for bytes that had it from the start; these are not meant.
     let shifted = (block - u8x64::splat(simd, 0x20)) & !block;
     let signed: fearless_simd::i8x64<S> = shifted.bitcast();
-    signed.simd_lt(0).to_bitmask()
+    bits64(signed.simd_lt(0))
 }
 
 /// What a walk over the text remembers from one block to the next.
@@ -244,13 +244,13 @@ pub(crate) fn scalar_ends<S: Simd>(simd: S, bytes: u8x32<S>) -> u32 {
     // As signed numbers, bytes that are not ASCII are less than all others.
     let raised: i8x32<S> = (bytes | u8x32::splat(simd, 4)).bitcast();
     let lower: i8x32<S> = (bytes | u8x32::splat(simd, 0x20)).bitcast();
-    (raised.simd_lt(b'-' as i8) | lower.simd_gt(b'z' as i8)).to_bitmask() as u32
+    bits(raised.simd_lt(b'-' as i8) | lower.simd_gt(b'z' as i8))
 }
 
 /// One bit for each quote.
 #[inline(always)]
 pub(crate) fn quotes<S: Simd>(simd: S, bytes: &[u8; BLOCK]) -> u64 {
-    u8x64::load_array_ref(simd, bytes).simd_eq(b'"').to_bitmask()
+    bits64(u8x64::load_array_ref(simd, bytes).simd_eq(b'"'))
 }
 
 /// Sets the top bit of quotes, backslashes and control characters.
@@ -267,7 +267,7 @@ pub(crate) fn specials<S: Simd>(simd: S, bytes: u8x32<S>) -> u32 {
     let slash: u8x32<S> = bytes.simd_eq(b'\\').to_vector().bitcast();
     // The top bit stays set for bytes below 0x20 only.
     let marked: i8x32<S> = (slash | u8x32::splat(simd, 0x9F).saturating_sub(bytes)).bitcast();
-    marked.simd_lt(0).to_bitmask() as u32
+    bits(marked.simd_lt(0))
 }
 
 /// Finds the closing quote of a string whose text starts at `start`, and tells
@@ -352,7 +352,7 @@ pub(crate) fn plain_end<S: Simd>(
 pub(crate) fn next_slash<S: Simd>(simd: S, text: &[u8], start: usize) -> usize {
     let mut pos = start;
     while let Some(bytes) = text.get(pos..).and_then(|t| t.first_chunk::<32>()) {
-        let slashes = u8x32::load_array_ref(simd, bytes).simd_eq(b'\\').to_bitmask();
+        let slashes = bits(u8x32::load_array_ref(simd, bytes).simd_eq(b'\\'));
         if slashes != 0 {
             return pos + slashes.trailing_zeros() as usize;
         }
@@ -436,7 +436,7 @@ pub(crate) fn find_member<S: Simd>(
             pass |= next & u8x64::splat(simd, 0x80);
         }
         let first = pass & quote.to_vector().bitcast::<u8x64<S>>();
-        let mut quotes = quote.to_bitmask();
+        let mut quotes = bits64(quote);
         let controls = control_characters(simd, block);
         let (a, b) = simd.split_u8x64(marks.to_vector().bitcast::<u8x64<S>>() | first);
         if !any_bit(simd, a | b) {
@@ -445,9 +445,9 @@ pub(crate) fn find_member<S: Simd>(
             continue;
         }
 
-        let marks = marks.to_bitmask();
-        let mut first = !first.simd_eq(0).to_bitmask();
-        let slashes = marks & block.simd_eq(b'\\').to_bitmask();
+        let marks = bits64(marks);
+        let mut first = !bits64(first.simd_eq(0));
+        let slashes = marks & bits64(block.simd_eq(b'\\'));
         if slashes | walk.escaped != 0 {
             // A key may start with an escaped character, so these are of
             // interest too. The quote can be the last byte of the block before.

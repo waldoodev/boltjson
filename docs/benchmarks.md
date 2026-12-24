@@ -82,6 +82,94 @@ Benchmarks like this one use the same file again and again, and boltjson remembe
 - **Objects that are new each time.** Python keeps the UTF-8 of a text like `é` once a library has asked for it, so writing the same objects again is faster than writing them the first time. For the objects of twitter.json that `json` has just made, the first `dumps` takes 122 µs with boltjson, 183 µs with ssrjson, 222 µs with fastsimdjson and 268 µs with orjson. For github_events.json it's 14.6 µs with boltjson and 11.9 µs with ssrjson, so ssrjson wins that one. That's because `json` makes new strings for the names in each document. boltjson and orjson use the same ones again, and with objects from them boltjson is ahead there too: 9.7 against 12.4 µs, and 8.7 against 11.7 µs.
 - **Results that are kept.** If a program keeps the last eight results instead of dropping each one, reading twitter.json takes 545 µs with boltjson, 609 µs with fastsimdjson, 710 µs with ssrjson and 958 µs with orjson.
 
+## Python: other computers
+
+The same files on three computers that GitHub lends out, with Python 3.14. They are virtual machines, and others use the same hardware at the same time, so these numbers move more than the ones above. Only compare what is in the same table.
+
+### AMD EPYC 9V74, Linux
+
+Reading, in µs:
+
+<!-- AMD loads -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **954** | 1,105 | 1,268 | 1,373 | 1,712 | 4,945 |
+| citm_catalog.json, 1.7 MB | 3,156 | **3,086** | 3,801 | 3,738 | 4,797 | 11,061 |
+| github_events.json, 65 KB | 92.6 | **81.3** | 81.7 | 97.6 | 113.0 | 297.9 |
+| twitter.json without spaces, 467 KB | **948** | 1,028 | 1,191 | 1,324 | 1,521 | 4,417 |
+| canada.json, 2.3 MB | **8,213** | 10,507 | 10,674 | 11,101 | 12,064 | 46,668 |
+| embeddings, 2.0 MB | **5,313** | 8,551 | 7,030 | 7,682 | 7,871 | 20,079 |
+<!-- /AMD loads -->
+
+Writing, in µs:
+
+<!-- AMD dumps -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **143** | 299 | 176 | 274 | 375 | 2,985 |
+| citm_catalog.json, 1.7 MB | **406** | 516 | 441 | 591 | 647 | 4,528 |
+| github_events.json, 65 KB | **13.2** | 21.0 | 16.9 | 24.2 | 37.7 | 249.3 |
+| twitter.json without spaces, 467 KB | **141** | 292 | 177 | 274 | 377 | 4,230 |
+| canada.json, 2.3 MB | **1,455** | 3,400 | 2,495 | 3,400 | 4,825 | 61,582 |
+| embeddings, 2.0 MB | **1,350** | 3,684 | 4,056 | 5,676 | 9,207 | 55,248 |
+<!-- /AMD dumps -->
+
+### ARM Neoverse N2, Linux
+
+Reading, in µs:
+
+<!-- ARM loads -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **1,012** | 1,063 | 1,230 | 1,210 | 1,479 | 4,236 |
+| citm_catalog.json, 1.7 MB | **2,571** | 2,793 | 3,560 | 3,381 | 4,376 | 8,330 |
+| github_events.json, 65 KB | 93.1 | 91.7 | **82.8** | 92.3 | 105.0 | 254.9 |
+| twitter.json without spaces, 467 KB | **990** | 1,025 | 1,142 | 1,170 | 1,335 | 3,784 |
+| canada.json, 2.3 MB | 9,437 | **7,509** | 8,772 | 8,345 | 9,799 | 34,598 |
+| embeddings, 2.0 MB | 8,149 | 6,164 | 5,584 | **5,159** | 6,729 | 16,806 |
+<!-- /ARM loads -->
+
+Writing, in µs:
+
+<!-- ARM dumps -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **168** | 306 | 179 | 264 | 343 | 2,666 |
+| citm_catalog.json, 1.7 MB | **363** | 484 | 408 | 539 | 613 | 4,711 |
+| github_events.json, 65 KB | **13.3** | 19.6 | 17.2 | 24.5 | 34.9 | 279.3 |
+| twitter.json without spaces, 467 KB | **168** | 297 | 178 | 263 | 343 | 3,311 |
+| canada.json, 2.3 MB | **2,035** | 2,647 | 2,296 | 3,190 | 3,554 | 47,795 |
+| embeddings, 2.0 MB | **2,094** | 2,991 | 3,234 | 3,945 | 6,549 | 43,088 |
+<!-- /ARM dumps -->
+
+### Apple M2 Pro, macOS
+
+Reading, in µs:
+
+<!-- Apple loads -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **715** | 760 | 952 | 902 | 1,174 | 3,705 |
+| citm_catalog.json, 1.7 MB | **1,942** | 2,013 | 2,581 | 2,445 | 3,311 | 8,103 |
+| github_events.json, 65 KB | 72.5 | **68.9** | 70.4 | 73.2 | 89.0 | 248.4 |
+| twitter.json without spaces, 467 KB | 684 | **665** | 797 | 863 | 1,052 | 2,905 |
+| canada.json, 2.3 MB | 7,725 | **5,856** | 7,023 | 6,824 | 8,006 | 29,564 |
+| embeddings, 2.0 MB | 6,647 | 4,359 | 4,713 | **4,131** | 5,555 | 14,393 |
+<!-- /Apple loads -->
+
+Writing, in µs:
+
+<!-- Apple dumps -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **127** | 230 | 139 | 216 | 302 | 2,332 |
+| citm_catalog.json, 1.7 MB | **278** | 377 | 320 | 438 | 498 | 3,610 |
+| github_events.json, 65 KB | **11.0** | 18.2 | 14.3 | 24.2 | 35.4 | 275.5 |
+| twitter.json without spaces, 467 KB | **122** | 202 | 140 | 215 | 299 | 2,307 |
+| canada.json, 2.3 MB | **1,531** | 1,825 | 1,548 | 2,867 | 3,105 | 41,435 |
+| embeddings, 2.0 MB | 1,569 | 1,846 | **1,554** | 5,805 | 6,947 | 36,723 |
+<!-- /Apple dumps -->
+
 ## Python: small documents
 
 In ns. Here the call itself takes most of the time, and that's where ssrjson and msgspec are better.
@@ -348,4 +436,4 @@ CXX=g++-16 CC=gcc-16 sh bench/cpp/build.sh
 python bench/race.py
 ```
 
-If you get numbers from another computer, above all from an ARM processor, I'd like to see them.
+The workflow [speed](../.github/workflows/speed.yml) does this on GitHub's computers. If you get numbers from another one, I'd like to see them.
