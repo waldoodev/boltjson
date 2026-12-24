@@ -23,5 +23,6 @@ $NEW -m pip install -q --disable-pip-version-check "$WHERE"/*.whl pytest orjson 
 echo "type hints:"
 # The compiled module inside of the package has none of its own.
 $NEW -m mypy.stubtest boltjson --ignore-missing-stub
+$NEW -m mypy --strict tests/hints.py
 echo "tests:"
 $NEW -m pytest tests -q -p no:cacheprovider | tail -3

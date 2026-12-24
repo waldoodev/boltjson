@@ -15,7 +15,7 @@ import uuid
 import pytest
 
 import boltjson
-from things import ROUNDS, SEED, difference
+from things import ROUNDS, SEED, difference, newer
 
 NAMES = ["a", "id", "name", "größe", "x" * 31, "y" * 32, "z" * 70, "user_id", "created_at", "b2", "_c", "tags", "text", "n漢字", "lat",
          "is_new", *(f"member_{i}" for i in range(300))]
@@ -350,8 +350,8 @@ class Class(Kind):
         self.members, self.how, name = sorted(members, key=lambda member: not member.is_needed), how, f"Class{Class.count}"
         self.last, self.order = {}, list(self.members)
         if how == "typed dict":
-            hints = {m.name: m.kind.hint if m.is_needed else typing.NotRequired[m.kind.hint] for m in self.members}
-            self.hint = typing.TypedDict(name, hints)
+            hints = {m.name: m.kind.hint if m.is_needed else newer.NotRequired[m.kind.hint] for m in self.members}
+            self.hint = newer.TypedDict(name, hints)
         elif how == "named tuple":
             self.hint = typing.NamedTuple(name, [(m.name, m.kind.hint) for m in self.members])
             self.hint.__new__.__defaults__ = tuple(m.default for m in self.members if not m.is_needed)

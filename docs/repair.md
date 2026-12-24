@@ -93,7 +93,7 @@ What looks like a number but isn't one becomes a text, so no digit gets lost. Co
 ## What it doesn't do
 
 - It doesn't make up values. A value that is missing in the middle is `null`.
-- It knows nothing about what you asked the model for, so it can't tell you that a field is missing. Check that yourself, or with something like Pydantic.
+- It knows nothing about what you asked the model for, unless you tell it with a [type](types.md#answers-of-language-models). Then it also puts numbers in quotes and the like right, and says if something is missing.
 - A text without any JSON is a `JSONDecodeError`, not an empty result.
 - Some texts can be read in two ways, above all if a quote is missing. It takes the more likely one, and that can be wrong. [How often that happens](benchmarks.md#broken-json) depends on the kind of damage.
 

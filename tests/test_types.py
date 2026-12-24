@@ -19,7 +19,7 @@ import weakref
 import pytest
 
 import boltjson
-from things import difference, outcome
+from things import difference, newer, outcome
 
 T, K = typing.TypeVar("T"), typing.TypeVar("K")
 
@@ -62,9 +62,9 @@ class Box(typing.Generic[T]):
     more: list[T] = dataclasses.field(default_factory=list)
 
 
-class Movie(typing.TypedDict):
+class Movie(newer.TypedDict):
     title: str
-    year: typing.NotRequired[int]
+    year: newer.NotRequired[int]
 
 
 class Point(typing.NamedTuple):
@@ -262,10 +262,10 @@ def test_generic_classes():
     class Swapped(Pair[T, int], typing.Generic[T]):
         third: T | None = None
 
-    class Named(typing.NamedTuple, typing.Generic[T]):
+    class Named(newer.NamedTuple, typing.Generic[T]):
         x: T
 
-    class Typed(typing.TypedDict, typing.Generic[T]):
+    class Typed(newer.TypedDict, typing.Generic[T]):
         x: list[T]
 
     text = '{"first": 1, "second": {"a": 2}, "third": 3}'
@@ -302,13 +302,12 @@ type Tree = int | list[Tree]
         boltjson.loads('[1, ["2"]]', type=tree)
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="this is new in Python 3.11")
 def test_self():
     @dataclasses.dataclass
     class Tree(typing.Generic[T]):
         value: T
-        kids: list[typing.Self] = dataclasses.field(default_factory=list)
-        parent: typing.Self | None = None
+        kids: list[newer.Self] = dataclasses.field(default_factory=list)
+        parent: newer.Self | None = None
 
     text = '{"value": 1, "kids": [{"value": 2, "parent": {"value": 3}}]}'
     assert boltjson.loads(text, type=Tree[float]) == Tree(1.0, [Tree(2.0, [], Tree(3.0))])
@@ -479,10 +478,10 @@ def test_other_named_tuples():
 def test_typed_dicts():
     class Base(typing.TypedDict, total=False):
         a: int
-        b: "typing.Required[str]"
+        b: "newer.Required[str]"
 
     class Child(Base):
-        c: "typing.NotRequired[int]"
+        c: "newer.NotRequired[int]"
         d: typing.Annotated[int, "how many"]
 
     for kind, missing in [(Base, "b"), (Child, "bd")]:

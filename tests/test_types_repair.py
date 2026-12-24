@@ -15,7 +15,7 @@ import pytest
 
 import boltjson
 from test_types import FINE, WRONG, Box, Cat, Circle, Color, Dog, Leaf, Level, Movie, Point, Square, User
-from things import ROUNDS, SEED, difference
+from things import ROUNDS, SEED, difference, newer
 
 
 class Mood(enum.Enum):
@@ -53,9 +53,9 @@ class Tree:
     kids: "list[Tree]"
 
 
-class Person(typing.TypedDict):
+class Person(newer.TypedDict):
     first_name: str
-    age: typing.NotRequired[int]
+    age: newer.NotRequired[int]
     city: str | None
 
 

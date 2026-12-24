@@ -1,7 +1,12 @@
 """What the README and the pages in docs/ say is true."""
+import dataclasses
+import datetime
 import doctest
 import json
 import re
+import sys
+import types
+import typing
 from pathlib import Path
 
 import boltjson
@@ -20,18 +25,25 @@ def code_blocks(page, language):
 
 SESSIONS = [(page, block) for page in PAGES for block in code_blocks(page, "python") if ">>>" in block]
 ROWS = re.findall(r"^\| `(.*?)` \| `(.*?)` \|$", (ROOT / "docs/repair.md").read_text(encoding="utf-8"), re.M)
+TYPED = re.findall(r"^\| `(.*?)` \| `(.*?)` \| `(.*?)` \|$", (ROOT / "docs/types.md").read_text(encoding="utf-8"), re.M)
 
 
 def test_there_is_something_to_check():
-    assert len(SESSIONS) >= 1 and len(ROWS) > 30
+    assert len(SESSIONS) >= 5 and len(ROWS) > 30 and len(TYPED) > 15
 
 
 @pytest.mark.parametrize("page, block", SESSIONS, ids=lambda part: getattr(part, "name", ""))
-def test_sessions(page, block):
-    test = doctest.DocTestParser().get_doctest(block, {}, page.name, str(page), 0)
-    problems = []
-    result = doctest.DocTestRunner(verbose=False).run(test, out=problems.append)
-    assert test.examples and not result.failed, "".join(problems)
+def test_sessions(page, block, monkeypatch):
+    # The first block of a page has the imports for the others.
+    first = next(text for other, text in SESSIONS if other == page)
+    # Classes look for the module that they are in.
+    module, problems = types.ModuleType("page"), []
+    monkeypatch.setitem(sys.modules, "page", module)
+    for text in dict.fromkeys([first, block]):
+        test = doctest.DocTestParser().get_doctest(text, {}, page.name, str(page), 0)
+        test.globs = vars(module)
+        result = doctest.DocTestRunner(verbose=False).run(test, out=problems.append, clear_globs=False)
+        assert test.examples and not result.failed, "".join(problems)
 
 
 @pytest.mark.parametrize("text, result", ROWS)
@@ -40,6 +52,24 @@ def test_repairs(text, result):
         boltjson.loads(text)
     found = boltjson.loads(text, repair=True)
     assert json.dumps(found) == json.dumps(json.loads(result))
+
+
+@dataclasses.dataclass
+class Review:
+    stars: int
+    mood: typing.Literal["good", "bad"]
+    tags: list[str]
+    would_buy_again: bool | None = None
+
+
+@pytest.mark.parametrize("text, kind, result", TYPED)
+def test_types(text, kind, result):
+    names = {"Review": Review, "Literal": typing.Literal, "date": datetime.date}
+    kind, result = eval(kind.replace("\\|", "|"), names), eval(result, names)
+    with pytest.raises(boltjson.JSONDecodeError):
+        boltjson.loads(text, type=kind)
+    found = boltjson.loads(text, type=kind, repair=True)
+    assert (type(found), found) == (type(result), result)
 
 
 def test_rust_code():

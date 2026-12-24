@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from typing import Any, Final, final
+from typing import Any, Final, TypeVar, final, overload
 
 __all__ = [
     "OPT_APPEND_NEWLINE",
@@ -21,6 +21,7 @@ __all__ = [
     "JSONDecodeError",
     "JSONEncodeError",
     "Stream",
+    "ValidationError",
     "__version__",
     "dumps",
     "loads",
@@ -29,6 +30,9 @@ __all__ = [
 
 __version__: Final[str]
 
+_T = TypeVar("_T")
+
+@overload
 def loads(data: bytes | bytearray | memoryview | str, /, *, repair: bool = False) -> Any:
     """Reads a JSON document.
 
@@ -36,8 +40,18 @@ def loads(data: bytes | bytearray | memoryview | str, /, *, repair: bool = False
     models, closes what is still open, and corrects quotes, commas and much more. Valid documents do not get slower by
     this.
 
-    Raises `JSONDecodeError` if the document is not valid, or with `repair=True`, if there is no JSON in it.
+    With a `type`, the result is an object of that type: a dataclass, a `TypedDict`, a `NamedTuple`, `list[int]`,
+    `int | None` and so on. Then `repair=True` also takes values that are written in another way than the type says,
+    like `"5"` for a number.
+
+    Raises `JSONDecodeError` if the document is not valid, or with `repair=True`, if there is no JSON in it. If it does
+    not fit the type, this is a `ValidationError`.
     """
+
+@overload
+def loads(data: bytes | bytearray | memoryview | str, /, *, type: type[_T], repair: bool = False) -> _T: ...
+@overload
+def loads(data: bytes | bytearray | memoryview | str, /, *, type: Any, repair: bool = False) -> Any: ...
 
 def dumps(obj: Any, /, default: Callable[[Any], Any] | None = None, option: int | None = None) -> bytes:
     """Writes a value as JSON, encoded as UTF-8.
@@ -95,6 +109,12 @@ class Fragment:
 
 class JSONDecodeError(json.JSONDecodeError):
     """The document is not valid. It has the same attributes as the error of the module `json`."""
+
+class ValidationError(JSONDecodeError):
+    """The document is valid, but it does not fit the type."""
+
+    path: tuple[str | int, ...]
+    """The way to the value that does not fit, like `("users", 3, "name")`."""
 
 JSONEncodeError = TypeError
 
