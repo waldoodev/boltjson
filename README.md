@@ -136,7 +136,7 @@ All of the damage was made by a script, and I wrote both, the script and the lib
 
 To be fair to the others: jsonrepair is made for a text that is JSON and nothing else, not for finding it in an answer with words around it, and it keeps the look of the document while boltjson gives you data. json_repair has more options, like following a schema.
 
-The rules are in [docs/repair.md](docs/repair.md). If your model breaks JSON in a way that boltjson gets wrong, I'd like to see it.
+You can [try it in your browser](https://waldoodev.github.io/boltjson/) with your own text. The rules are in [docs/repair.md](docs/repair.md). If your model breaks JSON in a way that boltjson gets wrong, I'd like to see it.
 
 ## Answers that are still coming in
 
@@ -264,7 +264,6 @@ Not there yet: `flatten`, `with`, `from`/`into`, a `Value` type, and writing to 
 
 - Reading straight into dataclasses and `TypedDict`
 - The missing Rust features from above
-- A page where you can paste a broken answer and see what comes out
 
 Bug reports are welcome. If you find a document that crashes it or comes out wrong, that's the one I want to hear about first.
 

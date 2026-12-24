@@ -1,0 +1,21 @@
+[package]
+name = "boltjson-web"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+boltjson = { path = "../crates/core", default-features = false }
+
+[[bin]]
+name = "repair"
+path = "repair.rs"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

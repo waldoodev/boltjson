@@ -45,6 +45,15 @@ BOLTJSON_SEED=7 BOLTJSON_ROUNDS=5 python -m pytest tests -q
 cargo +nightly fuzz run read -- -dict=fuzz/json.dict      # or: repair, stream, write
 ```
 
+## The page to try it
+
+`web` has the page where people can try the repair. The first command makes it, and the second one uses it in Chrome or Edge like a visitor would:
+
+```sh
+python web/build.py
+node web/test.mjs
+```
+
 ## My tools
 
 `tools` has what I use while working on the code. Most of it only runs on Windows, because that's what I have. This one is good to know, and it also has a part for Linux and macOS:

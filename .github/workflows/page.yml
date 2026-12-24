@@ -1,0 +1,41 @@
+# Puts the page where people can try the repair on GitHub Pages. In the settings of the repository, the source for
+# pages has to be "GitHub Actions".
+name: page
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "crates/core/src/**", ".github/workflows/page.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: page
+
+jobs:
+  page:
+    # There are only pages for public repositories.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - run: python3 -I web/build.py
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node web/test.mjs "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/out
+      - id: deployment
+        uses: actions/deploy-pages@v5
