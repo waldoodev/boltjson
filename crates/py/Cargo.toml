@@ -1,0 +1,26 @@
+[package]
+name = "boltjson-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "boltjson"
+crate-type = ["cdylib"]
+
+[features]
+default = ["direct"]
+# Writing reads the objects of Python right from memory. This is about twice as fast, but it needs
+# some unsafe code, all of it in the crate `peek`. Without this feature there is none.
+direct = ["peek/direct"]
+# A function that only measures. It is not in the packages.
+lab = []
+
+[dependencies]
+boltjson = { path = "../core" }
+peek = { package = "boltjson-peek", path = "../peek" }
+pyo3 = "0.30"
+
+[build-dependencies]
+pyo3-build-config = "0.30"

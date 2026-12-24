@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="468" viewBox="0 0 640 468" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Reading and writing twitter.json in Python</title>
+<desc>loads: boltjson 523 µs, fastsimdjson 601 µs, ssrjson 712 µs, orjson 929 µs, jiter 889 µs, msgspec 1,150 µs, json 2,697 µs; dumps: boltjson 72 µs, fastsimdjson 167 µs, ssrjson 101 µs, orjson 178 µs, jiter 218 µs, msgspec 222 µs, json 2,254 µs</desc>
+<style>
+.cover { transform: translateX(512px) }
+@media (prefers-reduced-motion: no-preference) {
+  .cover { animation: race linear 1s 0.6s both }
+}
+@keyframes race { from { transform: none } }
+</style>
+<rect width="640" height="468" rx="8" fill="#0d1117"/>
+<text x="24" y="40" fill="#efefef" font-size="16" font-weight="600" text-anchor="start">The same file, all at the same speed: who is done first?</text>
+<text x="24" y="60" fill="#9c9c9c" font-size="12" font-weight="400" text-anchor="start">Python 3.12, twitter.json (632 KB). Shorter is better.</text>
+<text x="24" y="90" fill="#efefef" font-size="13" font-weight="600" text-anchor="start">Reading, loads()</text>
+<text x="616" y="90" fill="#9c9c9c" font-size="12" font-weight="400" text-anchor="end">1.8× faster than orjson</text>
+<path d="M128,100 h178.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-178.0 z" fill="#338ced"/>
+<text x="318.044" y="112.5" fill="#efefef" font-size="12.5" font-weight="600" text-anchor="start">523 µs</text>
+<path d="M128,122 h205.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-205.1 z" fill="#868686"/>
+<text x="345.104" y="134.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">601 µs</text>
+<path d="M128,144 h243.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-243.5 z" fill="#868686"/>
+<text x="383.52" y="156.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">712 µs</text>
+<path d="M128,166 h305.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-305.1 z" fill="#868686"/>
+<text x="445.117" y="178.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">889 µs</text>
+<path d="M128,188 h319.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-319.3 z" fill="#868686"/>
+<text x="459.256" y="200.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">929 µs</text>
+<path d="M128,210 h396.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-396.0 z" fill="#868686"/>
+<text x="536" y="222.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">1,150 µs</text>
+<rect class="cover" style="animation-duration:3.68s" x="128" y="98" width="500" height="130" fill="#0d1117"/>
+<text x="24" y="112.5" fill="#efefef" font-size="12.5" font-weight="600" text-anchor="start">boltjson</text>
+<text x="24" y="134.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">fastsimdjson</text>
+<text x="24" y="156.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">ssrjson</text>
+<text x="24" y="178.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">jiter</text>
+<text x="24" y="200.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">orjson</text>
+<text x="24" y="222.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">msgspec</text>
+<path d="M128,97 V229" stroke="#474747"/>
+<text x="24" y="260" fill="#efefef" font-size="13" font-weight="600" text-anchor="start">Writing, dumps()</text>
+<text x="616" y="260" fill="#9c9c9c" font-size="12" font-weight="400" text-anchor="end">2.5× faster than orjson</text>
+<path d="M128,270 h124.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-124.7 z" fill="#338ced"/>
+<text x="264.655" y="282.5" fill="#efefef" font-size="12.5" font-weight="600" text-anchor="start">72 µs</text>
+<path d="M128,292 h177.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-177.7 z" fill="#868686"/>
+<text x="317.736" y="304.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">101 µs</text>
+<path d="M128,314 h296.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-296.5 z" fill="#868686"/>
+<text x="436.495" y="326.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">167 µs</text>
+<path d="M128,336 h316.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-316.1 z" fill="#868686"/>
+<text x="456.108" y="348.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">178 µs</text>
+<path d="M128,358 h388.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-388.3 z" fill="#868686"/>
+<text x="528.263" y="370.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">218 µs</text>
+<path d="M128,380 h396.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-396.0 z" fill="#868686"/>
+<text x="536" y="392.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">222 µs</text>
+<rect class="cover" style="animation-duration:3.56s" x="128" y="268" width="500" height="130" fill="#0d1117"/>
+<text x="24" y="282.5" fill="#efefef" font-size="12.5" font-weight="600" text-anchor="start">boltjson</text>
+<text x="24" y="304.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">ssrjson</text>
+<text x="24" y="326.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">fastsimdjson</text>
+<text x="24" y="348.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">orjson</text>
+<text x="24" y="370.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">jiter</text>
+<text x="24" y="392.5" fill="#efefef" font-size="12.5" font-weight="400" text-anchor="start">msgspec</text>
+<path d="M128,267 V399" stroke="#474747"/>
+<path d="M24,414 H616" stroke="#30363d"/>
+<text x="24" y="432" fill="#9c9c9c" font-size="11.5" font-weight="400" text-anchor="start">Python's own json needs 2,697 µs to read it and 2,254 µs to write it.</text>
+<text x="24" y="448" fill="#9c9c9c" font-size="11.5" font-weight="400" text-anchor="start">In slow motion: reading is drawn 2,500 times slower than it is, writing 12,500 times.</text>
+<rect x="0.5" y="0.5" width="639" height="467" rx="8" fill="none" stroke="#30363d"/>
+</svg>

@@ -1,0 +1,45 @@
+[package]
+name = "boltjson-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+boltjson = { path = "../crates/core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[[bin]]
+name = "read"
+path = "read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "repair"
+path = "repair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream"
+path = "stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "write"
+path = "write.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,374 @@
+{
+ "dumps twitter": [
+  {
+   "who": "boltjson",
+   "bytes": 466906,
+   "best_us": 68.7,
+   "median_us": 71.5
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 466906,
+   "best_us": 96.7,
+   "median_us": 101.0
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 466906,
+   "best_us": 155.3,
+   "median_us": 167.0
+  },
+  {
+   "who": "orjson",
+   "bytes": 466906,
+   "best_us": 160.1,
+   "median_us": 177.9
+  },
+  {
+   "who": "jiter",
+   "bytes": 466906,
+   "best_us": 206.8,
+   "median_us": 218.0
+  },
+  {
+   "who": "msgspec",
+   "bytes": 466906,
+   "best_us": 208.1,
+   "median_us": 222.3
+  },
+  {
+   "who": "yyjson",
+   "bytes": 466906,
+   "best_us": 1012.9,
+   "median_us": 1172.8
+  },
+  {
+   "who": "rapidjson",
+   "bytes": 466906,
+   "best_us": 1298.4,
+   "median_us": 1379.3
+  },
+  {
+   "who": "ujson",
+   "bytes": 472950,
+   "best_us": 1352.5,
+   "median_us": 1410.2
+  },
+  {
+   "who": "json",
+   "bytes": 466906,
+   "best_us": 2161.1,
+   "median_us": 2254.5
+  }
+ ],
+ "dumps citm_catalog": [
+  {
+   "who": "boltjson",
+   "bytes": 500299,
+   "best_us": 187.1,
+   "median_us": 194.45
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 500299,
+   "best_us": 245.6,
+   "median_us": 253.8
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 500299,
+   "best_us": 260.1,
+   "median_us": 269.5
+  },
+  {
+   "who": "orjson",
+   "bytes": 500299,
+   "best_us": 304.1,
+   "median_us": 333.1
+  },
+  {
+   "who": "msgspec",
+   "bytes": 500299,
+   "best_us": 344.0,
+   "median_us": 357.6
+  },
+  {
+   "who": "jiter",
+   "bytes": 500299,
+   "best_us": 459.5,
+   "median_us": 532.7
+  },
+  {
+   "who": "yyjson",
+   "bytes": 500299,
+   "best_us": 1285.4,
+   "median_us": 1565.5500000000002
+  },
+  {
+   "who": "ujson",
+   "bytes": 500709,
+   "best_us": 2026.4,
+   "median_us": 2127.25
+  },
+  {
+   "who": "rapidjson",
+   "bytes": 500299,
+   "best_us": 2214.9,
+   "median_us": 2341.2
+  },
+  {
+   "who": "json",
+   "bytes": 500299,
+   "best_us": 3158.7,
+   "median_us": 3257.55
+  }
+ ],
+ "dumps github_events": [
+  {
+   "who": "boltjson",
+   "bytes": 53329,
+   "best_us": 7.05625,
+   "median_us": 7.36875
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 53329,
+   "best_us": 10.01875,
+   "median_us": 10.578125
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 53329,
+   "best_us": 12.2,
+   "median_us": 13.0875
+  },
+  {
+   "who": "orjson",
+   "bytes": 53329,
+   "best_us": 14.6,
+   "median_us": 15.725
+  },
+  {
+   "who": "jiter",
+   "bytes": 53329,
+   "best_us": 20.1375,
+   "median_us": 21.6875
+  },
+  {
+   "who": "msgspec",
+   "bytes": 53329,
+   "best_us": 22.0,
+   "median_us": 23.35
+  },
+  {
+   "who": "yyjson",
+   "bytes": 53329,
+   "best_us": 49.0,
+   "median_us": 58.0
+  },
+  {
+   "who": "rapidjson",
+   "bytes": 53329,
+   "best_us": 81.0,
+   "median_us": 90.05
+  },
+  {
+   "who": "ujson",
+   "bytes": 55858,
+   "best_us": 98.7,
+   "median_us": 103.1
+  },
+  {
+   "who": "json",
+   "bytes": 53329,
+   "best_us": 177.6,
+   "median_us": 182.9
+  }
+ ],
+ "dumps mini_twitter": [
+  {
+   "who": "boltjson",
+   "bytes": 466906,
+   "best_us": 68.2,
+   "median_us": 73.3
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 466906,
+   "best_us": 102.2,
+   "median_us": 104.6
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 466906,
+   "best_us": 162.3,
+   "median_us": 173.2
+  },
+  {
+   "who": "orjson",
+   "bytes": 466906,
+   "best_us": 160.5,
+   "median_us": 178.9
+  },
+  {
+   "who": "jiter",
+   "bytes": 466906,
+   "best_us": 209.1,
+   "median_us": 223.7
+  },
+  {
+   "who": "msgspec",
+   "bytes": 466906,
+   "best_us": 211.5,
+   "median_us": 226.25
+  },
+  {
+   "who": "yyjson",
+   "bytes": 466906,
+   "best_us": 1028.1,
+   "median_us": 1242.9
+  },
+  {
+   "who": "rapidjson",
+   "bytes": 466906,
+   "best_us": 1220.5,
+   "median_us": 1296.2
+  },
+  {
+   "who": "ujson",
+   "bytes": 472950,
+   "best_us": 1342.9,
+   "median_us": 1402.8
+  },
+  {
+   "who": "json",
+   "bytes": 466906,
+   "best_us": 2138.6,
+   "median_us": 2224.45
+  }
+ ],
+ "dumps canada": [
+  {
+   "who": "boltjson",
+   "bytes": 2090234,
+   "best_us": 1051.4,
+   "median_us": 1109.85
+  },
+  {
+   "who": "orjson",
+   "bytes": 2090234,
+   "best_us": 1763.5,
+   "median_us": 1826.7
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 2090234,
+   "best_us": 1831.8,
+   "median_us": 1893.45
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 2090234,
+   "best_us": 3008.4,
+   "median_us": 3097.4
+  },
+  {
+   "who": "msgspec",
+   "bytes": 2090234,
+   "best_us": 3500.5,
+   "median_us": 3581.0
+  },
+  {
+   "who": "jiter",
+   "bytes": 2090234,
+   "best_us": 3558.6,
+   "median_us": 3651.55
+  },
+  {
+   "who": "yyjson",
+   "bytes": 2090234,
+   "best_us": 4541.2,
+   "median_us": 4759.950000000001
+  },
+  {
+   "who": "ujson",
+   "bytes": 2090234,
+   "best_us": 8808.1,
+   "median_us": 8954.05
+  },
+  {
+   "who": "rapidjson",
+   "bytes": 2090234,
+   "best_us": 32553.3,
+   "median_us": 33135.100000000006
+  },
+  {
+   "who": "json",
+   "bytes": 2090234,
+   "best_us": 33146.1,
+   "median_us": 33645.0
+  }
+ ],
+ "dumps vectors": [
+  {
+   "who": "boltjson",
+   "bytes": 1925768,
+   "best_us": 938.6,
+   "median_us": 992.6
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 1925338,
+   "best_us": 1929.3,
+   "median_us": 1986.8000000000002
+  },
+  {
+   "who": "fastsimdjson",
+   "bytes": 1925768,
+   "best_us": 2875.4,
+   "median_us": 2938.4
+  },
+  {
+   "who": "orjson",
+   "bytes": 1925768,
+   "best_us": 3677.9,
+   "median_us": 3783.4
+  },
+  {
+   "who": "jiter",
+   "bytes": 1925768,
+   "best_us": 4023.4,
+   "median_us": 4126.7
+  },
+  {
+   "who": "yyjson",
+   "bytes": 1925909,
+   "best_us": 4851.2,
+   "median_us": 5030.8
+  },
+  {
+   "who": "msgspec",
+   "bytes": 1925768,
+   "best_us": 6317.9,
+   "median_us": 6521.9
+  },
+  {
+   "who": "ujson",
+   "bytes": 1924810,
+   "best_us": 9221.3,
+   "median_us": 9490.5
+  },
+  {
+   "who": "json",
+   "bytes": 1925338,
+   "best_us": 30653.7,
+   "median_us": 31620.199999999997
+  },
+  {
+   "who": "rapidjson",
+   "bytes": 1925338,
+   "best_us": 32361.4,
+   "median_us": 33342.2
+  }
+ ]
+}

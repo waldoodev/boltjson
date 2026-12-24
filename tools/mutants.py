@@ -1,0 +1,377 @@
+"""Do the tests notice mistakes? Plants one at a time in a copy of the code and runs the tests with it.
+
+Usage: python -I tools/mutants.py [WORD ...] [--at-once N] [--list] [--python 3.15t]
+WORD is a part of a file name or of what is wrong. This works on copies in bench/out/mutants, never
+on the real files. If it says NOT NOTICED, a test is missing.
+
+Python without the global lock has its own way to write, so it has its own list of mistakes. That is the
+one for `--python 3.15t` or 3.14t, from tools/get_pythons.py.
+"""
+import argparse
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+COPIES = ROOT / "bench/out/mutants"
+READ, WRITE, REPAIR = "crates/core/src/read/", "crates/core/src/write/", "crates/core/src/repair/"
+PEEK, PY, LOADS = "crates/peek/src/", "crates/py/src/write/", "crates/py/src/"
+
+MISTAKES = [
+    # Reading
+    (READ + "numbers.rs", "whole numbers can start with a zero",
+     " || (digits.len() > 1 && digits[0] == b'0') || digits.is_empty() {", " || digits.is_empty() {"),
+    (READ + "numbers.rs", "a minus is fine for a type without one",
+     "if !is_whole(digits) || (<$type>::MIN == 0 && digits.len() < text.len()) {", "if !is_whole(digits) {"),
+    (READ + "check.rs", "very long numbers cannot be too large",
+     "if has_power || (!is_whole && self.at - start > f64::MAX_10_EXP as usize) {", "if has_power {"),
+    (READ + "rows.rs", "the last of four numbers can have too many digits",
+     "if a > 16 || b > 16 || c > 16 || d > 16 {", "if a > 16 || b > 16 || c > 16 {"),
+    (READ + "rows.rs", "there can be nothing after a point", "        if points >> 31 != 0 {\n            return None;\n        }\n", ""),
+    (READ + "scan.rs", "the last control character is a usual one", "splat(simd, 0x9F);", "splat(simd, 0x9E);"),
+    (READ + "scan.rs", "a backslash at the end of a block is forgotten", "*carry = (codes & backslash) >> 63;", "*carry = 0;"),
+    (READ + "reader.rs", "one level too many", "if self.depth == DEEPEST {", "if self.depth == DEEPEST + 1 {"),
+    (READ + "open.rs", "one level too many for Python", "if STEEP + outer.len() + 1 == DEEPEST {", "if STEEP + outer.len() == DEEPEST {"),
+    (READ + "open.rs", "`fals` is enough", "eight << 24 == FALSE << 24", "eight << 32 == FALSE << 32"),
+    (READ + "open.rs", "no comma is needed if it is deep", "        if !is_new {\n", "        if false && !is_new {\n"),
+    (READ + "open.rs", "a name is known if half of it is the same",
+     "same.trailing_ones() as usize >= len\n", "same.trailing_ones() as usize >= len / 2\n"),
+    (READ + "open.rs", "long names are all the same", "_ => text.get(start..end) == self.text.get(..len),", "_ => true,"),
+    (READ + "open.rs", "a short text is known if a longer one starts with it",
+     "&& same.trailing_ones() as usize > len\n", "&& same.trailing_ones() as usize >= len\n"),
+    # What is remembered about objects
+    (READ + "open.rs", "the first character of a step does not matter",
+     "if same.to_bitmask() as u32 | step.spare != u32::MAX {", "if same.to_bitmask() as u32 | step.spare | 1 != u32::MAX {"),
+    (READ + "open.rs", "more spaces before a value do not matter",
+     "            && (step.ends || self.reader.bytes(after, after + 1).is_some_and(|b| b[0] > b' '))\n", ""),
+    (READ + "open.rs", "an object without a model has all values",
+     "Some(other) => other.model.is_some() && other.same[i] == known.same[i],", "Some(other) => other.same[i] == known.same[i],"),
+    (READ + "open.rs", "objects can be learned that have a name twice", "            && self.maker.count(&object) == count\n", ""),
+    (READ + "open.rs", "names with escapes are learned as they are",
+     "            if name.has_escapes() {\n                return None;\n            }\n", ""),
+    (READ + "open.rs", "a value that has changed is still the same",
+     "if same.as_deref() != self.reader.bytes(pos, after) {", "if false && same.as_deref() != self.reader.bytes(pos, after) {"),
+    (READ + "open.rs", "a step can be as long as it wants",
+     "if text.len() > u8::MAX as usize * CHUNK - 2 * LONG && i < count {", "if false && i < count {"),
+    # Reading what is still coming in
+    ("crates/core/src/live.rs", "one level too many in a stream", "if self.open.len() == DEEPEST {", "if self.open.len() == DEEPEST + 1 {"),
+    ("crates/core/src/live.rs", "a number can end anywhere", "        if !number.can_end() {\n", "        if false && !number.can_end() {\n"),
+    ("crates/core/src/live.rs", "nothing is shown of `1e+`", "Number::Power | Number::Sign => digits", "Number::Power => digits"),
+    # The repair
+    (REPAIR + "brackets.rs", "`(5,)` is a number", "is_only_one && (open.is_call || !open.has_comma)", "is_only_one"),
+    (REPAIR + "build.rs", "sets of Python are objects",
+     "            if is_first {\n                return self.change_into_list();\n            }\n", ""),
+    (REPAIR + "build.rs", "a member in a list does not end it",
+     "if list.count > 0 && is_in_object && !is_item {", "if false && list.count > 0 && is_in_object && !is_item {"),
+    (REPAIR + "build.rs", "the last object of a list never goes on",
+     "if is_object && first != self.text.part(name.start, name.end) {", "if false && is_object && first != self.text.part(name.start, name.end) {"),
+    (REPAIR + "escapes.rs", "paths of Windows are not doubtful", "&& is_command() || is_path(bytes, at)", "&& is_command()"),
+    (REPAIR + "find.rs", "JSON in the thoughts of a model counts", "    if has_more { last } else { 0 }\n", "    let _ = has_more;\n    0\n"),
+    # Writing
+    (WRITE + "strings.rs", "a short text starts late",
+     "*part(room, len % 8) = b.to_le_bytes();", "*part(room, len % 8 + 1) = b.to_le_bytes();"),
+    (WRITE + "strings.rs", "the wrong one of three characters", "text[len / 2]", "text[len / 3]"),
+    (WRITE + "strings.rs", "a block with escapes is one too far", "let done = first + 64 * i;", "let done = first + 64 * (i + 1);"),
+    (WRITE + "digits.rs", "a number has a digit too many", "if n < 1_000_000_000 {", "if n < 1_000_000_001 {"),
+    (WRITE + "digits.rs", "a large number is cut in the wrong place", "(front / EIGHT, front % EIGHT)", "(front / (EIGHT - 1), front % EIGHT)"),
+    (WRITE + "mod.rs", "a long text has too little room", "if *at + len + LINE > Stage::SIZE {", "if *at + len > Stage::SIZE {"),
+    (WRITE + "wholes.rs", "no bracket or comma before a list",
+     "        if i == 0 {\n            room[0] = before;\n        }\n", ""),
+    (WRITE + "wholes.rs", "the bracket comes before each four",
+     "        if i == 0 {\n            room[0] = before;\n        }\n", "        room[0] = before;\n"),
+    (WRITE + "wholes.rs", "a million counts as small", "if size < 1_000_000 {", "if size <= 1_000_000 {"),
+    (WRITE + "wholes.rs", "the thousands have no minus",
+     "NEXT[if is_negative { ZERO - front } else { ZERO + front }]", "NEXT[ZERO + front]"),
+    (WRITE + "wholes.rs", "a digit less", "text << 16 | (len + 2) << 56;", "text << 16 | (len + 1) << 56;"),
+    (WRITE + "wholes.rs", "`true` is as long as `false`", "end += 6 - flag as usize;", "end += 6;"),
+    (WRITE + "wholes.rs", "two flags change places", "(c as usize) << 2 | (d as usize) << 3", "(c as usize) << 3 | (d as usize) << 2"),
+    (WRITE + "types.rs", "small numbers are one too large",
+     "(self as i64).wrapping_add(ZERO as i64) as u64", "(self as i64).wrapping_add(ZERO as i64 + 1) as u64"),
+    (WRITE + "types.rs", "the largest numbers are small", "(self as u64).saturating_add(ZERO)", "(self as u64).wrapping_add(ZERO)"),
+    # Python's objects
+    (PEEK + "direct.rs", "one name is not compared",
+     "        name == known[turn.member as usize].name_address()\n",
+     "        name == known[turn.member as usize].name_address() || turn.position == 3\n"),
+    (PEEK + "direct.rs", "dicts can have more members than the ones before",
+     "        if dict.len() != turns.len() {\n            return false;\n        }\n", ""),
+    (PEEK + "direct.rs", "deep lines are not filled with spaces",
+     "    if last >= HALF {\n        *part(room, HALF) = [b' '; HALF];\n    }\n", ""),
+    (PEEK + "direct.rs", "the smallest negative numbers have no minus",
+     "Some(if is_negative { -size } else { size })", "Some(if is_negative && size > 1 { -size } else { size })"),
+    (PEEK + "shapes.rs", "sorted names get the wrong values",
+     "Turn { position: positions[turn.position as usize], ..*turn }", "Turn { position: turn.position, ..*turn }"),
+    (PEEK + "objects.rs", "UUIDs can have more than 128 bits",
+     "        if digits.get(4).is_some_and(|&digit| digit >= 1 << (128 - 4 * BITS)) {\n            return None;\n        }\n", ""),
+    (PEEK + "objects.rs", "all texts are of the usual kind",
+     "            if state & COMPACT == 0 {\n                return None;\n            }\n", ""),
+    (PEEK + "places.rs", "a class never changes",
+     "        NonZeroU32::new(version_of(object))\n", "        let _ = object;\n        NonZeroU32::new(1)\n"),
+    (PEEK + "arrays.rs", "each array has its items in order",
+     "if flags & IN_ORDER == 0 || dtype.is_null() {", "if dtype.is_null() {"),
+    (PEEK + "arrays.rs", "bytes in the other order are fine",
+     "if !USUAL_ORDER.contains(&order) || !(1..=Array::MOST).contains(&count) {", "if !(1..=Array::MOST).contains(&count) {"),
+    (PEEK + "arrays.rs", "arrays can be too deep", "!(1..=Array::MOST).contains(&count)", "!(1..=64).contains(&count)"),
+    (PEEK + "arrays.rs", "only 1 is true", "from.add(i).read() } != 0;", "from.add(i).read() } == 1;"),
+    (PEEK + "arrays.rs", "items are one byte long", "data.add(start * size_of::<T>())", "data.add(start)"),
+    # The Python package
+    (PY + "sorted.rs", "a dict can grow while it is written",
+     "        if spot.position != dict.len() {\n", "        if spot.position > dict.len() + 1 {\n"),
+    (PY + "sorted.rs", "no other code can run", "let can_change = HAS_LOCK && !had_others;", "let can_change = false;"),
+    (PY + "sorted.rs", "names that start the same are not compared",
+     "a.cmp(&b).then_with(|| text(i).cmp(text(j))).then(i.cmp(&j))", "a.cmp(&b).then(i.cmp(&j))"),
+    (PY + "known.rs", "shorter names are not filled up", "        member.text[len..start].fill(b' ');\n", ""),
+    (PY + "known.rs", "names are sorted by length",
+     "turns.sort_unstable_by(|(a, _), (b, _)| a.as_bytes().cmp(b.as_bytes()));",
+     "turns.sort_unstable_by(|(a, _), (b, _)| a.as_bytes().len().cmp(&b.as_bytes().len()));"),
+    (PY + "others.rs", "nobody knows that other code has run", "        self.calls += 1;\n", ""),
+    (PY + "others.rs", "enums that are texts are not written as texts",
+     "        // What an object is comes before all that its class says.\n        if let Some(base) = base\n",
+     "        if let (Some(base), None) = (base, kind)\n"),
+    (PY + "others.rs", "large negative names are small", "let at = if number.unsigned_abs() <= SMALL as u64 {", "let at = if number <= SMALL {"),
+    (PY + "classes.rs", "classes that have changed are still known",
+     "Lasts::With(version) => self.class_version(value) == Some(version),", "Lasts::With(_) => true,"),
+    (PY + "classes.rs", "the table of classes gets full", "const MOST: usize = PLACES / 2;", "const MOST: usize = 2 * PLACES;"),
+    (PY + "classes.rs", "an enum with its own `value` is a usual one",
+     "return Ok(class.is(usual) && is_same().unwrap_or(false));", "return Ok(class.is(usual) || is_same().unwrap_or(true));"),
+    (PY + "classes.rs", "numbers made from those of numpy are numbers",
+     "if !class.is_subclass(&whole)? || !is_from(class, \"numpy\") {", "if !class.is_subclass(&whole)? {"),
+    (PY + "classes.rs", "each class with the name UUID is one", "is_from(class, \"uuid\") && class.qualname()", "class.qualname()"),
+    (PY + "zones.rs", "all zones are the same",
+     "Some((zone, offset)) if zone.as_ptr() as usize == address => Some(Some(*offset)),", "Some((_, offset)) => Some(Some(*offset)),"),
+    (PY + "arrays.rs", "each part of an array is the first one",
+     "at = writer.some(items, row, first == 0, at);", "at = writer.some(items, row, true, at);"),
+    (PY + "arrays.rs", "a row is cut in two", "let most = MANY / row * row;", "let most = MANY;"),
+    (PY + "arrays.rs", "the first part comes again and again", "arrays.copy(array, start + first, items)", "arrays.copy(array, start, items)"),
+    (PY + "arrays.rs", "arrays can be as deep as they want",
+     "        if self.depth == DEEPEST {\n            return self.error(\"Recursion limit reached\");\n        }\n", ""),
+    (PY + "arrays.rs", "numbers can lie anywhere", "if !is_native || !is_aligned {", "if !is_native {"),
+    (LOADS + "read.rs", "half a character is only wrong at the end of a text",
+     "Some(first) if first < 0xDC00 && all.peek().is_none() =>", "Some(first) if first < 0xDC00 =>"),
+    (LOADS + "read.rs", "a text that ends in the middle of a character has one more",
+     "if !chunk.invalid().is_empty() && (chunks.peek().is_some() || !is_cut()) {", "if !chunk.invalid().is_empty() {"),
+    (LOADS + "memory.rs", "the collector stays off", "            let _ = enable.bind(self.py).call0();\n", "            let _ = enable;\n"),
+    (LOADS + "memory.rs", "the collector is on afterwards, even if it was off",
+     "        if !is_enabled.bind(py).call0()?.is_truthy()? {\n            return Ok(None);\n        }\n", "        let _ = is_enabled;\n"),
+    (LOADS + "memory.rs", "calls can be inside of each other forever",
+     "        if count == Self::MOST {\n            return None;\n        }\n", ""),
+    (LOADS + "stream.rs", "a part stays there after the whole value has come",
+     "let has_part = self.tree.part.take().is_some();", "let has_part = self.tree.part.take().is_none() && false;"),
+    (LOADS + "stream.rs", "half a character at the end is fine", "if self.cut.is_some() && !self.repair {", "if false && !self.repair {"),
+    (LOADS + "stream.rs", "what somebody else has put there gets longer",
+     "if !container.get_item(&place).is_ok_and(|value| value.is(&part.value)) {", "if container.get_item(&place).is_err() {"),
+    (LOADS + "stream.rs", "names at the same place are the same",
+     "Some(known) if known.bind(py).to_str().is_ok_and(|known| known == name) => {", "Some(known) => {"),
+    (LOADS + "stream.rs", "thoughts cannot end between two pieces",
+     "self.text.floor_char_boundary(self.thoughts.saturating_sub(tag.len()));", "self.text.floor_char_boundary(self.thoughts);"),
+    (LOADS + "stream.rs", "nobody looks at what comes after the document",
+     "rest.chars().all(|c| c == '`' || c.is_whitespace())", "rest.chars().all(|_| true)"),
+]
+
+# For Python without the global lock.
+FREE = [
+    (PEEK + "at_once.rs", "a dict is read without its lock",
+     "        let _lock = Lock::new(dict, &mut section);\n        // SAFETY: nobody else can change the dict",
+     "        let _ = &mut section;\n        // SAFETY: nobody else can change the dict"),
+    (PEEK + "at_once.rs", "a row of numbers is read without its lock",
+     """    let lock;
+    let items = if let Some(list) = value.as_list() {
+        lock = Lock::now(value);
+        if lock.is_none() {
+            return false;
+        }
+""", "    let items = if let Some(list) = value.as_list() {\n"),
+    (PEEK + "at_once.rs", "a dict inside another one is read without its lock",
+     """            let _lock = Lock::now(value)?;
+            let mut spot =
+                Spot { place""", """            let mut spot =
+                Spot { place"""),
+    (PEEK + "at_once.rs", "a list inside another one is read without its lock",
+     """            let _lock;
+            let items = if let Some(list) = value.as_list() {
+                _lock = Lock::now(value)?;
+""", "            let items = if let Some(list) = value.as_list() {\n"),
+    (PEEK + "at_once.rs", "a list is read without its lock",
+     "        let _lock = Lock::of_row(row, &mut section);\n", "        let _ = &mut section;\n"),
+    (PEEK + "at_once.rs", "many numbers are read without a lock",
+     "        let _lock = Lock::of_row(items, &mut section);\n", "        let _ = &mut section;\n"),
+    (PEEK + "at_once.rs", "a sorted dict is read without its lock",
+     """        let _lock = Lock::new(dict, &mut section);
+        // SAFETY: the same.
+        let seen = unsafe { Dict::new(dict) };
+        let (count, inside)""", """        let _ = &mut section;
+        let seen = unsafe { Dict::new(dict) };
+        let (count, inside)"""),
+    (PEEK + "at_once.rs", "a sorted dict inside another one is read without its lock",
+     "        let _lock = Lock::now(value)?;\n        let (count, mut line) =\n", "        let (count, mut line) =\n"),
+    (PEEK + "at_once.rs", "a dict with strange names is read without its lock",
+     """        let _lock = Lock::new(dict, &mut section);
+        // SAFETY: the same.
+        let seen = unsafe { Dict::new(dict) };
+        let result = if let Some(members) = seen.members() {
+            self.all_strangers""", """        let _ = &mut section;
+        let seen = unsafe { Dict::new(dict) };
+        let result = if let Some(members) = seen.members() {
+            self.all_strangers"""),
+    (PEEK + "lock.rs", "the lock of somebody else is given back",
+     "if take(object) { Some(Lock { object, section: None }) } else { None }",
+     "let lock = Lock { object, section: None };\n            if take(object) { Some(lock) } else { None }"),
+    (PEEK + "lock.rs", "nobody tells those who wait",
+     "            if result.is_err() {\n                wake(self.object);\n            }\n", "            let _ = result;\n"),
+    (PEEK + "at_once.rs", "an empty dict has only one bracket",
+     """                return match spot.before {
+                    NONE => None,
+                    _ => close::<PRETTY>(b'}', room, spot.at, depth),
+                };
+""", "                return close::<PRETTY>(b'}', room, spot.at, depth);\n"),
+    (PEEK + "at_once.rs", "hidden names are written after a strange one",
+     "    if is_class && is_hidden(name) {\n        return Ok(());\n    }\n", "    let _ = is_class;\n"),
+    (PEEK + "at_once.rs", "hidden names have only usual letters",
+     "Some(Characters::Two(text)) => text.first() == Some(&u16::from(b'_')),", "Some(Characters::Two(_)) => false,"),
+    (PEEK + "at_once.rs", "rows can be longer than the first one",
+     "    items.len() == numbers.len()\n", "    items.len() >= numbers.len()\n"),
+    (PEEK + "at_once.rs", "large whole numbers lose their last digits",
+     "(size <= LARGEST_WHOLE).then_some((number, true))", "Some((number, true))"),
+    (PEEK + "at_once.rs", "sorted dicts with as many members have the same names",
+     "if turns.len() == count && are_there(members.clone(), turns, &shapes.members) {", "if turns.len() == count {"),
+    (PEEK + "at_once.rs", "sorted dicts can have more members than the last one",
+     "if turns.len() == count && are_there(", "if are_there("),
+    (PEEK + "at_once.rs", "a value is never given back",
+     """            // This is not the last reference to the value as long as the dict is locked.
+            drop(stop);
+        } else {
+""", "            mem::forget(stop);\n        } else {\n"),
+    (PEEK + "at_once.rs", "a value that is left for later does not count",
+     "                    (spot.before, spot.here) = (spot.here, next);\n", "                    spot.here = next;\n"),
+    (PY + "at_once.rs", "the text goes on at its old place",
+     "Some(Once::Full) => self.make_room(at),", "Some(Once::Full) => self.make_room(&mut { *at }),"),
+    (PY + "at_once.rs", "each strange name is the first one",
+     "let is_first = before == NONE && shared.is_none();", "let is_first = before == NONE;"),
+    (PY + "at_once.rs", "values are kept after an error", "        self.later.finish();\n", ""),
+    (PEEK + "at_once.rs", "a short list is read in pieces if there is no room left",
+     "            Stop::Full if !is_short || line.position == 0 => Ok(stop),\n", "            Stop::Full => Ok(stop),\n"),
+    (PEEK + "at_once.rs", "many numbers can start anywhere in a short list",
+     "let look = if is_short && !starts_with_numbers(items) { usize::MAX } else { look };", "let _ = starts_with_numbers(items);"),
+    (PY + "at_once.rs", "the first number of a short list is from another moment",
+     "if line.position == 0 && row.is_short() {", "if false && row.is_short() {"),
+    (PY + "at_once.rs", "the numbers of a short list are from another moment than the rest",
+     "let has_to_be_all = position == 0 && items.is_short();", "let has_to_be_all = false && items.is_short();"),
+    (PY + "mod.rs", "deep lists are read piece by piece",
+     "if self.depth >= STEEP || self.direct.is_none() {", "if self.direct.is_none() {"),
+    (PY + "sorted.rs", "nobody can change a dict in between",
+     "if !HAS_LOCK && positions.len() != self.known", "if false && positions.len() != self.known"),
+]
+lock = threading.Lock()
+
+
+def say(*words):
+    with lock:
+        print(*words, flush=True)
+
+
+def build(copy, target, python):
+    """Builds the Python package of this copy. Returns where it is, or None."""
+    env, command = dict(os.environ), ["cargo", "build", "--release", "-p", "boltjson-python", "--color", "never"]
+    built, name = target / "release/libboltjson.so", "boltjson.so"
+    if sys.platform == "win32":
+        # The same as in py_build.sh.
+        kind = "x86_64-pc-windows-gnullvm"
+        linker = next((ROOT / "bench/tools/llvm").glob("*/bin/x86_64-w64-mingw32-clang.exe"))
+        env |= {"PYO3_USE_RAW_DYLIB": "1", "CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER": linker.as_posix()}
+        command += ["--target", kind]
+        built, name = target / kind / "release/boltjson.dll", "boltjson.pyd"
+    elif sys.platform == "darwin":
+        env["RUSTFLAGS"] = "-C link-arg=-undefined -C link-arg=dynamic_lookup"
+        built = target / "release/libboltjson.dylib"
+    # The last one is so that it does not get a copy of Python itself.
+    env |= {"PYO3_PYTHON": str(python), "CARGO_TARGET_DIR": str(target), "PYO3_BUILD_EXTENSION_MODULE": "1"}
+    if subprocess.run(command, cwd=copy, env=env, capture_output=True).returncode:
+        return None
+    place = copy / "place"
+    place.mkdir(exist_ok=True)
+    shutil.copyfile(built, place / name)
+    return place
+
+
+def test(copy, target, python, is_engine):
+    """Says what the tests make of this copy: None if they notice nothing."""
+    if is_engine:
+        # Some parts of the engine are only there for Python, and are mostly tested from there.
+        return test_with(copy, target, python, True) or test_with(copy, target, python, False)
+    return test_with(copy, target, python, False)
+
+
+def test_with(copy, target, python, in_rust):
+    if in_rust:
+        env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
+        if subprocess.run(["cargo", "test", "-p", "boltjson", "--no-run"], cwd=copy, env=env, capture_output=True).returncode:
+            return "DOES NOT BUILD"
+        where, command = copy, ["cargo", "test", "-p", "boltjson", "--tests", "--no-fail-fast", "--color", "never"]
+    else:
+        place = build(copy, target, python)
+        if place is None:
+            return "DOES NOT BUILD"
+        env = {**os.environ, "PYTHONPATH": str(place), "PYTHONUTF8": "1"}
+        where, command = ROOT, [python, "-m", "pytest", "tests", "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore"]
+    try:
+        done = subprocess.run(command, cwd=where, env=env, capture_output=True, text=True, errors="replace", timeout=400)
+    except subprocess.TimeoutExpired:
+        return "it never ends"
+    if done.returncode == 0:
+        return None
+    failed = [line for line in done.stdout.splitlines() if "FAILED" in line and "test result" not in line]
+    return failed[0].removeprefix("FAILED ").removeprefix("test ")[:70] if failed else "the process ends"
+
+
+def work(number, left, unnoticed, version):
+    copy, target = COPIES / str(number), ROOT / f"target/mutants{version}{number}"
+    python = ROOT / "bench/tools/python" / version / "tools/python.exe" if version else sys.executable
+    while True:
+        try:
+            file, wrong, old, new = left.get_nowait()
+        except queue.Empty:
+            return
+        shutil.rmtree(copy / "crates", ignore_errors=True)
+        # Cargo looks at the times of the files, so they have to be new ones.
+        shutil.copytree(ROOT / "crates", copy / "crates", copy_function=shutil.copyfile)
+        for other in ("Cargo.toml", "Cargo.lock", "README.md"):
+            shutil.copyfile(ROOT / other, copy / other)
+        path = copy / file
+        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8", newline="\n")
+        how = test(copy, target, python, file.startswith("crates/core"))
+        if how is None or how == "DOES NOT BUILD":
+            unnoticed.append(wrong)
+        say(f"{'NOT NOTICED' if how is None else 'noticed':11}  {file.split('/')[1]}/{path.name + ':':12} {wrong:55} {how or ''}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("words", nargs="*")
+    parser.add_argument("--at-once", type=int, default=3)
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--python", default="")
+    args = parser.parse_args()
+    left, unnoticed = queue.Queue(), []
+    for file, wrong, old, new in FREE if args.python else MISTAKES:
+        count = (ROOT / file).read_text(encoding="utf-8").count(old)
+        assert count == 1, f"{file} has changed, so this one has to change as well: {wrong} ({count})"
+        if not args.words or any(word in f"{file}: {wrong}" for word in args.words):
+            left.put((file, wrong, old, new))
+            if args.list:
+                print(f"{file}: {wrong}")
+    if args.list:
+        return
+    count = left.qsize()
+    workers = [threading.Thread(target=work, args=(n, left, unnoticed, args.python)) for n in range(args.at_once)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    print(f"{count - len(unnoticed)} of {count} noticed")
+    sys.exit(bool(unnoticed))
+
+
+main()

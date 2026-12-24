@@ -1,0 +1,89 @@
+{
+ "texts": 3623,
+ "tools": {
+  "boltjson": {
+   "right": 0.990339497653878,
+   "us": 5.993127072651044,
+   "kinds": {
+    "text ends too early": 1.0,
+    "text around it": 1.0,
+    "extra commas": 1.0,
+    "missing comma": 1.0,
+    "missing colon": 1.0,
+    "quotes in one string": 0.9433962264150944,
+    "quotes in all strings": 0.9523809523809523,
+    "JSON in a string": 1.0,
+    "missing quote at the end": 0.9644444444444444,
+    "missing quote at the start": 0.9429824561403509,
+    "string without quotes": 1.0,
+    "missing closing bracket": 0.9627659574468085,
+    "extra closing bracket": 0.9946524064171123,
+    "wrong closing bracket": 1.0,
+    "Python": 0.9836065573770492,
+    "JavaScript": 1.0,
+    "comments": 1.0,
+    "line ends in strings": 1.0,
+    "single backslashes": 1.0,
+    "backslashes everywhere": 1.0,
+    "curly quotes": 1.0,
+    "dots for the rest": 1.0
+   }
+  },
+  "json_repair": {
+   "right": 0.7910571349710185,
+   "us": 88.99390003196649,
+   "kinds": {
+    "text ends too early": 0.9698924731182795,
+    "text around it": 0.7636363636363637,
+    "extra commas": 0.9571428571428572,
+    "missing comma": 0.9779411764705882,
+    "missing colon": 0.4064748201438849,
+    "quotes in one string": 0.7358490566037735,
+    "quotes in all strings": 0.6428571428571429,
+    "JSON in a string": 0.0,
+    "missing quote at the end": 0.5155555555555555,
+    "missing quote at the start": 0.8508771929824561,
+    "string without quotes": 1.0,
+    "missing closing bracket": 0.7021276595744681,
+    "extra closing bracket": 0.8823529411764706,
+    "wrong closing bracket": 0.7925531914893617,
+    "Python": 0.8360655737704918,
+    "JavaScript": 0.9142857142857143,
+    "comments": 0.900709219858156,
+    "line ends in strings": 0.6666666666666666,
+    "single backslashes": 0.0,
+    "backslashes everywhere": 0.14285714285714285,
+    "curly quotes": 0.7777777777777778,
+    "dots for the rest": 0.8432432432432433
+   }
+  },
+  "jsonrepair": {
+   "right": 0.6754071211703009,
+   "us": 16.883963566105315,
+   "kinds": {
+    "text ends too early": 0.9634408602150538,
+    "text around it": 0.0659090909090909,
+    "extra commas": 1.0,
+    "missing comma": 0.9889705882352942,
+    "missing colon": 0.960431654676259,
+    "quotes in one string": 0.4528301886792453,
+    "quotes in all strings": 0.38095238095238093,
+    "JSON in a string": 0.0,
+    "missing quote at the end": 0.8,
+    "missing quote at the start": 0.5394736842105263,
+    "string without quotes": 1.0,
+    "missing closing bracket": 0.6382978723404256,
+    "extra closing bracket": 0.3850267379679144,
+    "wrong closing bracket": 0.3829787234042553,
+    "Python": 0.8852459016393442,
+    "JavaScript": 1.0,
+    "comments": 0.6666666666666666,
+    "line ends in strings": 1.0,
+    "single backslashes": 0.0,
+    "backslashes everywhere": 0.11428571428571428,
+    "curly quotes": 1.0,
+    "dots for the rest": 1.0
+   }
+  }
+ }
+}

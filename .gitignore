@@ -1,0 +1,15 @@
+/target
+/.cargo
+/.venv
+/bench/data
+/bench/out
+/bench/rivals
+/bench/tools
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+/.hypothesis
+/.mypy_cache
+__pycache__
+*.pyd
+*.so

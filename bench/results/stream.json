@@ -1,0 +1,110 @@
+[
+ {
+  "kind": "items",
+  "characters": 1169,
+  "pieces": 281,
+  "ms": {
+   "boltjson": 0.039300008211284876,
+   "jiter": 0.295500794891268,
+   "partial_json_parser": 10.358600149629638,
+   "langchain": 18.0138002615422,
+   "json_repair": 38.7789003434591
+  }
+ },
+ {
+  "kind": "items",
+  "characters": 14033,
+  "pieces": 3489,
+  "ms": {
+   "boltjson": 0.4844999930355698,
+   "jiter": 32.56981591403019,
+   "partial_json_parser": 814.576826604025,
+   "langchain": 2486.709162365878,
+   "json_repair": 4561.472080425301
+  }
+ },
+ {
+  "kind": "items",
+  "characters": 139748,
+  "pieces": 35006,
+  "ms": {
+   "boltjson": 4.949599999235943,
+   "jiter": 3524.6956709694737,
+   "partial_json_parser": 144661.8282608911,
+   "langchain": 264147.28289405373,
+   "json_repair": 424880.94934409985
+  }
+ },
+ {
+  "kind": "file",
+  "characters": 1168,
+  "pieces": 281,
+  "ms": {
+   "boltjson": 0.060699996538460255,
+   "jiter": 0.13860067701898515,
+   "partial_json_parser": 10.323099908418953,
+   "langchain": 13.430999853881076,
+   "json_repair": 39.982100133784115
+  }
+ },
+ {
+  "kind": "file",
+  "characters": 10248,
+  "pieces": 2529,
+  "ms": {
+   "boltjson": 0.7535000040661544,
+   "jiter": 4.990552611707244,
+   "partial_json_parser": 766.139471999486,
+   "langchain": 894.1195248422446,
+   "json_repair": 2809.6389185477165
+  }
+ },
+ {
+  "kind": "file",
+  "characters": 100513,
+  "pieces": 25148,
+  "ms": {
+   "boltjson": 7.482199987862259,
+   "jiter": 404.6732163250757,
+   "partial_json_parser": 115818.7786391878,
+   "langchain": 91389.63424120643,
+   "json_repair": 271982.2003947047
+  }
+ },
+ {
+  "kind": "mistake",
+  "characters": 1170,
+  "pieces": 281,
+  "ms": {
+   "boltjson": 1.2051000085193664,
+   "jiter": null,
+   "partial_json_parser": null,
+   "langchain": null,
+   "json_repair": 36.663000035332516
+  }
+ },
+ {
+  "kind": "mistake",
+  "characters": 14034,
+  "pieces": 3489,
+  "ms": {
+   "boltjson": 148.82510001189075,
+   "jiter": null,
+   "partial_json_parser": null,
+   "langchain": null,
+   "json_repair": 4200.866484649305
+  }
+ },
+ {
+  "kind": "mistake",
+  "characters": 139749,
+  "pieces": 35006,
+  "ms": {
+   "boltjson": 15429.283200006466,
+   "jiter": null,
+   "partial_json_parser": null,
+   "langchain": null,
+   "json_repair": 409078.9491565937
+  }
+ }
+]

@@ -1,0 +1,274 @@
+//! Finding the JSON in a longer text.
+
+use super::build::Start;
+use super::escapes::{unescaped, without_entities};
+use super::look::{Kind, Text, effort};
+use super::out::Out;
+use super::words;
+use crate::error::{Error, ErrorKind, Result};
+
+/// Where a document is.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    pub at: usize,
+    pub start: Start,
+    /// It does not go on after this.
+    pub limit: usize,
+    /// It does not matter what comes after the document.
+    pub is_sure: bool,
+}
+
+/// Some models write what they think before the answer, and there can be JSON in it.
+pub(super) fn after_thinking(all: &str) -> usize {
+    let is_json = all.trim_start().starts_with(['{', '[']);
+    if is_json || !["</think", "</reasoning>"].into_iter().any(|tag| all.contains(tag)) {
+        return 0;
+    }
+    let ends = ["</think>", "</thinking>", "</reasoning>"];
+    let end = |tag: &str| all.rfind(tag).map(|at| at + tag.len());
+    let last = ends.into_iter().filter_map(end).max().unwrap_or(0);
+    // If there is nothing after it, it is better to take what there is.
+    let has_more = all[last..].contains(['{', '[']);
+    if has_more { last } else { 0 }
+}
+
+/// The tag after the thoughts, if a text starts with some.
+pub fn end_of_thoughts(all: &str) -> Option<&'static str> {
+    let tags =
+        [("<think>", "</think>"), ("<thinking>", "</thinking>"), ("<reasoning>", "</reasoning>")];
+    let (_, end) = tags.into_iter().find(|(start, _)| all.trim_start().starts_with(start))?;
+    Some(end)
+}
+
+/// How sure it is that something is what the text is about.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// Some words in brackets, but at the start of the text.
+    Words,
+    /// This could be a number of a source, or an empty list that is only mentioned.
+    Mention,
+    /// The members of an object, but there is no bracket.
+    Members,
+    /// JSON in the middle of a line. It could be an example before the real thing.
+    Inline,
+    Block,
+}
+
+/// Finds the next document in a text.
+///
+/// If there is one already, then others only count if they are right after it, in a block of
+/// their own, or at the start of a line.
+pub(super) fn find_document(text: &Text<'_>, from: usize, is_next: bool) -> Option<Place> {
+    let place = |at, start| Place { at, start, limit: text.all.len(), is_sure: false };
+    let first = first_after(text, from, is_next);
+    // The first good place, as long as there could be a better one.
+    let mut best: Option<(Rank, Place)> = None;
+    let mut keep = |rank: Rank, place: Place| {
+        if !is_next && best.is_none_or(|(other, _)| other < rank) {
+            best = Some((rank, place));
+        }
+    };
+    let mut at = first;
+    loop {
+        let rest = text.all.as_bytes().get(at..).unwrap_or_default();
+        let is_special = |byte: &u8| matches!(byte, b'{' | b'[' | b'(' | b'`' | b'"' | 0xE2 | 0xEF);
+        match rest.iter().position(is_special) {
+            Some(len) => at += len,
+            None => break,
+        }
+        let is_start = at == first || text.column(at).is_some();
+        if text.is_fence(at) {
+            let (name, inside) = text.fence(at);
+            if let Some(start) = start_of_block(text, inside, name) {
+                let limit = text.end_of_block(inside);
+                let found = Place { at: inside, start, limit, is_sure: false };
+                if is_start || name == "json" {
+                    return Some(Place { is_sure: true, ..found });
+                }
+                keep(Rank::Block, found);
+            }
+            at = inside.max(at + 3);
+            continue;
+        }
+        if let Some((kind, len)) = text.opener(at) {
+            let next = text.skip(at + len);
+            let is_plain = text.plain(next).is_some_and(|end| text.is_alone(end));
+            let is_strong = match kind {
+                Kind::Object => is_member(text, next) || text.is_name_without_colon(next),
+                Kind::Array => text.value(next) && !is_plain || is_start && is_list(text, next),
+                Kind::Round => false,
+            };
+            if kind == Kind::Round && !is_start {
+                // `callback({"a": 1})`
+                at += len;
+                continue;
+            }
+            // `Here it is: {"a": 1}` can be only an example before the real one, but not if it has
+            // more lines.
+            let is_first = is_strong && is_start;
+            let end = if is_first { None } else { text.end_in_line(at) };
+            if is_first || is_strong && !is_next && end.is_none() {
+                return Some(Place { is_sure: true, ..place(at, Start::Bracket) });
+            }
+            let has_value = text.holds_values(at + len);
+            match kind {
+                _ if is_strong => keep(Rank::Inline, place(at, Start::Bracket)),
+                _ if has_value || text.stops(next) => {
+                    if is_next && at == first {
+                        return Some(place(at, Start::Bracket));
+                    }
+                    keep(Rank::Mention, place(at, Start::Bracket));
+                }
+                Kind::Object | Kind::Array if at == first => {
+                    keep(Rank::Words, place(at, Start::Bracket));
+                }
+                _ => {}
+            }
+            at = end.unwrap_or(at + len);
+            continue;
+        }
+        if is_start && text.quote(at).is_some() && is_member(text, at) {
+            // `"a": 1}`
+            keep(Rank::Members, place(at, Start::Member));
+        }
+        at += text.width(at);
+    }
+    if best.is_none() && !is_next {
+        // `callback(5);`
+        let bracket = text.call(first);
+        if let Some(end) = bracket.and_then(|at| text.end_in_line(at)) {
+            let is_all = text.is_end(text.skip(end + text.comma(end)));
+            return is_all.then(|| place(first, Start::Bracket));
+        }
+        return has_items(text, first).then(|| place(first, Start::Item));
+    }
+    best.map(|(_, place)| place)
+}
+
+/// Are there several values here, but no brackets around them? There must be nothing else.
+fn has_items(text: &Text<'_>, first: usize) -> bool {
+    let mut at = first;
+    let mut count = 0;
+    loop {
+        let quote = text.quote(at);
+        let end = match quote {
+            Some((quote, len)) => text.next_quote(at + len, quote).map(|end| end + text.width(end)),
+            None => text.plain(at),
+        };
+        // The text can end in the middle of the last one.
+        let Some(end) = end else { return count > 0 && quote.is_some() };
+        count += 1;
+        let next = text.skip_after(end);
+        let comma = text.comma(next);
+        if let Some((Kind::Array, len)) = text.closer(next) {
+            return text.is_end(text.skip(next + len));
+        }
+        at = text.skip(next + comma);
+        if text.is_end(at) {
+            return count > 1;
+        }
+        if comma == 0 && !text.breaks(end, next) {
+            return false;
+        }
+    }
+}
+
+/// Where the text goes on after the last document, or after space at its start.
+fn first_after(text: &Text<'_>, from: usize, is_next: bool) -> usize {
+    let mut at = text.skip(from);
+    loop {
+        let len = match text.closer(at) {
+            _ if !is_next => 0,
+            Some((_, len)) => len,
+            None => text.comma(at),
+        };
+        if len == 0 {
+            return at;
+        }
+        at = text.skip(at + len);
+    }
+}
+
+/// Is there a member of an object here? Without quotes around its name, there has to be
+/// something behind it that cannot be anything else but a value.
+fn is_member(text: &Text<'_>, at: usize) -> bool {
+    let value = |colon: usize| text.value(text.skip(colon + text.colon(colon)));
+    let is_member = text.name(at).is_some_and(|name| name.is_quoted || value(name.colon));
+    // `{{"a": 1}}`
+    is_member || text.is_nested(at) && text.get(at) == b'{'
+}
+
+/// Is there an item here, and a comma after it?
+fn is_list(text: &Text<'_>, at: usize) -> bool {
+    text.plain(at).is_some_and(|end| text.comma(text.skip(end)) != 0)
+}
+
+/// Finds out if there is JSON in a block of code.
+fn start_of_block(text: &Text<'_>, at: usize, name: &str) -> Option<Start> {
+    let Some((_, len)) = text.opener(at) else {
+        let is_start = text.quote(at).is_some() && is_member(text, at);
+        return is_start.then_some(Start::Member);
+    };
+    let next = text.skip(at + len);
+    let is_json = name.to_ascii_lowercase().starts_with("json");
+    let is_start =
+        is_json || text.value(next) || text.closer(next).is_some() || is_member(text, next);
+    is_start.then_some(Start::Bracket)
+}
+
+/// There are no brackets in the text. If it is nothing but one value, that is fine as well.
+pub(super) fn single_value(all: &str, out: &mut Out) -> Result<()> {
+    let mut content = all.trim().trim_end_matches(',').trim_end();
+    if let Some(rest) = content.strip_prefix("```") {
+        let rest = rest.trim_end_matches('`').trim();
+        // The first word can be the name of the language.
+        content = match rest.split_once(char::is_whitespace) {
+            Some((name, rest)) if name.bytes().all(|c| c.is_ascii_alphanumeric()) => rest.trim(),
+            _ => rest,
+        };
+    }
+    if let Some(word) = words::known(content) {
+        out.add(word);
+        return Ok(());
+    }
+    if let Some(number) = words::number(content) {
+        out.add(&number);
+        return Ok(());
+    }
+    let effort = effort(content);
+    let text = Text::new(content, &effort);
+    let nothing = Error { kind: ErrorKind::NoJson, position: 0 };
+    let (quote, len) = text.quote(0).ok_or(nothing)?;
+    let last = content.char_indices().next_back().map_or(0, |(at, _)| at);
+    let is_end = text.quote(last).is_some_and(|(other, _)| quote.ends_with(other));
+    let end = match last >= len && is_end {
+        true => last,
+        // The last quote is missing, but this is only sure if there are no others.
+        false if text.next_quote(len, quote).is_none() => content.len(),
+        false => return Err(nothing),
+    };
+    out.add("\"");
+    out.contents(text.part(len, end), false, end == content.len());
+    out.add("\"");
+    Ok(())
+}
+
+/// If all quotes of a document have a backslash, or are written in the way of web pages, then
+/// this takes it away.
+pub(super) fn without_disguise(all: &str) -> Option<String> {
+    // Whatever comes after the first quote of the document does not matter any more.
+    let bracket = all.find(['{', '[']).unwrap_or(0);
+    let start = all[bracket..].find('"').map_or(all, |len| &all[..=bracket + len]);
+    let is_first = |mark: &str| {
+        let Some(at) = start.find(mark) else { return false };
+        let before = start[..at].trim_end_matches('\\').trim_end();
+        let before = before.trim_end_matches("\\n").trim_end();
+        before.is_empty() || before.ends_with(['{', '['])
+    };
+    if start.ends_with("\\\"") && is_first("\\\"") {
+        return unescaped(all);
+    }
+    let entities = ["&quot;", "&#34;", "&#x22;"];
+    let has_entity = start.contains('&') && entities.into_iter().any(is_first);
+    if has_entity { without_entities(all) } else { None }
+}

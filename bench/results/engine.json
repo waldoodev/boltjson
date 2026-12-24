@@ -1,0 +1,524 @@
+{
+ "parse": [
+  {
+   "who": "boltjson",
+   "bytes": 631515,
+   "best_ns": 63400.0,
+   "median_ns": 65400.0
+  },
+  {
+   "who": "simdjson",
+   "bytes": 631515,
+   "best_ns": 95000.0,
+   "median_ns": 96700.0
+  },
+  {
+   "who": "Glaze",
+   "bytes": 631515,
+   "best_ns": 193500.0,
+   "median_ns": 196600.0
+  },
+  {
+   "who": "yyjson",
+   "bytes": 631515,
+   "best_ns": 206900.0,
+   "median_ns": 221200.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 631515,
+   "best_ns": 231500.0,
+   "median_ns": 241700.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 631515,
+   "best_ns": 250100.0,
+   "median_ns": 258600.0
+  },
+  {
+   "who": "RapidJSON",
+   "bytes": 631515,
+   "best_ns": 492800.0,
+   "median_ns": 569000.0
+  },
+  {
+   "who": "nlohmann",
+   "bytes": 631515,
+   "best_ns": 3177400.0,
+   "median_ns": 3300700.0
+  }
+ ],
+ "parse_borrowed": [
+  {
+   "who": "boltjson",
+   "bytes": 631515,
+   "best_ns": 43650.0,
+   "median_ns": 44600.0
+  },
+  {
+   "who": "simdjson",
+   "bytes": 631515,
+   "best_ns": 71300.0,
+   "median_ns": 72800.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 631515,
+   "best_ns": 215000.0,
+   "median_ns": 225300.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 631515,
+   "best_ns": 234100.0,
+   "median_ns": 242700.0
+  }
+ ],
+ "write": [
+  {
+   "who": "boltjson",
+   "bytes": 81927,
+   "best_ns": 3425.0,
+   "median_ns": 3496.3
+  },
+  {
+   "who": "simdjson",
+   "bytes": 81927,
+   "best_ns": 3492.6,
+   "median_ns": 3540.7
+  },
+  {
+   "who": "Glaze",
+   "bytes": 81927,
+   "best_ns": 8472.7,
+   "median_ns": 8800.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 81927,
+   "best_ns": 24000.0,
+   "median_ns": 25700.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 81927,
+   "best_ns": 31333.3,
+   "median_ns": 32066.7
+  },
+  {
+   "who": "yyjson",
+   "bytes": 81927,
+   "best_ns": 36450.0,
+   "median_ns": 37750.0
+  },
+  {
+   "who": "RapidJSON",
+   "bytes": 81927,
+   "best_ns": 62600.0,
+   "median_ns": 91000.0
+  },
+  {
+   "who": "nlohmann",
+   "bytes": 81927,
+   "best_ns": 414500.0,
+   "median_ns": 421600.0
+  }
+ ],
+ "write_reuse": [
+  {
+   "who": "boltjson",
+   "bytes": 81927,
+   "best_ns": 3045.2,
+   "median_ns": 3109.7
+  },
+  {
+   "who": "simdjson",
+   "bytes": 81927,
+   "best_ns": 3308.3,
+   "median_ns": 3351.7
+  },
+  {
+   "who": "Glaze",
+   "bytes": 81927,
+   "best_ns": 6333.3,
+   "median_ns": 6521.4
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 81927,
+   "best_ns": 23375.0,
+   "median_ns": 23525.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 81927,
+   "best_ns": 28933.3,
+   "median_ns": 29533.3
+  }
+ ],
+ "write_mixed": [
+  {
+   "who": "boltjson",
+   "bytes": 81803,
+   "best_ns": 4159.1,
+   "median_ns": 4239.1
+  },
+  {
+   "who": "simdjson",
+   "bytes": 81803,
+   "best_ns": 4705.0,
+   "median_ns": 4785.0
+  },
+  {
+   "who": "Glaze",
+   "bytes": 81803,
+   "best_ns": 7107.7,
+   "median_ns": 7338.5
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 81803,
+   "best_ns": 23400.0,
+   "median_ns": 23600.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 81803,
+   "best_ns": 29066.7,
+   "median_ns": 29933.3
+  }
+ ],
+ "parse_canada": [
+  {
+   "who": "boltjson",
+   "bytes": 2251051,
+   "best_ns": 655200.0,
+   "median_ns": 668500.0
+  },
+  {
+   "who": "simdjson",
+   "bytes": 2251051,
+   "best_ns": 1342300.0,
+   "median_ns": 1353800.0
+  },
+  {
+   "who": "Glaze",
+   "bytes": 2251051,
+   "best_ns": 1503400.0,
+   "median_ns": 1524500.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 2251051,
+   "best_ns": 2009100.0,
+   "median_ns": 2157900.0
+  },
+  {
+   "who": "yyjson",
+   "bytes": 2251051,
+   "best_ns": 2083200.0,
+   "median_ns": 2263000.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 2251051,
+   "best_ns": 2646200.0,
+   "median_ns": 2703500.0
+  }
+ ],
+ "write_canada": [
+  {
+   "who": "boltjson",
+   "bytes": 2063469,
+   "best_ns": 268300.0,
+   "median_ns": 274100.0
+  },
+  {
+   "who": "Glaze",
+   "bytes": 2090142,
+   "best_ns": 1258400.0,
+   "median_ns": 1266500.0
+  },
+  {
+   "who": "simdjson",
+   "bytes": 2090234,
+   "best_ns": 1285500.0,
+   "median_ns": 1294400.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 2063469,
+   "best_ns": 1421000.0,
+   "median_ns": 1433400.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 2063469,
+   "best_ns": 1421000.0,
+   "median_ns": 1435700.0
+  },
+  {
+   "who": "yyjson",
+   "bytes": 2090234,
+   "best_ns": 2606600.0,
+   "median_ns": 2714200.0
+  }
+ ],
+ "parse_vectors": [
+  {
+   "who": "boltjson",
+   "bytes": 1925338,
+   "best_ns": 486300.0,
+   "median_ns": 491600.0
+  },
+  {
+   "who": "simdjson",
+   "bytes": 1925338,
+   "best_ns": 1715700.0,
+   "median_ns": 1734900.0
+  },
+  {
+   "who": "Glaze",
+   "bytes": 1925338,
+   "best_ns": 2409100.0,
+   "median_ns": 2437600.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 1925338,
+   "best_ns": 2652700.0,
+   "median_ns": 2693300.0
+  },
+  {
+   "who": "yyjson",
+   "bytes": 1925338,
+   "best_ns": 2852100.0,
+   "median_ns": 2917300.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 1925338,
+   "best_ns": 3285100.0,
+   "median_ns": 3329300.0
+  }
+ ],
+ "write_vectors": [
+  {
+   "who": "boltjson",
+   "bytes": 1923711,
+   "best_ns": 229500.0,
+   "median_ns": 234300.0
+  },
+  {
+   "who": "simdjson",
+   "bytes": 3266641,
+   "best_ns": 1531000.0,
+   "median_ns": 1554200.0
+  },
+  {
+   "who": "Glaze",
+   "bytes": 1922612,
+   "best_ns": 2079900.0,
+   "median_ns": 2098300.0
+  },
+  {
+   "who": "Serde",
+   "bytes": 1923711,
+   "best_ns": 2413100.0,
+   "median_ns": 2440900.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 1923711,
+   "best_ns": 2507200.0,
+   "median_ns": 2521000.0
+  },
+  {
+   "who": "yyjson",
+   "bytes": 1923711,
+   "best_ns": 2736300.0,
+   "median_ns": 2826200.0
+  }
+ ],
+ "parse_user": [
+  {
+   "who": "Glaze",
+   "bytes": 62,
+   "best_ns": 29.2,
+   "median_ns": 33.3
+  },
+  {
+   "who": "simdjson",
+   "bytes": 62,
+   "best_ns": 33.7,
+   "median_ns": 34.8
+  },
+  {
+   "who": "boltjson",
+   "bytes": 62,
+   "best_ns": 98.1,
+   "median_ns": 100.1
+  },
+  {
+   "who": "Serde",
+   "bytes": 62,
+   "best_ns": 110.1,
+   "median_ns": 112.4
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 62,
+   "best_ns": 110.8,
+   "median_ns": 122.4
+  }
+ ],
+ "parse_borrowed_user": [
+  {
+   "who": "simdjson",
+   "bytes": 62,
+   "best_ns": 40.1,
+   "median_ns": 41.7
+  },
+  {
+   "who": "boltjson",
+   "bytes": 62,
+   "best_ns": 44.5,
+   "median_ns": 45.4
+  },
+  {
+   "who": "Serde",
+   "bytes": 62,
+   "best_ns": 53.4,
+   "median_ns": 55.0
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 62,
+   "best_ns": 63.7,
+   "median_ns": 75.6
+  }
+ ],
+ "write_user": [
+  {
+   "who": "boltjson",
+   "bytes": 62,
+   "best_ns": 5.5,
+   "median_ns": 5.5
+  },
+  {
+   "who": "simdjson",
+   "bytes": 62,
+   "best_ns": 9.2,
+   "median_ns": 9.2
+  },
+  {
+   "who": "Glaze",
+   "bytes": 62,
+   "best_ns": 11.0,
+   "median_ns": 11.8
+  },
+  {
+   "who": "Serde",
+   "bytes": 62,
+   "best_ns": 34.9,
+   "median_ns": 37.5
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 62,
+   "best_ns": 59.7,
+   "median_ns": 59.9
+  }
+ ],
+ "parse_chat": [
+  {
+   "who": "Glaze",
+   "bytes": 348,
+   "best_ns": 276.6,
+   "median_ns": 286.1
+  },
+  {
+   "who": "simdjson",
+   "bytes": 348,
+   "best_ns": 312.5,
+   "median_ns": 321.1
+  },
+  {
+   "who": "boltjson",
+   "bytes": 348,
+   "best_ns": 404.0,
+   "median_ns": 412.1
+  },
+  {
+   "who": "Serde",
+   "bytes": 348,
+   "best_ns": 537.2,
+   "median_ns": 551.7
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 348,
+   "best_ns": 560.0,
+   "median_ns": 570.3
+  }
+ ],
+ "parse_borrowed_chat": [
+  {
+   "who": "simdjson",
+   "bytes": 348,
+   "best_ns": 151.4,
+   "median_ns": 155.9
+  },
+  {
+   "who": "boltjson",
+   "bytes": 348,
+   "best_ns": 218.4,
+   "median_ns": 224.2
+  },
+  {
+   "who": "Serde",
+   "bytes": 348,
+   "best_ns": 364.5,
+   "median_ns": 372.2
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 348,
+   "best_ns": 411.6,
+   "median_ns": 420.1
+  }
+ ],
+ "write_chat": [
+  {
+   "who": "boltjson",
+   "bytes": 348,
+   "best_ns": 31.5,
+   "median_ns": 31.7
+  },
+  {
+   "who": "simdjson",
+   "bytes": 348,
+   "best_ns": 32.0,
+   "median_ns": 32.8
+  },
+  {
+   "who": "Glaze",
+   "bytes": 348,
+   "best_ns": 69.9,
+   "median_ns": 71.1
+  },
+  {
+   "who": "Serde",
+   "bytes": 348,
+   "best_ns": 160.7,
+   "median_ns": 162.2
+  },
+  {
+   "who": "sonic-rs",
+   "bytes": 348,
+   "best_ns": 236.0,
+   "median_ns": 239.9
+  }
+ ]
+}

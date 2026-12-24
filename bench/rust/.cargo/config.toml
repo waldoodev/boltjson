@@ -1,0 +1,4 @@
+# Same treatment as the C++ rivals, which are built with -march=native.
+[build]
+rustflags = ["-C", "target-cpu=native"]
+target-dir = "../../target/race"

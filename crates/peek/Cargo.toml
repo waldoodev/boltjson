@@ -1,0 +1,23 @@
+[package]
+name = "boltjson-peek"
+description = "Reads Python's own objects right from memory. The only place with unsafe code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "peek"
+doctest = false
+
+[features]
+# Without this, there is no unsafe code in here at all, and `Direct::new` always returns `None`.
+direct = []
+
+[dependencies]
+boltjson = { path = "../core" }
+pyo3 = "0.30"
+
+[build-dependencies]
+pyo3-build-config = "0.30"

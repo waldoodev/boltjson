@@ -1,0 +1,336 @@
+# Benchmarks
+
+All numbers in the README and on this page, how they were measured, and how to do it again. The tables are filled in by a script from the files in [bench/results](../bench/results), so nobody has to copy numbers by hand.
+
+## How it was measured
+
+- One fast core of an Intel i5-13600KF (AVX2, no AVX-512), 32 GB of memory, Windows 11, Python 3.12.10, in December 2026.
+- Each library runs in a process of its own, always on the same core, with high priority. They take turns, seven rounds, and each round takes 0.3 seconds for one library and one file. The tables show the middle one of the seven.
+- It's my normal PC, so other programs were running too. Repeat it, and the numbers move by some percent. Don't care about differences of 5 %.
+- Every library gets its fastest way from `bytes` to Python objects and back to `bytes`. For fastsimdjson that's `dumpb`, for ssrjson `dumps_to_bytes`. If a library can only write a `str`, encoding it is part of its time.
+- Every process holds 32 MB of other memory. In a process with almost none, Windows takes the memory of large results back each time and hands it out again page by page. This hits all libraries, but not all of them each time, so it would be luck who wins.
+- Python's garbage collector is on, as it is in your program.
+
+The versions: orjson 3.13.0, fastsimdjson 2.3.0, ssrjson 0.0.27, msgspec 0.23.0, jiter 0.21.0, yyjson 4.0.6, pysimdjson 8.0.0, ujson 6.1.0, python-rapidjson 1.26, json_repair 0.64.10, jsonrepair 3.15.0.
+
+## Python: whole files
+
+twitter.json, citm_catalog.json, github_events.json and canada.json are the files that everybody uses for this. They come from the [simdjson](https://github.com/simdjson/simdjson) repository. The embeddings are 100 vectors with 1,536 numbers each, made by [a script](../bench/make_vectors.py).
+
+Reading, in µs:
+
+<!-- all loads -->
+| µs | boltjson | fastsimdjson | ssrjson | jiter | orjson | yyjson | msgspec | ujson | pysimdjson | json | rapidjson |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **523** | 601 | 712 | 889 | 929 | 977 | 1,150 | 1,460 | 1,621 | 2,697 | 2,834 |
+| citm_catalog.json, 1.7 MB | **1,062** | 1,256 | 1,896 | 2,193 | 2,230 | 2,665 | 2,493 | 3,807 | 3,571 | 5,984 | 6,899 |
+| github_events.json, 65 KB | **40.1** | 42.4 | 41.4 | 49.2 | 50.5 | 88.8 | 60.1 | 115.8 | 98.1 | 158.9 | 161.4 |
+| twitter.json without spaces, 467 KB | **522** | 597 | 668 | 818 | 911 | 1,037 | 994 | 1,314 | 1,620 | 2,348 | 2,936 |
+| canada.json, 2.3 MB | **2,497** | 3,390 | 4,599 | 5,098 | 5,259 | 4,461 | 5,826 | 10,654 | 5,975 | 25,085 | 40,944 |
+| embeddings, 2.0 MB | **1,432** | 3,092 | 3,193 | 3,647 | 3,575 | 3,886 | 4,124 | 6,785 | 4,205 | 13,411 | 22,194 |
+<!-- /all loads -->
+
+Writing, in µs:
+
+<!-- all dumps -->
+| µs | boltjson | ssrjson | fastsimdjson | orjson | jiter | msgspec | yyjson | rapidjson | ujson | json |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **71.5** | 101.0 | 167.0 | 177.9 | 218.0 | 222.3 | 1,172.8 | 1,379.3 | 1,410.2 | 2,254.5 |
+| citm_catalog.json, 1.7 MB | **194** | 254 | 270 | 333 | 533 | 358 | 1,566 | 2,341 | 2,127 | 3,258 |
+| github_events.json, 65 KB | **7.37** | 10.58 | 13.09 | 15.72 | 21.69 | 23.35 | 58.00 | 90.05 | 103.10 | 182.90 |
+| twitter.json without spaces, 467 KB | **73.3** | 104.6 | 173.2 | 178.9 | 223.7 | 226.2 | 1,242.9 | 1,296.2 | 1,402.8 | 2,224.4 |
+| canada.json, 2.3 MB | **1,110** | 1,893 | 3,097 | 1,827 | 3,652 | 3,581 | 4,760 | 33,135 | 8,954 | 33,645 |
+| embeddings, 2.0 MB | **993** | 1,987 | 2,938 | 3,783 | 4,127 | 6,522 | 5,031 | 33,342 | 9,490 | 31,620 |
+<!-- /all dumps -->
+
+With `OPT_SORT_KEYS`, with `OPT_INDENT_2`, and with both. A dash means that the library can't do that.
+
+<!-- all styles -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, names in order | **91.5** | 802.4 | - | 352.0 | 436.2 | 3,031.6 |
+| twitter.json, indented | **80.6** | 271.2 | 218.4 | 213.7 | 581.6 | 7,518.4 |
+| twitter.json, both | **111** | 839 | - | 390 | 796 | 8,336 |
+| citm_catalog.json, names in order | **239** | 1,009 | - | 439 | 481 | 4,360 |
+| citm_catalog.json, indented | **467** | 709 | 723 | 640 | 1,553 | 27,081 |
+| citm_catalog.json, both | **476** | 1,313 | - | 705 | 1,566 | 27,522 |
+| github_events.json, names in order | **9.09** | 52.80 | - | 25.30 | 35.48 | 235.30 |
+| github_events.json, indented | **8.60** | 20.00 | 12.90 | 18.86 | 60.80 | 617.85 |
+| github_events.json, both | **10.5** | 56.5 | - | 28.1 | 70.8 | 681.7 |
+<!-- /all styles -->
+
+### What these numbers don't show
+
+Benchmarks like this one use the same file again and again, and boltjson remembers what documents look like. So I also measured what happens when that doesn't help as much:
+
+- **20 different files.** That's twitter.json with the tweets in another order and with other texts and numbers in each file, written in turns: boltjson 82 µs, ssrjson 112 µs, fastsimdjson 189 µs, orjson 190 µs, msgspec 254 µs.
+- **Objects that are new each time.** Python keeps the UTF-8 of a text like `é` once a library has asked for it, so writing the same objects again is faster than writing them the first time. For the objects of twitter.json that `json` has just made, the first `dumps` takes 122 µs with boltjson, 183 µs with ssrjson, 222 µs with fastsimdjson and 268 µs with orjson. For github_events.json it's 14.6 µs with boltjson and 11.9 µs with ssrjson, so ssrjson wins that one. That's because `json` makes new strings for the names in each document. boltjson and orjson use the same ones again, and with objects from them boltjson is ahead there too: 9.7 against 12.4 µs, and 8.7 against 11.7 µs.
+- **Results that are kept.** If a program keeps the last eight results instead of dropping each one, reading twitter.json takes 545 µs with boltjson, 609 µs with fastsimdjson, 710 µs with ssrjson and 958 µs with orjson.
+
+## Python: small documents
+
+In ns. Here the call itself takes most of the time, and that's where ssrjson and msgspec are better.
+
+Reading:
+
+<!-- tiny loads -->
+| ns | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| null, 4 bytes | 31.5 | 31.2 | **20.4** | 54.5 | 25.2 | 888.6 |
+| number, 5 bytes | 44.4 | 68.7 | **27.5** | 61.1 | 35.2 | 934.6 |
+| short text, 13 bytes | 35.2 | 39.3 | **30.2** | 68.7 | 34.4 | 914.5 |
+| empty dict, 2 bytes | 36.4 | 41.7 | 26.6 | **21.7** | 33.5 | 907.8 |
+| message, 27 bytes | 56.7 | 65.9 | **51.6** | 97.8 | 66.4 | 996.9 |
+| answer, 74 bytes | **110** | 216 | 192 | 294 | 261 | 1,528 |
+| chat, 348 bytes | **382** | 477 | 437 | 566 | 562 | 2,352 |
+| people, 1,638 bytes | 2,467 | 2,706 | **2,249** | 2,987 | 2,936 | 8,258 |
+<!-- /tiny loads -->
+
+Writing:
+
+<!-- tiny dumps -->
+| ns | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| null, 4 bytes | 35.8 | 77.5 | **20.6** | 38.5 | 24.7 | 1,007.7 |
+| number, 5 bytes | 36.5 | 79.8 | **22.0** | 39.9 | 25.5 | 1,058.5 |
+| short text, 13 bytes | 37.0 | 82.0 | 73.4 | 44.7 | **26.2** | 532.9 |
+| empty dict, 2 bytes | 35.5 | 81.0 | 76.6 | 38.9 | **23.4** | 1,027.8 |
+| message, 27 bytes | 40.6 | 95.5 | 82.5 | 56.3 | **40.1** | 1,251.6 |
+| answer, 74 bytes | **67.3** | 153.7 | 137.7 | 110.8 | 153.5 | 1,850.0 |
+| chat, 348 bytes | **138** | 250 | 211 | 232 | 381 | 3,146 |
+| people, 1,638 bytes | **470** | 979 | 812 | 1,028 | 1,531 | 9,745 |
+<!-- /tiny dumps -->
+
+## Python: other types
+
+Writing 1,000 values of each kind, in µs. A dash means that the library can't write them without a `default` function. `json` always gets such a function.
+
+<!-- types -->
+| µs for 1,000 | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| dicts, to compare | **37.4** | 72.2 | 58.0 | 69.4 | 117.8 | 580.5 |
+| dataclasses | **57.1** | - | - | 87.8 | 148.2 | 740.1 |
+| dataclasses with `slots` | **93.7** | - | - | 372.7 | 236.3 | 1,582.6 |
+| tuples | **31.4** | 50.9 | 37.1 | 35.1 | 76.6 | 413.3 |
+| `datetime` in UTC | **9.43** | - | - | 62.50 | 9.89 | 954.80 |
+| `datetime` with +02:00 | **10.3** | - | - | 65.7 | 20.1 | 955.8 |
+| `datetime`, each with a time zone of its own | **16.1** | - | - | 63.6 | 20.4 | 955.0 |
+| `datetime` with a `ZoneInfo` | **42.2** | - | - | 491.5 | 60.2 | 1,007.0 |
+| `datetime` without a time zone | **8.69** | - | - | 16.65 | 10.22 | 699.60 |
+| `date` | **5.11** | - | - | 9.29 | 5.90 | 438.20 |
+| UUIDs | **13.0** | - | - | 32.0 | 48.3 | 781.2 |
+| enums | **17.6** | 91.5 | - | 64.8 | 24.4 | 459.3 |
+| enums that are also a `str` | **9.22** | 15.43 | 9.89 | 10.81 | 16.49 | 30.38 |
+| whole numbers as names | **12.0** | 19.3 | - | 24.1 | 13.4 | 65.7 |
+| objects that go through `default` | 27.9 | **27.6** | - | 30.5 | 42.6 | 341.4 |
+| an array of numpy: `float64` | **3.16** | - | 8.66 | 10.91 | - | 282.65 |
+| `float32` | **1.86** | - | 8.03 | 15.94 | - | 307.20 |
+| `float64`, rounded to two places | **2.82** | - | 8.53 | 10.70 | - | 135.20 |
+| `float64`, 500 rows of 2 | **2.96** | - | 10.41 | 21.16 | - | 333.40 |
+| `int64` | **2.26** | - | 2.98 | 5.03 | - | 49.00 |
+| `int32`, 0 to 255 | **0.83** | - | 1.35 | 2.06 | - | 38.00 |
+| `bool` | **0.45** | - | 0.66 | 1.20 | - | 16.14 |
+| `datetime64` | **20.9** | - | - | 22.6 | - | 192.7 |
+| 1,000 arrays with 3 `float64` each | **68.4** | - | 112.5 | 148.7 | - | 1,495.6 |
+| 1,000 single `numpy.float64` | **12.6** | - | 14.7 | 20.6 | - | 273.6 |
+| 1,000 single `numpy.int64` | **8.13** | - | 11.27 | 16.04 | - | 754.60 |
+<!-- /types -->
+
+## Python without the global lock
+
+This is Python 3.15t. orjson has no version for it.
+
+One thread, reading, in µs:
+
+<!-- free loads -->
+| µs | boltjson | fastsimdjson | ssrjson | msgspec | jiter | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **542** | 568 | 576 | 983 | 840 | 2,441 |
+| citm_catalog.json, 1.7 MB | 1,987 | **1,949** | 2,320 | 3,279 | 2,587 | 6,009 |
+| github_events.json, 65 KB | 47.7 | **43.8** | 75.1 | 77.5 | 62.1 | 166.9 |
+| twitter.json without spaces, 467 KB | **529** | 554 | 599 | 921 | 769 | 2,094 |
+| canada.json, 2.3 MB | **3,367** | 4,489 | 4,470 | 6,264 | 5,053 | 27,392 |
+| embeddings, 2.0 MB | **1,440** | 3,014 | 2,973 | 3,787 | 3,421 | 12,086 |
+<!-- /free loads -->
+
+Writing:
+
+<!-- free dumps -->
+| µs | boltjson | fastsimdjson | ssrjson | msgspec | jiter | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **95.9** | 205.6 | 148.3 | 280.5 | 329.0 | 1,408.0 |
+| citm_catalog.json, 1.7 MB | **310** | 413 | 436 | 542 | 851 | 2,788 |
+| github_events.json, 65 KB | **9.50** | 14.51 | 12.96 | 26.70 | 29.60 | 159.90 |
+| twitter.json without spaces, 467 KB | **98.1** | 203.3 | 149.0 | 280.9 | 327.8 | 1,405.6 |
+| canada.json, 2.3 MB | **954** | 3,106 | 2,352 | 3,105 | 4,505 | 37,531 |
+| embeddings, 2.0 MB | **570** | 2,808 | 1,612 | 5,857 | 4,267 | 31,770 |
+<!-- /free dumps -->
+
+And now several threads with twitter.json. Each of them reads the same text or writes its own objects. The processor has 6 fast and 8 slow cores, so nobody gets 16 times as much done with 16 threads.
+
+<!-- threads -->
+| documents per second | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads |
+|---|--:|--:|--:|--:|--:|
+| loads, boltjson | 1,827 | 3,659 | 7,266 | 12,672 | 17,910 |
+| loads, fastsimdjson | 1,769 | 3,515 | 6,993 | 12,267 | 15,633 |
+| loads, ssrjson | 1,745 | 3,439 | 5,919 | 9,151 | 9,860 |
+| loads, msgspec | 1,009 | 1,995 | 3,998 | 6,991 | 8,931 |
+| loads, jiter | 1,196 | 1,993 | 3,986 | 6,930 | 9,872 |
+| loads, json | 408 | 813 | 1,622 | 2,844 | 4,017 |
+| dumps, boltjson | 10,135 | 19,899 | 39,823 | 68,163 | 81,956 |
+| dumps, fastsimdjson | 4,572 | 9,239 | 17,590 | 31,603 | 37,316 |
+| dumps, ssrjson | 6,576 | 13,308 | 26,036 | 44,738 | 47,719 |
+| dumps, msgspec | 3,540 | 7,037 | 13,054 | 23,210 | 24,802 |
+| dumps, jiter | 3,045 | 6,003 | 11,998 | 19,814 | 23,254 |
+| dumps, json | 710 | 1,400 | 2,642 | 4,046 | 4,561 |
+<!-- /threads -->
+
+Without the global lock, other threads can also change the data while it is being written. [bench/changing.py](../bench/changing.py) does that all the time: four threads write a value and four others change it. boltjson writes each dict and each short list as it was at one moment, and long lists in several pieces. There is never an error because of it. [How that works](how-it-works.md#python-without-the-global-lock).
+
+## The engine: Rust against C++
+
+The same structs in every language, those from the benchmark of simdjson itself. simdjson reads them with its reflection, Glaze with its own. The C++ libraries are built with GCC 16.2, `-O3 -march=native -std=c++26`, the Rust ones with `target-cpu=native`, fat LTO and one codegen unit. boltjson, simdjson and Glaze get bytes and check them for UTF-8. Serde and sonic-rs get a `&str` that is known to be valid, which is their fastest way. Serde also runs without `float_roundtrip`, so it is faster with floats but doesn't always find the closest one.
+
+Reading, in µs:
+
+<!-- engine reading -->
+| µs | boltjson | simdjson | Glaze | Serde | sonic-rs | yyjson | RapidJSON | nlohmann |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| twitter.json into structs | **65.4** | 96.7 | 196.6 | 258.6 | 241.7 | 221.2 | 569.0 | 3,300.7 |
+| the same, strings stay in the text | **44.6** | 72.8 | - | 242.7 | 225.3 | - | - | - |
+| canada.json | **668** | 1,354 | 1,524 | 2,158 | 2,704 | 2,263 | - | - |
+| embeddings (`f32`) | **492** | 1,735 | 2,438 | 2,693 | 3,329 | 2,917 | - | - |
+<!-- /engine reading -->
+
+Writing, in µs:
+
+<!-- engine writing -->
+| µs | boltjson | simdjson | Glaze | Serde | sonic-rs | yyjson | RapidJSON | nlohmann |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| twitter.json, the buffer is used again | **3.11** | 3.35 | 6.52 | 29.53 | 23.52 | - | - | - |
+| the same, tweets in random order | **4.24** | 4.79 | 7.34 | 29.93 | 23.60 | - | - | - |
+| the same, new memory each time | **3.50** | 3.54 | 8.80 | 32.07 | 25.70 | 37.75 | 91.00 | 421.60 |
+| canada.json | **274** | 1,294 | 1,266 | 1,436 | 1,433 | 2,714 | - | - |
+| embeddings (`f32`) | **234** | 1,554 | 2,098 | 2,441 | 2,521 | 2,826 | - | - |
+<!-- /engine writing -->
+
+Small documents, in ns. Reading:
+
+<!-- small reading -->
+| ns | boltjson | simdjson | Glaze | Serde | sonic-rs |
+|---|--:|--:|--:|--:|--:|
+| a user, 62 bytes | 100.1 | 34.8 | **33.3** | 112.4 | 122.4 |
+| the same, strings stay in the text | 45.4 | **41.7** | - | 55.0 | 75.6 |
+| a chat request, 348 bytes | 412 | 321 | **286** | 552 | 570 |
+| the same, strings stay in the text | 224 | **156** | - | 372 | 420 |
+<!-- /small reading -->
+
+Writing:
+
+<!-- small writing -->
+| ns | boltjson | simdjson | Glaze | Serde | sonic-rs |
+|---|--:|--:|--:|--:|--:|
+| a user | **5.50** | 9.20 | 11.80 | 37.50 | 59.90 |
+| a chat request | **31.7** | 32.8 | 71.1 | 162.2 | 239.9 |
+<!-- /small writing -->
+
+Where the C++ libraries are ahead, and why:
+
+- **Small documents with short texts.** A `std::string` has room for 15 characters inside of itself. A Rust `String` has to ask for memory for each text and give it back later, and on Windows that takes about 25 ns. If the texts stay in the document (`&str`), that goes away. For these two rows, the C++ code that looks for the fields was written by hand in the order they come in, which is the best case for simdjson.
+- Glaze isn't in the rows with borrowed texts because it leaves the escapes in there.
+
+Two more things about the rows above. If the text goes into new memory each time, boltjson and simdjson are level: which one is first changes from one run to the next. And simdjson writes the embeddings with more digits than needed, because it turns each `f32` into an `f64` first: 3,266,641 bytes against 1,923,711 of all others. That's a part of why it's slower there.
+
+The chart in the README shows the best run of each library in GB/s, like the charts of simdjson do. The tables here show the middle one. How fast Serde writes depends on where the compiler puts its code: 30 or 40 µs for the same file, from one build to the next. I took the faster build.
+
+## Broken JSON
+
+How often the original data comes back, for each kind of damage. The texts are made by [a script](../bench/repair/damage.py) from documents that I didn't use while writing the rules.
+
+<!-- repair kinds -->
+| | boltjson | json_repair | jsonrepair |
+|---|--:|--:|--:|
+| text ends too early | **100.0 %** | 97.0 % | 96.3 % |
+| text around it | **100.0 %** | 76.4 % | 6.6 % |
+| extra commas | **100.0 %** | 95.7 % | **100.0 %** |
+| missing comma | **100.0 %** | 97.8 % | 98.9 % |
+| missing colon | **100.0 %** | 40.6 % | 96.0 % |
+| quotes in one string | **94.3 %** | 73.6 % | 45.3 % |
+| quotes in all strings | **95.2 %** | 64.3 % | 38.1 % |
+| JSON in a string | **100.0 %** | 0.0 % | 0.0 % |
+| missing quote at the end | **96.4 %** | 51.6 % | 80.0 % |
+| missing quote at the start | **94.3 %** | 85.1 % | 53.9 % |
+| string without quotes | **100.0 %** | **100.0 %** | **100.0 %** |
+| missing closing bracket | **96.3 %** | 70.2 % | 63.8 % |
+| extra closing bracket | **99.5 %** | 88.2 % | 38.5 % |
+| wrong closing bracket | **100.0 %** | 79.3 % | 38.3 % |
+| Python | **98.4 %** | 83.6 % | 88.5 % |
+| JavaScript | **100.0 %** | 91.4 % | **100.0 %** |
+| comments | **100.0 %** | 90.1 % | 66.7 % |
+| line ends in strings | **100.0 %** | 66.7 % | **100.0 %** |
+| single backslashes | **100.0 %** | 0.0 % | 0.0 % |
+| backslashes everywhere | **100.0 %** | 14.3 % | 11.4 % |
+| curly quotes | **100.0 %** | 77.8 % | **100.0 %** |
+| dots for the rest | **100.0 %** | 84.3 % | **100.0 %** |
+| all texts | **99.0 %** | 79.1 % | 67.5 % |
+<!-- /repair kinds -->
+
+jsonrepair is made for a text that is JSON and nothing else, so some of these rows are not fair to it. json_repair cuts spaces at the end of texts, which counts as wrong here.
+
+## Answers that are still coming in
+
+The time for looking at the value after every piece of about four characters, all pieces together:
+
+<!-- stream -->
+| | boltjson | jiter | partial-json-parser | LangChain | json_repair |
+|---|--:|--:|--:|--:|--:|
+| 1,169 characters, many small values | **0.04 ms** | 0.30 ms | 10.4 ms | 18.0 ms | 38.8 ms |
+| 14,033 characters, many small values | **0.48 ms** | 32.6 ms | 815 ms | 2.5 s | 4.6 s |
+| 139,748 characters, many small values | **4.9 ms** | 3.5 s | 145 s | 264 s | 425 s |
+| 1,168 characters, one long text | **0.06 ms** | 0.14 ms | 10.3 ms | 13.4 ms | 40.0 ms |
+| 10,248 characters, one long text | **0.75 ms** | 5.0 ms | 766 ms | 894 ms | 2.8 s |
+| 100,513 characters, one long text | **7.5 ms** | 405 ms | 116 s | 91 s | 272 s |
+| 1,170 characters, with a mistake | **1.2 ms** | - | - | - | 36.7 ms |
+| 14,034 characters, with a mistake | **149 ms** | - | - | - | 4.2 s |
+| 139,749 characters, with a mistake | **15 s** | - | - | - | 409 s |
+<!-- /stream -->
+
+For the long answers, the times of the others are calculated from 60 pieces spread over the answer. Measuring all of them would take hours.
+
+## orjson's own tests
+
+I run the tests from orjson's repository with boltjson in its place: 1,620 of 1,633 pass. The other 13:
+
+| Test | Why |
+|---|---|
+| `test_dumps_normalize_exception`, `test_dict_keys_int_range_invalid`, `test_int_128` | boltjson writes whole numbers of any size, orjson refuses them |
+| `test_dumps_recursion_limit` | boltjson writes everything that it can read, 1,024 levels |
+| `test_numpy_array_d1_datetime64_picoseconds`, `test_numpy_datetime_nat` | times of numpy in all units, and `NaT` is `null` |
+| `test_numpy_array_dimension_zero`, `test_numpy_array_fortran`, `test_numpy_array_non_contiguous_message` | arrays of any shape and layout |
+| `test_dumps_module_str`, `test_loads_module_str`, `test_fragment_repr` | the module has another name |
+| `test_empty` | another error message for an empty text |
+
+## Do it again
+
+You need Rust and Python 3.11 or newer. The scripts for Python work on Windows, Linux and macOS:
+
+```sh
+pip install . -r bench/requirements.txt
+python bench/get_data.py                                    # downloads the documents, 5 MB
+python bench/py_race.py                                     # whole files
+python bench/py_race.py dumps_sorted:twitter dumps_indented:twitter
+python bench/py_small.py                                    # small documents
+python bench/py_types.py                                    # dataclasses, dates, numpy ...
+python bench/stream/compare.py                              # answers that are still coming in
+python bench/get_rivals.py                                  # the C++ libraries, and jsonrepair
+python bench/repair/compare.py --held-out --rounds 20       # broken JSON, needs Node
+```
+
+The race against C++ needs GCC 16, because simdjson and Glaze use the reflection of C++26 there. I've only run it on Windows, but nothing in it needs that:
+
+```sh
+CXX=g++-16 CC=gcc-16 sh bench/cpp/build.sh
+python bench/race.py
+```
+
+If you get numbers from another computer, above all from an ARM processor, I'd like to see them.

@@ -1,0 +1,7 @@
+# What the tests need. Without any but the first one, the tests that need it are skipped. Some of them
+# also compare with orjson, which has no package for free-threaded Python, so it is not in this list.
+pytest
+numpy
+python-dateutil
+pytz
+tzdata

@@ -1,0 +1,20 @@
+# What boltjson is compared with. pip install -r bench/requirements.txt
+orjson==3.13.0
+fastsimdjson==2.3.0
+ssrjson==0.0.27; python_version >= "3.11"
+msgspec==0.23.0
+jiter==0.21.0
+yyjson==4.0.6
+pysimdjson==8.0.0
+ujson==6.1.0
+python-rapidjson==1.26
+# For broken and unfinished documents:
+json_repair==0.64.10
+partial-json-parser==0.2.1.1.post7
+langchain-core==1.9.6
+# For the tests and for bench/py_types.py:
+numpy
+pytest
+pytz
+python-dateutil
+tzdata; sys_platform == "win32"

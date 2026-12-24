@@ -1,0 +1,111 @@
+# Builds the packages for PyPI: one for each system, processor and version of Python.
+#
+# Runs when a version tag is pushed (v0.2.0, ...) or by hand from the Actions tab. A run started by
+# hand only keeps the packages as workflow artifacts and publishes nothing.
+#
+# PyPI has to know this workflow first: https://docs.pypi.org/trusted-publishers/
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest, linux: auto }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, linux: auto }
+          - { name: alpine-x86_64, os: ubuntu-latest, linux: musllinux_1_2 }
+          - { name: alpine-aarch64, os: ubuntu-24.04-arm, linux: musllinux_1_2 }
+          - { name: mac-aarch64, os: macos-latest }
+          - { name: mac-x86_64, os: macos-15-intel }
+          - { name: windows-x86_64, os: windows-latest }
+          # There is no Python 3.10 for it.
+          - { name: windows-aarch64, os: windows-11-arm, without: "3.10" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      # On Linux, all of them are in the container already.
+      - uses: actions/setup-python@v7
+        if: ${{ !matrix.linux }}
+        with:
+          python-version: |
+            ${{ !matrix.without && '3.10' || '' }}
+            3.11
+            3.12
+            3.13
+            3.14t
+            3.15t
+            3.15
+            3.14
+      # PyPI shows the README as well.
+      - run: python3 tools/absolute_links.py || python tools/absolute_links.py
+        shell: bash
+      - uses: PyO3/maturin-action@v1
+        with:
+          manylinux: ${{ matrix.linux || 'off' }}
+          args: >-
+            --release --strip --locked --out dist
+            --interpreter ${{ !matrix.without && '3.10' || '' }} 3.11 3.12 3.13 3.14 3.15 3.14t 3.15t
+      # Each system runs all tests with one of its packages. The other versions are in ci.yml.
+      - uses: actions/setup-python@v7
+        if: matrix.linux == 'auto'
+        with:
+          python-version: "3.14"
+      - name: Test
+        if: matrix.linux != 'musllinux_1_2'
+        shell: bash
+        run: |
+          python -m pip install --no-index --find-links dist boltjson
+          python -m pip install -r tests/requirements.txt orjson
+          python -m pytest tests -q
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  # The source, for everybody else.
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/absolute_links.py || python tools/absolute_links.py
+        shell: bash
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source
+          path: dist/*
+
+  publish:
+    needs: [wheels, source]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      # This is how PyPI sees who we are. There is no password anywhere.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1

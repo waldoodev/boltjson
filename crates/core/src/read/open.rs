@@ -1,0 +1,1736 @@
+//! Reading documents whose type nobody knows before, for other languages.
+//!
+//! The text is the smaller part of the work here. Making an object for another language
+//! takes much longer if its members are put in one by one. It is faster to copy an object
+//! that has all of them already, and to change only what is different.
+//!
+//! So once the same names have come up twice, it is written down what such an object looks
+//! like: the text between its values, and the values that stay the same. From then on, most
+//! of the way through an object is comparing text. This is like `layout`, only that all
+//! members are wanted here.
+//!
+//! As there, this never changes a result. The same bytes always lead to the same values,
+//! and if anything else comes up, the members are read one after the other.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use fearless_simd::prelude::*;
+use fearless_simd::{Level, u8x32};
+
+use crate::error::{Error, ErrorKind};
+use crate::read::FromJson;
+use crate::read::check::explain;
+use crate::read::escapes::{Resolved, resolve};
+use crate::read::layout::{CHUNK, NONE};
+use crate::read::reader::{Place, Reader, TAIL, WINDOW, after_colon, put_short};
+use crate::read::rows;
+#[cfg(target_arch = "x86_64")]
+use crate::read::rows::{Fraction, Many};
+use crate::read::scan::{self, ScanError};
+use crate::read::utf16::{Wide, pays, widen};
+use crate::simd::{Simd, level, pick_simd};
+
+/// Makes the values of another language.
+pub trait Maker {
+    type Value;
+    /// An object that is not finished yet.
+    type Object;
+    /// The name of a member, ready to be used many times.
+    type Name;
+    /// An object to make others from.
+    type Model;
+    /// A string that is kept, in case that the same one comes again.
+    type Kept;
+    type Error: From<Error>;
+
+    /// Texts with other characters than ASCII come as wide ones if they are at least this
+    /// long. This is only for speed, so they still can come as UTF-8.
+    const WIDE: usize;
+
+    fn null(&mut self) -> Self::Value;
+    fn boolean(&mut self, value: bool) -> Self::Value;
+    fn whole(&mut self, number: i64) -> Result<Self::Value, Self::Error>;
+    /// For whole numbers of any length.
+    fn large(&mut self, digits: &str) -> Result<Self::Value, Self::Error>;
+    fn float(&mut self, number: f64) -> Result<Self::Value, Self::Error>;
+    /// The text may be no UTF-8. This has to fail then.
+    fn string(&mut self, text: &[u8]) -> Result<Self::Value, Self::Error>;
+    fn wide(&mut self, text: Wide<'_>) -> Result<Self::Value, Self::Error>;
+    fn keep(&mut self, string: &Self::Value) -> Self::Kept;
+    fn again(&mut self, string: &Self::Kept) -> Self::Value;
+    fn list(
+        &mut self,
+        items: impl ExactSizeIterator<Item = Self::Value>,
+    ) -> Result<Self::Value, Self::Error>;
+    /// The same for a short list of numbers.
+    fn floats<const N: usize>(&mut self, numbers: [f64; N]) -> Result<Self::Value, Self::Error>;
+    fn wholes<const N: usize>(&mut self, numbers: [i64; N]) -> Result<Self::Value, Self::Error>;
+
+    /// Makes the name of a member. Some of them will be used very `often`. As above, this has
+    /// to fail if the text is no UTF-8.
+    fn name(&mut self, text: &[u8], often: bool) -> Result<Self::Name, Self::Error>;
+    /// Makes an object without members.
+    fn object(&mut self) -> Result<Self::Object, Self::Error>;
+    /// Adds a member, or replaces the value if there is one with this name already.
+    fn set(
+        &mut self,
+        object: &mut Self::Object,
+        name: &Self::Name,
+        value: Self::Value,
+    ) -> Result<(), Self::Error>;
+    /// The value of a member that is there.
+    fn get(&mut self, object: &Self::Object, name: &Self::Name) -> Option<Self::Value>;
+    fn count(&mut self, object: &Self::Object) -> usize;
+    fn finish(&mut self, object: Self::Object) -> Self::Value;
+
+    /// Keeps an object without lists and objects in it, to make copies later.
+    fn model(&mut self, object: Self::Object) -> Self::Model;
+    fn copy(&mut self, model: &Self::Model) -> Result<Self::Object, Self::Error>;
+}
+
+/// So many values can be inside of each other.
+pub(crate) const DEEPEST: usize = 1024;
+/// Those that are inside of so many others are read in another way, see `steep`.
+const STEEP: usize = 32;
+
+/// How many names are kept, and how long they can be.
+const NAMES: usize = 1024;
+const LONGEST: usize = 64;
+/// How many places in documents are told apart.
+const SPOTS: usize = 2048;
+
+/// How many short strings are kept.
+const STRINGS: usize = 256;
+
+/// Objects with more members than this are read one member after the other.
+const MOST_MEMBERS: usize = 256;
+/// So many steps are kept. If there are more, everything starts anew.
+const MOST_STEPS: usize = 1 << 14;
+/// There are no longer texts between two values, and no longer values that stay the same.
+const LONG: usize = 256;
+/// How many objects are looked at to find out which values stay the same.
+const LOOKS: u32 = 8;
+
+/// Buffers for strings that are larger than this do not stay for the next document.
+const MOST_KEPT: usize = 4 << 20;
+/// The same for the values of lists and objects.
+const MOST_VALUES: usize = 1 << 12;
+
+/// A stretch of text that comes next, and then either a value or the end of the object.
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Step {
+    /// The last 32 bytes of the text or less.
+    text: [u8; CHUNK],
+    /// One bit for each byte of `text` that is not used.
+    spare: u32,
+    /// Where the text before `text` is kept, and how many chunks that is.
+    more: u32,
+    chunks: u8,
+    /// How many bytes of `text` are used.
+    len: u8,
+    /// The object ends after this.
+    ends: bool,
+    /// The member whose value comes next. At the end, this is how many there are.
+    slot: u16,
+    /// The step after that value.
+    next: u32,
+    /// The step that is only about the first member of this one. If there is just one, this
+    /// is the step itself.
+    plain: u32,
+    /// The shape that this step belongs to.
+    shape: u32,
+    /// Where to look for the shapes of objects in that value.
+    spot: u32,
+    luck: Luck,
+}
+
+/// How often the strings at some place have been there before lately. If this is negative,
+/// it is not worth the time to look.
+#[derive(Clone, Copy, PartialEq)]
+struct Luck(i8);
+
+impl Luck {
+    const NEW: Luck = Luck(16);
+    /// For names: most objects have less members than this, and all of them are new once.
+    const MANY: Luck = Luck(64);
+
+    /// Is it time to look? After a while, there is another chance.
+    #[inline(always)]
+    fn looks(&mut self) -> bool {
+        if self.0 < 0 {
+            self.0 += 1;
+        }
+        self.0 >= 0
+    }
+
+    #[inline(always)]
+    fn found(&mut self, is_there: bool) {
+        self.0 = match self.0 {
+            0 if !is_there => i8::MIN,
+            luck if !is_there => luck - 1,
+            luck => (luck + 2).min(32),
+        };
+    }
+}
+
+/// What the objects at some place have in common.
+struct Shape<N, M> {
+    names: Arc<[Known<N>]>,
+    /// If two shapes have the same number at some member, everything before it is the same.
+    nodes: Arc<[u32]>,
+    /// The text of each value that has always been the same so far.
+    same: Vec<Option<Box<[u8]>>>,
+    /// An object with all members. Those that do not stay the same are null.
+    model: Option<M>,
+    /// The first one of the steps that are about one member each.
+    plain: u32,
+    /// Where to start.
+    first: u32,
+    /// The next shape that objects at this place can have.
+    other: u32,
+    /// How many objects are still looked at.
+    looks: u32,
+    uses: u32,
+    /// How often a value was not the same.
+    misses: u32,
+}
+
+/// The name of a member with its hash, and where to look for the shapes of its values.
+struct Known<N> {
+    name: N,
+    hash: u64,
+    inside: u32,
+}
+
+/// A name that came up a while ago, with zeros after its text.
+struct Entry<N> {
+    text: [u8; LONGEST],
+    len: usize,
+    name: Option<N>,
+}
+
+/// A short string that came up a while ago: its text with the quote after it, and then zeros.
+#[repr(align(64))]
+struct Recent<K> {
+    text: [u8; 32],
+    string: Option<K>,
+}
+
+const FACTORS: [u64; 3] = [0x9E37_79B9_7F4A_7C15, 0xD6E8_FEB8_6659_FD93, 0xC2B2_AE3D_27D4_EB4F];
+
+/// A number that is most likely another one for another name. It does not matter much if it
+/// is not: then one of them has to be made anew each time.
+#[inline(always)]
+fn hash(name: &[u8]) -> u64 {
+    let len = name.len();
+    let four = |at: usize| match name.get(at..at + 4) {
+        Some(bytes) => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64,
+        None => 0,
+    };
+    let eight = |at: usize| four(at) | four(at + 4) << 32;
+    let [a, b, c] = match len {
+        0 => [0; 3],
+        1..4 => [name[0], name[len / 2], name[len - 1]].map(u64::from),
+        4..8 => [four(0), four(len - 4), 0],
+        _ => [eight(0), eight(len - 8), eight(len / 2 - 4)],
+    };
+    let sum = a.wrapping_mul(FACTORS[0]) ^ b.wrapping_mul(FACTORS[1]).rotate_left(23);
+    let sum = (sum ^ c.wrapping_mul(FACTORS[2]).rotate_left(43)).wrapping_add(len as u64);
+    (sum ^ sum >> 32).wrapping_mul(FACTORS[1]).rotate_left(32)
+}
+
+/// A place in documents. It depends on the names of all members that a value is inside of,
+/// because what is found there is mostly alike, and so are the spaces before each line. The
+/// place after it is the one of the items if this is a list.
+#[derive(Clone, Copy)]
+struct Spot {
+    /// The first step of the shape that came last.
+    step: u32,
+    /// That shape. The others follow one after the other.
+    shape: u32,
+    /// What the names of the last objects were that had no shape.
+    recent: [u32; 4],
+    objects: u32,
+    lessons: u32,
+    luck: Luck,
+    /// The same for the names of the members of objects.
+    names: Luck,
+    /// How many items the last list had whose items are at this place.
+    length: usize,
+}
+
+/// The place of the document itself.
+const ROOT: u32 = 0;
+
+/// The place of the values of members with this name, in objects at `spot`. If two places
+/// happen to be the same, they just know the shapes of each other.
+#[inline(always)]
+fn inside(spot: u32, first: u8, hash: u64, nested: usize) -> u32 {
+    // This is a map if a name is some number, or if there are many lists and objects in it.
+    // Its values are alike, whatever their names are.
+    let hash = if first.is_ascii_digit() || nested >= 8 { 0 } else { hash };
+    let place = (hash ^ spot as u64).wrapping_mul(FACTORS[2]) >> 32;
+    2 * (place % SPOTS as u64) as u32 + 2
+}
+
+/// The place of the items of a list.
+#[inline(always)]
+fn items(spot: u32) -> u32 {
+    // The items of a list in a list are somewhere else.
+    if spot & 1 == 0 { spot + 1 } else { inside(spot, b'0', 0, 0) + 1 }
+}
+
+/// What is remembered from one document to the next. This is for the names, models and
+/// strings of the maker.
+pub struct Memory<N, M, K> {
+    names: Vec<Entry<N>>,
+    strings: Vec<Recent<K>>,
+    spots: Vec<Spot>,
+    shapes: Vec<Shape<N, M>>,
+    steps: Vec<Step>,
+    /// The first parts of longer texts.
+    more: Vec<[u8; CHUNK]>,
+    nodes: u32,
+    /// For strings with escapes, and for those that are not ASCII.
+    scratch: Vec<u8>,
+    wide: Vec<u8>,
+    /// There is nothing in here. It is only the memory for the values of `Open`.
+    values: Vec<(u32, K)>,
+}
+
+/// Makes a Vec of another type that uses the same memory, without what was in it.
+///
+/// Collecting does that by itself if both types have the same size. Otherwise, the new one just
+/// has no memory yet.
+#[inline(always)]
+fn recycled<T, U>(mut used: Vec<T>) -> Vec<U> {
+    used.clear();
+    used.into_iter().map(|_| unreachable!("there is nothing left")).collect()
+}
+
+impl<N, M, K> Default for Memory<N, M, K> {
+    fn default() -> Self {
+        Memory {
+            names: Vec::new(),
+            strings: Vec::new(),
+            spots: Vec::new(),
+            shapes: Vec::new(),
+            steps: Vec::new(),
+            more: Vec::new(),
+            nodes: 0,
+            scratch: Vec::new(),
+            wide: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<N> Entry<N> {
+    /// Is this the name from `start` to `end`?
+    #[inline(always)]
+    fn is<S: Simd>(&self, simd: S, text: &[u8], start: usize, end: usize) -> bool {
+        let len = end - start;
+        if self.len != len || self.name.is_none() {
+            return false;
+        }
+        match text.get(start..).and_then(|text| text.first_chunk()) {
+            Some(name) if len < 32 => {
+                let known = u8x32::from_slice(simd, &self.text[..32]);
+                let same = u8x32::load_array_ref(simd, name).simd_eq(known).to_bitmask() as u32;
+                same.trailing_ones() as usize >= len
+            }
+            _ => text.get(start..end) == self.text.get(..len),
+        }
+    }
+}
+
+impl<N, M, K> Memory<N, M, K> {
+    /// Returns `None` if there is not enough memory.
+    fn start(&mut self) -> Option<()> {
+        if self.names.is_empty() || self.steps.len() > MOST_STEPS {
+            *self = Memory::default();
+            self.names.try_reserve_exact(NAMES).ok()?;
+            self.strings.try_reserve_exact(STRINGS).ok()?;
+            self.spots.try_reserve_exact(2 * SPOTS + 2).ok()?;
+            self.names.resize_with(NAMES, || Entry { text: [0; LONGEST], len: 0, name: None });
+            self.strings.resize_with(STRINGS, || Recent { text: [0; 32], string: None });
+            let spot = Spot {
+                step: NONE,
+                shape: NONE,
+                recent: [0; 4],
+                objects: 0,
+                lessons: 0,
+                luck: Luck::NEW,
+                names: Luck::MANY,
+                length: 0,
+            };
+            self.spots.resize(2 * SPOTS + 2, spot);
+        }
+        Some(())
+    }
+
+    /// Gives back what only a very long string has needed.
+    #[inline(always)]
+    fn finish(&mut self) {
+        if self.scratch.len().max(self.wide.len()) > MOST_KEPT {
+            (self.scratch, self.wide) = (Vec::new(), Vec::new());
+        }
+    }
+
+    /// Adds steps for texts that each have a value or the end after them.
+    fn add_step(&mut self, text: &[u8], step: Step) {
+        // All chunks but the last one are full.
+        let chunks = (text.len() - 1) / CHUNK;
+        let (first, last) = text.split_at(chunks * CHUNK);
+        let mut step = Step {
+            text: [0; CHUNK],
+            spare: (u32::MAX as u64).wrapping_shl(last.len() as u32) as u32,
+            more: self.more.len() as u32,
+            chunks: chunks as u8,
+            len: last.len() as u8,
+            ..step
+        };
+        step.text[..last.len()].copy_from_slice(last);
+        self.more.extend_from_slice(first.as_chunks().0);
+        self.steps.push(step);
+    }
+
+    /// The text of a step.
+    fn text(&self, at: u32) -> Vec<u8> {
+        let step = &self.steps[at as usize];
+        let mut text = self.more[step.more as usize..][..step.chunks as usize].concat();
+        text.extend_from_slice(&step.text[..step.len as usize]);
+        text
+    }
+
+    /// The shapes that objects at this place can have.
+    fn shapes_at(&self, spot: u32) -> impl Iterator<Item = u32> {
+        let some = |shape: u32| (shape != NONE).then_some(shape);
+        std::iter::successors(some(self.spots[spot as usize].shape), move |&shape| {
+            some(self.shapes[shape as usize].other)
+        })
+    }
+
+    /// Puts `shape` before all others. If it is an older version of one, it is not there.
+    #[cold]
+    #[inline(never)]
+    fn prefer(&mut self, spot: u32, shape: u32) {
+        let before = self.shapes_at(spot).find(|&at| self.shapes[at as usize].other == shape);
+        if let Some(before) = before {
+            self.shapes[before as usize].other = self.shapes[shape as usize].other;
+            self.put_first(spot, shape);
+        }
+    }
+
+    fn put_first(&mut self, spot: u32, shape: u32) {
+        let (spot, known) = (&mut self.spots[spot as usize], &mut self.shapes[shape as usize]);
+        known.other = spot.shape;
+        (spot.shape, spot.step) = (shape, known.first);
+    }
+
+    /// Adds a shape whose steps start with those about one member each.
+    fn add_shape(&mut self, spot: u32, legs: &[Vec<u8>], shape: Shape<N, M>) {
+        let id = self.shapes.len() as u32;
+        let plain = self.steps.len() as u32;
+        for (i, leg) in legs.iter().enumerate() {
+            let at = plain + i as u32;
+            let name = shape.names.get(i);
+            self.add_step(
+                leg,
+                Step {
+                    ends: name.is_none(),
+                    slot: i as u16,
+                    next: at + 1,
+                    plain: at,
+                    shape: id,
+                    spot: name.map_or(ROOT, |name| name.inside),
+                    ..Step::EMPTY
+                },
+            );
+        }
+        self.shapes.push(Shape { plain, first: plain, ..shape });
+        self.put_first(spot, id);
+    }
+}
+
+impl Step {
+    const EMPTY: Step = Step {
+        text: [0; CHUNK],
+        spare: 0,
+        more: 0,
+        chunks: 0,
+        len: 0,
+        ends: false,
+        slot: 0,
+        next: NONE,
+        plain: NONE,
+        shape: NONE,
+        spot: ROOT,
+        luck: Luck::NEW,
+    };
+}
+
+/// A document that is ready to be read.
+///
+/// The reader always looks at more text than it needs. For a short document, there is a copy with
+/// spaces after it, so that it does not have to think about the end all the time.
+///
+/// It is best to do this before all other preparations: a processor can only read the copy in other
+/// pieces than it was written in when all of that has left for the cache, and that takes a while.
+/// It is the same with this here, so it is always handed on as a reference.
+pub struct Document<'a> {
+    text: &'a [u8],
+    room: &'a [u8],
+}
+
+/// Room for the copy.
+pub struct Spaces([u8; TAIL + WINDOW]);
+
+impl Spaces {
+    #[inline(always)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Spaces([b' '; TAIL + WINDOW])
+    }
+}
+
+impl<'a> Document<'a> {
+    #[inline(always)]
+    pub fn new(text: &'a [u8], spaces: &'a mut Spaces) -> Self {
+        if text.len() > TAIL {
+            return Document { text, room: text };
+        }
+        put_short(text, &mut spaces.0);
+        Document { text, room: &spaces.0 }
+    }
+}
+
+/// Reads a document. This is fastest with the memory of others like it.
+pub fn read<M: Maker>(
+    document: &Document<'_>,
+    maker: &mut M,
+    memory: &mut Memory<M::Name, M::Model, M::Kept>,
+) -> Result<M::Value, M::Error> {
+    read_with(level(), document, maker, memory)
+}
+
+/// The same for a given kind of processor.
+pub(crate) fn read_with<M: Maker>(
+    level: Level,
+    document: &Document<'_>,
+    maker: &mut M,
+    memory: &mut Memory<M::Name, M::Model, M::Kept>,
+) -> Result<M::Value, M::Error> {
+    #[inline(always)]
+    fn run<S: Simd, M: Maker>(
+        simd: S,
+        document: &Document<'_>,
+        maker: &mut M,
+        memory: &mut Memory<M::Name, M::Model, M::Kept>,
+    ) -> Result<M::Value, Failure<M::Error>> {
+        let reader = Reader::new(simd, document.text, None).with_room(document.room);
+        let values = recycled(std::mem::take(&mut memory.values));
+        let mut open = Open { reader, maker, memory, values, depth: 0, failure: Failure::None };
+        let value = open.document();
+        if open.values.capacity() <= MOST_VALUES {
+            open.memory.values = recycled(open.values);
+        }
+        // The failure is large, so do not even touch it if there is none.
+        match value {
+            Some(value) => Ok(value),
+            None => Err(open.failure),
+        }
+    }
+    if memory.start().is_none() {
+        return Err(Error { kind: ErrorKind::NoMemory, position: 0 }.into());
+    }
+    let result = pick_simd!(level, simd => run(simd, document, maker, memory));
+    memory.finish();
+    result.map_err(|failure| match failure {
+        Failure::Json(error) => explain(document.text, error).into(),
+        Failure::Maker(error) => error,
+        Failure::None => unreachable!(),
+    })
+}
+
+enum Failure<E> {
+    None,
+    Json(Error),
+    Maker(E),
+}
+
+/// Reads one document.
+///
+/// The functions return `None` if something is wrong, and `failure` says what. This is the
+/// smallest result there can be, so it stays in a register.
+struct Open<'r, 'a, S: Simd, M: Maker> {
+    reader: Reader<'a, S>,
+    maker: &'r mut M,
+    memory: &'r mut Memory<M::Name, M::Model, M::Kept>,
+    /// The values of all lists and objects that have not ended yet, and which member of an
+    /// object they belong to.
+    values: Vec<(u32, M::Value)>,
+    depth: usize,
+    failure: Failure<M::Error>,
+}
+
+/// The start of a value.
+struct Look<S: Simd> {
+    first: u8,
+    /// The first eight bytes. The lowest one comes first.
+    eight: u64,
+    /// The first 32 bytes.
+    here: u8x32<S>,
+    /// The same without the first one.
+    behind: u8x32<S>,
+}
+
+impl<S: Simd> Look<S> {
+    #[inline(always)]
+    fn new(simd: S, window: &[u8; WINDOW], at: usize) -> Self {
+        let mut eight = [0; 8];
+        eight.copy_from_slice(&window[at..at + 8]);
+        Look {
+            first: window[at],
+            eight: u64::from_le_bytes(eight),
+            here: u8x32::from_slice(simd, &window[at..at + 32]),
+            behind: u8x32::from_slice(simd, &window[at + 1..at + 33]),
+        }
+    }
+}
+
+/// Makes a string of a part of `text`. It is `foreign` if there is something in it that is
+/// not ASCII.
+#[inline(always)]
+fn make<S: Simd, M: Maker>(
+    simd: S,
+    maker: &mut M,
+    wide: &mut Vec<u8>,
+    text: &[u8],
+    part: Range<usize>,
+    foreign: bool,
+) -> Result<M::Value, M::Error> {
+    let bytes = text.get(part.clone()).unwrap_or_default();
+    if foreign
+        && bytes.len() >= M::WIDE
+        && pays(simd, bytes)
+        && let Some(text) = widen(simd, text, (part.start, part.end), wide)
+    {
+        return maker.wide(text);
+    }
+    maker.string(bytes)
+}
+
+/// Finds out if a text starts with a number, or with a list of a few numbers. Returns how many
+/// there are in that list or 0, and whether these are whole numbers.
+#[cfg(target_arch = "x86_64")]
+fn look_ahead(text: &[u8]) -> Option<(usize, bool)> {
+    let is_row = text.first() == Some(&b'[');
+    let (mut numbers, mut fractions, mut is_fraction) = (0, 0, false);
+    for &byte in text[is_row as usize..].iter().take(200) {
+        match byte {
+            b'0'..=b'9' | b'-' | b'+' | b' ' | b'\n' | b'\r' | b'\t' => {}
+            b'.' | b'e' | b'E' => is_fraction = true,
+            b',' | b']' => {
+                numbers += 1;
+                fractions += is_fraction as usize;
+                is_fraction = false;
+                if byte == b']' || !is_row {
+                    let is_usual = fractions == 0 || fractions == numbers;
+                    return is_usual.then_some((if is_row { numbers } else { 0 }, fractions == 0));
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// A list or an object that has not ended yet.
+enum Unfinished<M: Maker> {
+    /// Where its items start in `values`.
+    List(usize),
+    /// With the name of the member that came last.
+    Object(M::Object, Option<M::Name>),
+}
+
+/// What to do if a text is another one than expected.
+enum Way<V> {
+    /// Go on with this step of the same shape.
+    Plain(u32),
+    /// Go on with this step of another shape.
+    Other(u32),
+    /// The object has been read in another way.
+    Done(Option<V>),
+}
+
+/// Takes the value out of a result, or notes the error and returns `None`.
+macro_rules! ok {
+    ($self:ident, $result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => return $self.fail(Failure::Maker(error)),
+        }
+    };
+}
+
+/// The same for the reader's errors.
+macro_rules! fine {
+    ($self:ident, $result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => return $self.fail(Failure::Json(error)),
+        }
+    };
+}
+
+impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
+    #[cold]
+    #[inline(never)]
+    fn fail<T>(&mut self, failure: Failure<M::Error>) -> Option<T> {
+        self.failure = failure;
+        None
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn error<T>(&mut self, kind: ErrorKind) -> Option<T> {
+        let error = self.reader.error(kind);
+        self.fail(Failure::Json(error))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unexpected<T>(&mut self) -> Option<T> {
+        let error = self.reader.unexpected();
+        self.fail(Failure::Json(error))
+    }
+
+    /// Like the `document` of the reader, this starts the code for one kind of processor.
+    #[inline(always)]
+    fn document(&mut self) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.document_here(),
+        )
+    }
+
+    #[inline(always)]
+    fn document_here(&mut self) -> Option<M::Value> {
+        if self.reader.text().len() > TAIL {
+            self.reader.start();
+        }
+        self.reader.space();
+        let value = self.next_value(ROOT, &mut { Luck::NEW })?;
+        self.reader.space();
+        if self.reader.left() != 0 {
+            return self.error(ErrorKind::TrailingText);
+        }
+        // All text is UTF-8: that in strings, or making one of them would have failed, and there
+        // is nothing between them that is not JSON.
+        Some(value)
+    }
+
+    /// Adds a value to those of all lists and objects that have not ended yet.
+    #[inline(always)]
+    fn add(&mut self, slot: u32, value: M::Value) -> Option<()> {
+        if self.values.len() == self.values.capacity() {
+            self.more_room()?;
+        }
+        self.values.push((slot, value));
+        Some(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn more_room(&mut self) -> Option<()> {
+        // This is at least twice as much as before.
+        match self.values.try_reserve(64) {
+            Ok(()) => Some(()),
+            Err(_) => self.error(ErrorKind::NoMemory),
+        }
+    }
+
+    /// Reads the value that starts right here.
+    #[inline(always)]
+    fn next_value(&mut self, spot: u32, luck: &mut Luck) -> Option<M::Value> {
+        let pos = self.reader.position();
+        let Some(window) = self.reader.window(pos) else {
+            return self.unexpected();
+        };
+        let look = Look::new(self.reader.simd(), window, 0);
+        self.value(look, pos, spot, luck)
+    }
+
+    /// Reads the value that starts at `pos`, and goes on after it.
+    #[inline(always)]
+    fn value(&mut self, look: Look<S>, pos: usize, spot: u32, luck: &mut Luck) -> Option<M::Value> {
+        let second = (look.eight >> 8) as u8;
+        match look.first {
+            b'"' => {
+                let quote = look.behind.simd_eq(b'"').to_bitmask() as u32;
+                let other = scan::specials(self.reader.simd(), look.behind);
+                let start = pos + 1;
+                // Is there anything special before the quote?
+                if other & (quote ^ quote.wrapping_sub(1)) != 0 {
+                    return self.escaped_string(start);
+                }
+                if quote == 0 {
+                    return self.long_string(start);
+                }
+                let len = quote.trailing_zeros() as usize;
+                self.reader.go_to(start + len + 1);
+                if len > 0 && luck.looks() {
+                    return self.short_string(look.behind, start, len, luck);
+                }
+                let text = self.reader.bytes(start, start + len).unwrap_or_default();
+                Some(ok!(self, self.maker.string(text)))
+            }
+            b'{' if second == b'}' => {
+                self.reader.go_to(pos + 2);
+                let object = ok!(self, self.maker.object());
+                Some(self.maker.finish(object))
+            }
+            b'{' => {
+                self.reader.go_to(pos + 1);
+                self.object(spot)
+            }
+            b'[' if second == b']' => {
+                self.reader.go_to(pos + 2);
+                Some(ok!(self, self.maker.list(std::iter::empty())))
+            }
+            b'[' => {
+                self.reader.go_to(pos + 1);
+                self.list(spot)
+            }
+            first if first > b'9' => self.word(look.eight, pos),
+            _ => {
+                let length = scan::scalar_ends(self.reader.simd(), look.here).trailing_zeros();
+                if length == 0 || length > 31 {
+                    return self.long_number(pos);
+                }
+                let place = Place::scalar(pos, pos + length as usize);
+                self.reader.go_to(place.after());
+                let marks = look.here.simd_eq(b'.') | (look.here | 0x20).simd_eq(b'e');
+                let is_whole = marks.to_bitmask() as u32 & ((1 << length) - 1) == 0;
+                self.number(place, is_whole)
+            }
+        }
+    }
+
+    /// Strings with up to 31 bytes. The same one may have been there a moment ago.
+    #[inline(always)]
+    fn short_string(
+        &mut self,
+        behind: u8x32<S>,
+        start: usize,
+        len: usize,
+        luck: &mut Luck,
+    ) -> Option<M::Value> {
+        let text = self.reader.bytes(start, start + len).unwrap_or_default();
+        let recent = &mut self.memory.strings[hash(text) as usize % STRINGS];
+        let known = u8x32::load_array_ref(self.reader.simd(), &recent.text);
+        // The quote is a part of the text here, so the length has to be the same as well.
+        let same = known.simd_eq(behind).to_bitmask() as u32;
+        if let Some(string) = &recent.string
+            && same.trailing_ones() as usize > len
+        {
+            luck.found(true);
+            return Some(self.maker.again(string));
+        }
+        luck.found(false);
+        let string = ok!(self, self.maker.string(text));
+        recent.text = [0; 32];
+        recent.text[..text.len()].copy_from_slice(text);
+        recent.text[len % 32] = b'"';
+        recent.string = Some(self.maker.keep(&string));
+        Some(string)
+    }
+
+    #[inline(always)]
+    fn number(&mut self, place: Place, is_whole: bool) -> Option<M::Value> {
+        if !is_whole {
+            let number = fine!(self, f64::convert_json(&mut self.reader, place));
+            return Some(ok!(self, self.maker.float(number)));
+        }
+        match i64::convert_json(&mut self.reader, place) {
+            Ok(number) => Some(ok!(self, self.maker.whole(number))),
+            Err(error) => self.large_number(place, error),
+        }
+    }
+
+    /// Whole numbers that do not fit into 64 bits.
+    #[cold]
+    #[inline(never)]
+    fn large_number(&mut self, place: Place, error: Error) -> Option<M::Value> {
+        let digits = self.reader.scalar(place).and_then(|(_, text)| str::from_utf8(text).ok());
+        match digits {
+            Some(digits) if error.kind == ErrorKind::OutOfRange => {
+                Some(ok!(self, self.maker.large(digits)))
+            }
+            _ => self.fail(Failure::Json(error)),
+        }
+    }
+
+    /// Numbers with more than 31 characters, and everything that is no value at all.
+    #[cold]
+    #[inline(never)]
+    fn long_number(&mut self, pos: usize) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.long_number_here(pos),
+        )
+    }
+
+    #[inline(always)]
+    fn long_number_here(&mut self, pos: usize) -> Option<M::Value> {
+        self.reader.go_to(pos);
+        let place = fine!(self, self.reader.plain_value());
+        let is_mark = |byte: &u8| matches!(byte, b'.' | b'e' | b'E');
+        let is_whole = self.reader.scalar(place).is_some_and(|(_, text)| !text.iter().any(is_mark));
+        self.number(place, is_whole)
+    }
+
+    /// Reads `null`, `true` or `false`. If there is something else right after it, this comes
+    /// out when the next comma or bracket is not there.
+    #[inline(always)]
+    fn word(&mut self, eight: u64, pos: usize) -> Option<M::Value> {
+        const NULL: u32 = u32::from_le_bytes(*b"null");
+        const TRUE: u32 = u32::from_le_bytes(*b"true");
+        const FALSE: u64 = u64::from_le_bytes(*b"false\0\0\0");
+        // Comparing takes no time if it comes out as expected. Looking for the end would.
+        if eight as u32 == NULL {
+            self.reader.go_to(pos + 4);
+            Some(self.maker.null())
+        } else if eight as u32 == TRUE {
+            self.reader.go_to(pos + 4);
+            Some(self.maker.boolean(true))
+        } else if eight << 24 == FALSE << 24 {
+            self.reader.go_to(pos + 5);
+            Some(self.maker.boolean(false))
+        } else {
+            self.long_number(pos)
+        }
+    }
+
+    /// Strings with more than 31 bytes.
+    #[inline(never)]
+    fn long_string(&mut self, start: usize) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.long_string_here(start),
+        )
+    }
+
+    #[inline(always)]
+    fn long_string_here(&mut self, start: usize) -> Option<M::Value> {
+        let text = self.reader.text();
+        match scan::plain_end(self.reader.simd(), text, start) {
+            Ok(Some((end, foreign))) => {
+                self.reader.go_to(end + 1);
+                let wide = &mut self.memory.wide;
+                Some(ok!(
+                    self,
+                    make(self.reader.simd(), self.maker, wide, text, start..end, foreign)
+                ))
+            }
+            Ok(None) => self.escaped_string(start),
+            Err(error) => self.scan_error(error),
+        }
+    }
+
+    /// Strings with escapes.
+    #[inline(never)]
+    fn escaped_string(&mut self, start: usize) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.escaped_string_here(start),
+        )
+    }
+
+    #[inline(always)]
+    fn escaped_string_here(&mut self, start: usize) -> Option<M::Value> {
+        let Memory { scratch, wide, .. } = &mut *self.memory;
+        match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
+            Ok(Resolved { end, len, foreign }) => {
+                self.reader.go_to(end + 1);
+                Some(ok!(
+                    self,
+                    make(self.reader.simd(), self.maker, wide, scratch, 0..len, foreign)
+                ))
+            }
+            Err(error) => self.scan_error(error),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn scan_error<T>(&mut self, error: ScanError) -> Option<T> {
+        let error = self.reader.scan_error(error);
+        self.fail(Failure::Json(error))
+    }
+
+    /// Reads a list. The bracket before it is behind us.
+    #[inline(never)]
+    fn list(&mut self, spot: u32) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.list_here(items(spot)),
+        )
+    }
+
+    #[inline(always)]
+    fn list_here(&mut self, items: u32) -> Option<M::Value> {
+        self.reader.space();
+        if self.reader.takes(b']') {
+            return Some(ok!(self, self.maker.list(std::iter::empty())));
+        }
+        let base = self.values.len();
+        if self.depth == STEEP {
+            return self.steep(Unfinished::List(base));
+        }
+        self.depth += 1;
+        let Spot { luck: mut strings, length, .. } = self.memory.spots[items as usize];
+        let mut luck = rows::Luck::new(length);
+        loop {
+            let value = self.next_value(items, &mut strings)?;
+            self.add(0, value)?;
+            self.reader.space();
+            if !self.reader.takes(b',') {
+                fine!(self, self.reader.expect(b']'));
+                break;
+            }
+            self.reader.space();
+            let count = self.values.len() - base;
+            if luck.tries(count) {
+                self.numbers()?;
+                // After them, there can be more space than usual.
+                self.reader.space();
+                luck.note(count, self.values.len() - base);
+            }
+        }
+        self.depth -= 1;
+        let spot = &mut self.memory.spots[items as usize];
+        (spot.luck, spot.length) = (strings, self.values.len() - base);
+        Some(ok!(self, self.maker.list(self.values.drain(base..).map(|(_, value)| value))))
+    }
+
+    /// If the next items of a list are numbers, or rows with a few of them, reads as many as
+    /// there are at once.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(never)]
+    fn numbers(&mut self) -> Option<()> {
+        let Some(simd) = self.reader.simd().level().as_avx2() else {
+            return Some(());
+        };
+        let (text, start) = (self.reader.text(), self.reader.position());
+        let Some((in_row, is_whole)) = look_ahead(&text[start..]) else {
+            return Some(());
+        };
+        let (maker, values) = (&mut *self.maker, &mut self.values);
+        let mut failure = Failure::None;
+        // Adds what comes out of `make` to the list.
+        macro_rules! rows {
+            ($type:ty, $read:ident, |$row:ident: $n:literal| $make:expr) => {
+                <$type as Many>::$read(simd, text, start, &mut |numbers| {
+                    let rows = numbers.as_chunks::<$n>().0;
+                    if values.try_reserve(rows.len()).is_err() {
+                        let error = Error { kind: ErrorKind::NoMemory, position: start };
+                        failure = Failure::Json(error);
+                        return false;
+                    }
+                    rows.iter().all(|$row| match $make {
+                        Ok(value) => {
+                            values.push((0, value));
+                            true
+                        }
+                        Err(error) => {
+                            failure = Failure::Maker(error);
+                            false
+                        }
+                    })
+                })
+            };
+        }
+        let end = match (in_row, is_whole) {
+            (0, true) => rows!(i64, flat, |row: 1| maker.whole(row[0])),
+            (0, false) => rows!(Fraction, flat, |row: 1| maker.float(row[0].0)),
+            (2, true) => rows!(i64, twos, |row: 2| maker.wholes(*row)),
+            (2, false) => rows!(Fraction, twos, |row: 2| maker.floats([row[0].0, row[1].0])),
+            (3, true) => rows!(i64, threes, |row: 3| maker.wholes(*row)),
+            (3, false) => {
+                rows!(Fraction, threes, |row: 3| maker.floats([row[0].0, row[1].0, row[2].0]))
+            }
+            (4, true) => rows!(i64, fours, |row: 4| maker.wholes(*row)),
+            (4, false) => {
+                rows!(Fraction, fours, |row: 4| {
+                    maker.floats([row[0].0, row[1].0, row[2].0, row[3].0])
+                })
+            }
+            _ => None,
+        };
+        if !matches!(failure, Failure::None) {
+            return self.fail(failure);
+        }
+        if let Some(end) = end {
+            self.reader.go_to(end);
+        }
+        Some(())
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn numbers(&mut self) -> Option<()> {
+        Some(())
+    }
+
+    /// Reads an object. The bracket before it is behind us.
+    #[inline(never)]
+    fn object(&mut self, spot: u32) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.object_here(spot),
+        )
+    }
+
+    #[inline(always)]
+    fn object_here(&mut self, spot: u32) -> Option<M::Value> {
+        if self.depth == STEEP {
+            let object = ok!(self, self.maker.object());
+            return self.steep(Unfinished::Object(object, None));
+        }
+        self.depth += 1;
+        let value = self.walk(spot)?;
+        self.depth -= 1;
+        Some(value)
+    }
+
+    /// Reads a list or an object that is inside of many others. The bracket before it is
+    /// behind us.
+    ///
+    /// Nobody knows how much room is left on the stack, and running out of it would be the end
+    /// of the whole program. So this never calls itself. It keeps a list of everything that has
+    /// not ended yet. That is slower, but hardly any document is as deep as this.
+    #[cold]
+    #[inline(never)]
+    fn steep(&mut self, first: Unfinished<M>) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.steep_here(first),
+        )
+    }
+
+    #[inline(always)]
+    fn steep_here(&mut self, mut inner: Unfinished<M>) -> Option<M::Value> {
+        let mut outer = Vec::new();
+        loop {
+            let value = if self.goes_on(&mut inner)? {
+                let pos = self.reader.position();
+                let next = match self.reader.text().get(pos) {
+                    Some(b'[') => Some(Unfinished::List(self.values.len())),
+                    Some(b'{') => Some(Unfinished::Object(ok!(self, self.maker.object()), None)),
+                    _ => None,
+                };
+                if let Some(next) = next {
+                    if STEEP + outer.len() + 1 == DEEPEST {
+                        return self.error(ErrorKind::TooDeep);
+                    }
+                    self.reader.go_to(pos + 1);
+                    outer.push(std::mem::replace(&mut inner, next));
+                    continue;
+                }
+                self.next_value(ROOT, &mut { Luck::NEW })?
+            } else {
+                let value = match inner {
+                    Unfinished::List(base) => {
+                        let items = self.values.drain(base..).map(|(_, value)| value);
+                        ok!(self, self.maker.list(items))
+                    }
+                    Unfinished::Object(object, _) => self.maker.finish(object),
+                };
+                match outer.pop() {
+                    Some(next) => inner = next,
+                    None => return Some(value),
+                }
+                value
+            };
+            match &mut inner {
+                Unfinished::Object(object, Some(name)) => {
+                    ok!(self, self.maker.set(object, name, value));
+                }
+                _ => self.add(0, value)?,
+            }
+        }
+    }
+
+    /// Goes to the next value in a list or an object. Returns false if it ends instead.
+    #[inline(always)]
+    fn goes_on(&mut self, inner: &mut Unfinished<M>) -> Option<bool> {
+        let (is_new, end) = match inner {
+            Unfinished::List(base) => (self.values.len() == *base, b']'),
+            Unfinished::Object(_, name) => (name.is_none(), b'}'),
+        };
+        self.reader.space();
+        if self.reader.takes(end) {
+            return Some(false);
+        }
+        if !is_new {
+            fine!(self, self.reader.expect(b','));
+            self.reader.space();
+        }
+        if let Unfinished::Object(_, last) = inner {
+            let (start, end, escapes) = self.name()?;
+            let name = if escapes {
+                let scratch = &mut self.memory.scratch;
+                match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
+                    Ok(resolved) => &scratch[..resolved.len],
+                    Err(error) => return self.scan_error(error),
+                }
+            } else {
+                self.reader.bytes(start, end).unwrap_or_default()
+            };
+            *last = Some(ok!(self, self.maker.name(name, false)));
+        }
+        Some(true)
+    }
+
+    /// Goes through an object of a known shape.
+    #[inline(always)]
+    fn walk(&mut self, spot: u32) -> Option<M::Value> {
+        let simd = self.reader.simd();
+        let (start, base) = (self.reader.position(), self.values.len());
+        // Where the text of the next step belongs.
+        let mut pos = start;
+        let mut at = self.memory.spots[spot as usize].step;
+        let mut missed = false;
+        loop {
+            let look = 'same: {
+                let Some(step) = self.memory.steps.get(at as usize) else {
+                    return self.other_object(spot, start, base, None);
+                };
+                let mut here = pos;
+                let more = &self.memory.more;
+                if step.chunks != 0
+                    && !self.reader.same_chunks(&mut here, more, step.more, step.chunks)
+                {
+                    break 'same None;
+                }
+                let Some(window) = self.reader.window(here) else {
+                    break 'same None;
+                };
+                let text = u8x32::from_slice(simd, &window[..CHUNK]);
+                let same = text.simd_eq(u8x32::load_array_ref(simd, &step.text));
+                if same.to_bitmask() as u32 | step.spare != u32::MAX {
+                    break 'same None;
+                }
+                let len = step.len as usize % 64;
+                here += len;
+                if step.ends {
+                    self.reader.go_to(here);
+                    return self.finish(step.shape, spot, start, base, missed);
+                }
+                let look = Look::new(simd, window, len);
+                // The value itself has to come next, not more space.
+                (look.first > b' ').then_some((look, here, *step))
+            };
+            let Some((look, here, step)) = look else {
+                match self.differ(spot, start, base, at, pos) {
+                    Way::Plain(step) => (at, missed) = (step, true),
+                    Way::Other(step) => (at, missed) = (step, false),
+                    Way::Done(value) => return value,
+                }
+                continue;
+            };
+            let mut luck = step.luck;
+            let value = self.value(look, here, step.spot, &mut luck)?;
+            if luck != step.luck {
+                self.memory.steps[at as usize].luck = luck;
+            }
+            self.add(step.slot as u32, value)?;
+            pos = self.reader.position();
+            at = step.next;
+        }
+    }
+
+    /// Makes an object whose members have all been read.
+    #[inline(always)]
+    fn finish(
+        &mut self,
+        shape: u32,
+        spot: u32,
+        start: usize,
+        base: usize,
+        missed: bool,
+    ) -> Option<M::Value> {
+        let known = &mut self.memory.shapes[shape as usize];
+        known.uses += 1;
+        let mut object = ok!(
+            self,
+            match &known.model {
+                Some(model) => self.maker.copy(model),
+                None => self.maker.object(),
+            }
+        );
+        for (slot, value) in self.values.drain(base..) {
+            let name = &known.names[slot as usize].name;
+            if let Err(error) = self.maker.set(&mut object, name, value) {
+                self.failure = Failure::Maker(error);
+                return None;
+            }
+        }
+        if missed || known.looks > 0 {
+            self.review(shape, spot, start, &object);
+        }
+        Some(self.maker.finish(object))
+    }
+
+    /// The text at `pos` is another one than that of step `at`.
+    #[inline(never)]
+    fn differ(
+        &mut self,
+        spot: u32,
+        start: usize,
+        base: usize,
+        at: u32,
+        pos: usize,
+    ) -> Way<M::Value> {
+        let Step { plain, shape, slot, .. } = self.memory.steps[at as usize];
+        if plain != at {
+            // Some value is not the same as always. Take the members one by one.
+            return Way::Plain(plain);
+        }
+        // Another member comes here. Is there a shape with this one after the same others?
+        let known = &self.memory.shapes[shape as usize];
+        let is_like_it = |&other: &u32| {
+            let another = &self.memory.shapes[other as usize];
+            other != shape
+                && another.nodes.get(slot as usize) == Some(&known.nodes[slot as usize])
+                && self.is_next(another.plain + slot as u32, pos)
+        };
+        let other = self.memory.shapes_at(spot).find(is_like_it);
+        if let Some(other) = other {
+            let next = self.memory.shapes[other as usize].plain + slot as u32;
+            self.memory.prefer(spot, other);
+            return match self.fill(shape, slot as u32, Some(other), base) {
+                Some(()) => Way::Other(next),
+                None => Way::Done(None),
+            };
+        }
+        Way::Done(self.other_object(spot, start, base, Some((shape, slot as u32, pos))))
+    }
+
+    /// Is this the text of step `at`?
+    fn is_next(&self, at: u32, pos: usize) -> bool {
+        let step = &self.memory.steps[at as usize];
+        let end = pos + step.chunks as usize * CHUNK;
+        let after = end + step.len as usize;
+        let more = &self.memory.more[step.more as usize..][..step.chunks as usize];
+        self.reader.bytes(end, after) == Some(&step.text[..step.len as usize])
+            && self.reader.bytes(pos, end) == Some(more.as_flattened())
+            // Not if there is more space before the value. That is another text.
+            && (step.ends || self.reader.bytes(after, after + 1).is_some_and(|b| b[0] > b' '))
+    }
+
+    /// Adds the values that have been left out because they always are the same, for the
+    /// first `count` members of an object. Only those that differ are needed if the object
+    /// turns out to have the shape `other`.
+    fn fill(&mut self, shape: u32, count: u32, other: Option<u32>, base: usize) -> Option<()> {
+        if self.values.try_reserve(count as usize).is_err() {
+            return self.error(ErrorKind::NoMemory);
+        }
+        let known = &self.memory.shapes[shape as usize];
+        let Some(model) = &known.model else {
+            return Some(());
+        };
+        let other = other.map(|other| &self.memory.shapes[other as usize]);
+        let is_there = |i: usize| match other {
+            // Without a model, all values have to be read.
+            Some(other) => other.model.is_some() && other.same[i] == known.same[i],
+            None => false,
+        };
+        let read: Vec<_> = self.values.drain(base..).collect();
+        let mut read = read.into_iter().peekable();
+        let model = ok!(self, self.maker.copy(model));
+        for slot in 0..count {
+            let i = slot as usize;
+            if let Some(value) = read.next_if(|(at, _)| *at == slot) {
+                self.values.push(value);
+            } else if !is_there(i) {
+                let value = self.maker.get(&model, &known.names[i].name);
+                self.values.push((slot, value.expect("the model has all members")));
+            }
+        }
+        Some(())
+    }
+
+    /// Reads an object one member after the other. The first ones have been read already if
+    /// it was like some known shape up to there.
+    #[inline(never)]
+    fn other_object(
+        &mut self,
+        spot: u32,
+        start: usize,
+        base: usize,
+        known: Option<(u32, u32, usize)>,
+    ) -> Option<M::Value> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.other_object_here(spot, start, base, known),
+        )
+    }
+
+    #[inline(always)]
+    fn other_object_here(
+        &mut self,
+        spot: u32,
+        start: usize,
+        base: usize,
+        known: Option<(u32, u32, usize)>,
+    ) -> Option<M::Value> {
+        let mut object = ok!(self, self.maker.object());
+        // This tells objects with other names apart, or the same ones in another order.
+        let mut order = 0;
+        let mix = |order: u64, hash: u64| (order ^ hash).wrapping_mul(FACTORS[0]).rotate_left(29);
+        let (mut count, mut nested) = (0, 0);
+        self.reader.go_to(start);
+        if let Some((shape, members, pos)) = known {
+            self.fill(shape, members, None, base)?;
+            let names = &self.memory.shapes[shape as usize].names;
+            for (name, (_, value)) in names.iter().zip(self.values.drain(base..)) {
+                order = mix(order, name.hash);
+                if let Err(error) = self.maker.set(&mut object, &name.name, value) {
+                    self.failure = Failure::Maker(error);
+                    return None;
+                }
+            }
+            count = members as usize;
+            self.reader.go_to(pos);
+        }
+        loop {
+            self.reader.space();
+            if self.reader.takes(b'}') {
+                break;
+            }
+            if count > 0 {
+                fine!(self, self.reader.expect(b','));
+                self.reader.space();
+            }
+            count += 1;
+            let hash = self.member(spot, &mut object, &mut nested)?;
+            order = mix(order, hash);
+        }
+        let end = self.reader.position();
+        if self.wants_lesson(spot, (order >> 32) as u32, count)
+            && self.maker.count(&object) == count
+        {
+            self.learn(spot, start, end);
+            self.reader.go_to(end);
+        }
+        Some(self.maker.finish(object))
+    }
+
+    /// Reads the name of a member and goes on to its value. Returns where the name starts and
+    /// ends, and whether there are escapes in it.
+    #[inline(always)]
+    fn name(&mut self) -> Option<(usize, usize, bool)> {
+        let start = self.reader.position() + 1;
+        if let Some(window) = self.reader.window(start - 1) {
+            let look = Look::new(self.reader.simd(), window, 0);
+            let quote = look.behind.simd_eq(b'"').to_bitmask() as u32;
+            let other = scan::specials(self.reader.simd(), look.behind);
+            let is_plain = quote != 0 && other & (quote ^ quote.wrapping_sub(1)) == 0;
+            let len = quote.trailing_zeros() as usize % 32;
+            if look.first == b'"' && is_plain && window[len + 2] == b':' {
+                let end = start + len;
+                if window[len + 3] > b' ' {
+                    self.reader.go_to(end + 2);
+                    return Some((start, end, false));
+                }
+                if window[len + 3] == b' ' && window[len + 4] > b' ' {
+                    self.reader.go_to(end + 3);
+                    return Some((start, end, false));
+                }
+            }
+        }
+        let place = fine!(self, self.reader.member());
+        Some((start, place.after() - 1, place.has_escapes()))
+    }
+
+    /// Reads a member and returns the hash of its name.
+    #[inline(always)]
+    fn member(&mut self, spot: u32, object: &mut M::Object, nested: &mut usize) -> Option<u64> {
+        let (start, end, escapes) = self.name()?;
+        let name = self.reader.bytes(start, end).unwrap_or_default();
+        let hash = hash(name);
+        // If the names are always new, this is a map, and all its values are alike.
+        let looks = self.memory.spots[spot as usize].names.looks();
+        let first = if looks { name.first().copied().unwrap_or(0) } else { b'0' };
+        let inside = inside(spot, first, hash, *nested) as usize;
+        let next = self.reader.bytes(self.reader.position(), self.reader.position() + 1);
+        *nested += matches!(next, Some(b"{" | b"[")) as usize;
+        let mut luck = self.memory.spots[inside].luck;
+        let value = self.next_value(inside as u32, &mut luck)?;
+        self.memory.spots[inside].luck = luck;
+        if !looks || escapes || name.len() > LONGEST {
+            let name = if escapes {
+                let scratch = &mut self.memory.scratch;
+                match resolve(self.reader.simd(), self.reader.text(), start, scratch) {
+                    Ok(resolved) => &scratch[..resolved.len],
+                    Err(error) => return self.scan_error(error),
+                }
+            } else {
+                name
+            };
+            let name = ok!(self, self.maker.name(name, false));
+            ok!(self, self.maker.set(object, &name, value));
+            return Some(hash);
+        }
+        let simd = self.reader.simd();
+        let entry = &mut self.memory.names[hash as usize % NAMES];
+        let is_known = entry.is(simd, self.reader.text(), start, end);
+        self.memory.spots[spot as usize].names.found(is_known);
+        if !is_known {
+            entry.name = Some(ok!(self, self.maker.name(name, false)));
+            entry.len = name.len();
+            entry.text = [0; LONGEST];
+            entry.text[..name.len()].copy_from_slice(name);
+        }
+        if let Some(name) = &entry.name {
+            ok!(self, self.maker.set(object, name, value));
+        }
+        Some(hash)
+    }
+
+    /// Is it worth the time to write down what an object like this looks like?
+    #[inline(always)]
+    fn wants_lesson(&mut self, spot: u32, order: u32, count: usize) -> bool {
+        let spot = &mut self.memory.spots[spot as usize];
+        spot.objects += 1;
+        // This one alone is not, and there is nothing to learn if they are all different.
+        let is_known = spot.recent.contains(&order);
+        let place = spot.objects as usize % spot.recent.len();
+        spot.recent[place] = order;
+        let wants = is_known
+            && spot.lessons < 8 + spot.objects / 8
+            && (1..=MOST_MEMBERS).contains(&count)
+            && self.memory.steps.len() <= MOST_STEPS;
+        spot.lessons += wants as u32;
+        wants
+    }
+
+    /// Writes down what the object between these places looks like. Gives up if there is
+    /// something unusual in it.
+    #[cold]
+    #[inline(never)]
+    fn learn(&mut self, spot: u32, start: usize, end: usize) -> Option<()> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.learn_here(spot, start, end),
+        )
+    }
+
+    #[inline(always)]
+    fn learn_here(&mut self, spot: u32, start: usize, end: usize) -> Option<()> {
+        let text = self.reader.text();
+        let (mut names, mut legs, mut same) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut from, mut nested) = (start, 0);
+        self.reader.go_to(start);
+        loop {
+            self.reader.space();
+            if self.reader.takes(b'}') {
+                break;
+            }
+            if !names.is_empty() {
+                self.reader.expect(b',').ok()?;
+                self.reader.space();
+            }
+            let at = self.reader.position() + 1;
+            let name = self.reader.place(at - 1)?;
+            if name.has_escapes() {
+                return None;
+            }
+            let raw = text.get(at..at + name.length()?)?;
+            let value = after_colon(text, name.after())?;
+            let place = self.reader.place(value)?;
+            let after = place.after();
+            let stays = place.length().is_some_and(|length| length <= LONG);
+            same.push(stays.then(|| text[value..after].into()));
+            legs.push(text[from..value].to_vec());
+            let name = self.maker.name(raw, true).ok()?;
+            let hash = hash(raw);
+            let inside = inside(spot, raw.first().copied().unwrap_or(0), hash, nested);
+            nested += place.length().is_none() as usize;
+            names.push(Known { name, hash, inside });
+            from = after;
+            self.reader.go_to(after);
+        }
+        legs.push(text[from..end].to_vec());
+        if legs.iter().any(|leg| leg.len() > LONG) {
+            return None;
+        }
+        // How much of it is like the shapes that are known here?
+        let (mut like, mut most) = (NONE, 0);
+        for other in self.memory.shapes_at(spot) {
+            let known = &self.memory.shapes[other as usize];
+            let steps = known.plain..known.plain + known.nodes.len() as u32;
+            let same = steps.zip(&legs).take_while(|(at, leg)| self.memory.text(*at) == **leg);
+            let count = same.count();
+            if count > most {
+                (like, most) = (other, count);
+            }
+        }
+        if most == legs.len() {
+            return None;
+        }
+        let known = self.memory.shapes.get(like as usize).map(|known| known.nodes.clone());
+        let nodes = (0..legs.len()).map(|i| match &known {
+            _ if i == 0 => 0,
+            Some(known) if i <= most => known[i],
+            _ => {
+                self.memory.nodes += 1;
+                self.memory.nodes
+            }
+        });
+        let shape = Shape {
+            nodes: nodes.collect(),
+            names: names.into(),
+            same,
+            model: None,
+            plain: NONE,
+            first: NONE,
+            other: NONE,
+            looks: LOOKS,
+            uses: 0,
+            misses: 0,
+        };
+        self.memory.add_shape(spot, &legs, shape);
+        Some(())
+    }
+
+    /// Finds out which values stay the same.
+    #[cold]
+    #[inline(never)]
+    fn review(&mut self, shape: u32, spot: u32, start: usize, object: &M::Object) -> Option<()> {
+        self.reader.simd().vectorize(
+            #[inline(always)]
+            || self.review_here(shape, spot, start, object),
+        )
+    }
+
+    #[inline(always)]
+    fn review_here(
+        &mut self,
+        shape: u32,
+        spot: u32,
+        start: usize,
+        object: &M::Object,
+    ) -> Option<()> {
+        if self.memory.spots[spot as usize].shape != shape {
+            // This is an older version, or there was another shape at this place meanwhile.
+            return None;
+        }
+        let known = &mut self.memory.shapes[shape as usize];
+        if known.looks == 0 {
+            known.misses += 1;
+            if known.misses < 4 + known.uses / 16 {
+                return None;
+            }
+        }
+        // Compare all values with what they have been so far.
+        let end = self.reader.position();
+        let mut pos = start;
+        let mut same = known.same.clone();
+        for (i, same) in same.iter_mut().enumerate() {
+            let step = &self.memory.steps[known.plain as usize + i];
+            pos += step.chunks as usize * CHUNK + step.len as usize;
+            let after = self.reader.place(pos)?.after();
+            if same.as_deref() != self.reader.bytes(pos, after) {
+                *same = None;
+            }
+            pos = after;
+        }
+        self.reader.go_to(end);
+        if known.looks > 1 {
+            // Nothing has been left out of any object yet, so this can change.
+            (known.looks, known.same) = (known.looks - 1, same);
+        } else if self.memory.steps.len() <= MOST_STEPS {
+            (known.looks, known.misses) = (0, 0);
+            self.settle(shape, spot, same, object).ok()?;
+        }
+        Some(())
+    }
+
+    /// Makes a better version of a shape, one that knows which values stay the same.
+    ///
+    /// The old version stays as it is, because there can be an object that has been read
+    /// halfway with it.
+    fn settle(
+        &mut self,
+        shape: u32,
+        spot: u32,
+        mut same: Vec<Option<Box<[u8]>>>,
+        object: &M::Object,
+    ) -> Result<(), M::Error> {
+        let memory = &mut *self.memory;
+        let known = &memory.shapes[shape as usize];
+        let (names, nodes, other) = (known.names.clone(), known.nodes.clone(), known.other);
+        let count = names.len();
+        let legs: Vec<_> = (0..=count).map(|i| memory.text(known.plain + i as u32)).collect();
+        // The texts up to values that change, and the first member of each.
+        let (mut texts, mut text, mut first) = (Vec::new(), Vec::new(), 0);
+        for (i, leg) in legs.iter().enumerate() {
+            text.extend_from_slice(leg);
+            // There has to be room for this value and the next text.
+            if text.len() > u8::MAX as usize * CHUNK - 2 * LONG && i < count {
+                same[i] = None;
+            }
+            if let Some(Some(same)) = same.get(i) {
+                text.extend_from_slice(same);
+                continue;
+            }
+            texts.push((std::mem::take(&mut text), first, i));
+            first = i + 1;
+        }
+        let stays = same.iter().flatten().count() > 0;
+        let mut model = self.maker.object()?;
+        for (name, same) in names.iter().zip(&same) {
+            let value = same.as_ref().and_then(|_| self.maker.get(object, &name.name));
+            let value = value.unwrap_or_else(|| self.maker.null());
+            self.maker.set(&mut model, &name.name, value)?;
+        }
+        let model = Some(self.maker.model(model));
+
+        // The new version takes the place of the old one.
+        let id = memory.shapes.len() as u32;
+        let shape = Shape {
+            names,
+            nodes,
+            same,
+            model,
+            plain: NONE,
+            first: NONE,
+            other: NONE,
+            looks: 0,
+            uses: 0,
+            misses: 0,
+        };
+        memory.add_shape(spot, &legs, shape);
+        memory.shapes[id as usize].other = other;
+        if stays {
+            let plain = memory.shapes[id as usize].plain;
+            let start = memory.steps.len() as u32;
+            for (k, (text, first, slot)) in texts.iter().enumerate() {
+                let member = memory.steps[plain as usize + slot];
+                let next = start + k as u32 + 1;
+                // If it is about one member only, there is no use in trying it again.
+                let again = if first == slot { next - 1 } else { plain + *first as u32 };
+                memory.add_step(text, Step { next, plain: again, ..member });
+                memory.steps[plain as usize + slot].next = next;
+            }
+            memory.shapes[id as usize].first = start;
+            memory.spots[spot as usize].step = start;
+        }
+        Ok(())
+    }
+}

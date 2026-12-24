@@ -1,0 +1,261 @@
+<h1 align="center">boltjson</h1>
+
+<p align="center">
+  <b>JSON for Python, about twice as fast as orjson, and it can read what AI models write.</b><br>
+  Same functions as orjson. Repairs broken JSON, and reads answers while they are still coming in. Written in Rust.
+</p>
+
+<p align="center">
+  <a href="https://github.com/waldoodev/boltjson/actions/workflows/ci.yml"><img src="https://github.com/waldoodev/boltjson/actions/workflows/ci.yml/badge.svg" alt="tests"></a>
+  <img src="https://img.shields.io/badge/Python-3.10%20to%203.15%2C%20also%20without%20the%20GIL-2f81f7" alt="Python 3.10 to 3.15, also without the GIL">
+  <img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-3fb950" alt="MIT or Apache-2.0 license">
+</p>
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/python-dark.svg">
+  <img src="docs/python-light.svg" alt="A race: six Python libraries read and write the same file. boltjson is done first both times." width="640">
+</picture>
+</p>
+
+I wanted one JSON library that does three things: be the fastest one, never be the reason that a program dies, and read what language models really send back. So far that took orjson, something like json_repair, and something else again for streaming. This is all of it in one.
+
+````python
+>>> import boltjson
+
+>>> boltjson.loads(b'{"name": "Ann", "tags": ["a", "b"], "score": 0.5}')
+{'name': 'Ann', 'tags': ['a', 'b'], 'score': 0.5}
+>>> boltjson.dumps({"name": "Ann", "tags": ["a", "b"], "score": 0.5})
+b'{"name":"Ann","tags":["a","b"],"score":0.5}'
+
+>>> answer = '''Sure, here is the JSON you asked for:
+... ```json
+... {"name": "Ann", "tags": ["a", "b",], "note": "she said "hi" to me", 'score': .5
+... '''
+>>> boltjson.loads(answer, repair=True)
+{'name': 'Ann', 'tags': ['a', 'b'], 'note': 'she said "hi" to me', 'score': 0.5}
+
+>>> stream = boltjson.Stream(repair=True)
+>>> for piece in ['```json\n{"city": "Par', 'is", "temp', 'erature": 2', '1.5, "wind": tr']:
+...     stream.feed(piece)
+...     print(stream.value)
+{'city': 'Par'}
+{'city': 'Paris'}
+{'city': 'Paris', 'temperature': 2}
+{'city': 'Paris', 'temperature': 21.5, 'wind': True}
+
+````
+
+## What you get
+
+- `loads` and `dumps` with the arguments, options and results of orjson, so in most programs you only change the import. orjson's own tests run against it: <!-- suite -->1,620 of 1,633<!-- /suite --> pass, and [the rest are listed](docs/benchmarks.md#orjsons-own-tests) with the reason.
+- `loads(text, repair=True)` for JSON that is not quite JSON: text around it, code fences, missing brackets and quotes, single quotes, comments, trailing commas, `None` and `True`, answers that were cut off. Valid JSON always comes back unchanged.
+- `Stream` for answers that are still being written. Feed it the pieces as they come, and `value` always has everything so far as normal Python objects. It goes on where it stopped instead of starting over.
+- Errors that say what is wrong and where: `there is nothing after this comma: line 1 column 9 (char 8)`.
+- The same engine as a Rust crate that fills your structs, faster than serde_json and mostly faster than simdjson. [More about that](#the-engine-for-rust).
+- `dumps` also writes dataclasses, dates, UUIDs, enums and numpy arrays, without a function of yours for them. [In my tests](docs/benchmarks.md#python-other-types) none of the other libraries was faster with these.
+- Python 3.10 to 3.15, and also [the versions without the global lock](docs/benchmarks.md#python-without-the-global-lock).
+
+> **This is early.** I built and tested it on Windows with an Intel processor. The versions for Linux, macOS and ARM processors are built and tested by GitHub, and nobody has measured their speed yet. No big program runs on it so far, so try it on a copy of your data before you trust it with real work.
+
+## How fast it is
+
+Times for one whole document, in microseconds. Less is better.
+
+Reading:
+
+<!-- loads -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **523** | 601 | 712 | 929 | 1,150 | 2,697 |
+| citm_catalog.json, 1.7 MB | **1,062** | 1,256 | 1,896 | 2,230 | 2,493 | 5,984 |
+| github_events.json, 65 KB | **40.1** | 42.4 | 41.4 | 50.5 | 60.1 | 158.9 |
+| twitter.json without spaces, 467 KB | **522** | 597 | 668 | 911 | 994 | 2,348 |
+| canada.json, 2.3 MB | **2,497** | 3,390 | 4,599 | 5,259 | 5,826 | 25,085 |
+| embeddings, 2.0 MB | **1,432** | 3,092 | 3,193 | 3,575 | 4,124 | 13,411 |
+<!-- /loads -->
+
+Writing:
+
+<!-- dumps -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **71.5** | 167.0 | 101.0 | 177.9 | 222.3 | 2,254.5 |
+| citm_catalog.json, 1.7 MB | **194** | 270 | 254 | 333 | 358 | 3,258 |
+| github_events.json, 65 KB | **7.37** | 13.09 | 10.58 | 15.72 | 23.35 | 182.90 |
+| twitter.json without spaces, 467 KB | **73.3** | 173.2 | 104.6 | 178.9 | 226.2 | 2,224.4 |
+| canada.json, 2.3 MB | **1,110** | 3,097 | 1,893 | 1,827 | 3,581 | 33,645 |
+| embeddings, 2.0 MB | **993** | 2,938 | 1,987 | 3,783 | 6,522 | 31,620 |
+<!-- /dumps -->
+
+Indented (`OPT_INDENT_2`) and with sorted names (`OPT_SORT_KEYS`), for twitter.json:
+
+<!-- styles -->
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| names in order | **91.5** | 802.4 | - | 352.0 | 436.2 | 3,031.6 |
+| indented | **80.6** | 271.2 | 218.4 | 213.7 | 581.6 | 7,518.4 |
+| both | **111** | 839 | - | 390 | 796 | 8,336 |
+<!-- /styles -->
+
+These are middle values of seven runs on one core of an i5-13600KF with Python 3.12 on Windows 11, and each library runs in a process of its own. They say how fast this computer reads and writes these files. Don't read more into them than that: your data and your processor are different, so [run it yourself](docs/benchmarks.md).
+
+There are cases where others are ahead:
+
+- For a single number or a text of a few bytes, almost all of the time goes into the call itself. ssrjson and msgspec need 5 to 17 nanoseconds less there.
+- ssrjson reads one of [the small documents](docs/benchmarks.md#python-small-documents) faster, a list of people with 1.6 KB, by about 10 %.
+- ssrjson is faster if you write the same short texts with letters like `é` or `漢` again and again. It keeps a second copy of each such text inside your strings, orjson does that too, and the next time that copy is there already. boltjson leaves your strings as they are, and is faster the first time.
+- For objects that Python's own `json` has just read, ssrjson writes github_events.json faster, 12 against 15 µs. If boltjson has read them, it doesn't.
+- On Python without the global lock, fastsimdjson reads github_events.json 9 % faster, and with citm_catalog.json both are level.
+
+## Broken JSON
+
+I took 3,623 texts that were damaged on purpose, in ways language models and people damage JSON: a missing quote, quotes inside of a text, a bracket too few, a comma too many, an answer that stops in the middle, words around it. How often does the original data come back?
+
+<!-- repair -->
+| | boltjson | json_repair | jsonrepair |
+|---|--:|--:|--:|
+| The original data comes back | **99.0 %** | 79.1 % | 67.5 % |
+| Time for one text | **6.0 µs** | 89.0 µs | 16.9 µs |
+<!-- /repair -->
+
+All of the damage was made by a script, and I wrote both, the script and the library. So the documents for this table are not the ones I used while writing the rules, and I only looked at the totals. That worked with one exception: one of the texts sent my code into an endless loop, so I had to look at it, and one rule came out of that.
+
+To be fair to the others: jsonrepair is made for a text that is JSON and nothing else, not for finding it in an answer with words around it, and it keeps the look of the document while boltjson gives you data. json_repair has more options, like following a schema.
+
+The rules are in [docs/repair.md](docs/repair.md). If your model breaks JSON in a way that boltjson gets wrong, I'd like to see it.
+
+## Answers that are still coming in
+
+If you want to show an answer while the model is still writing it, you need to look into JSON that isn't complete yet. The usual way is to read all of the text again for each piece. That's what the Python SDKs of OpenAI and Anthropic do as well when they put together tool calls and structured answers. For short answers nobody notices. For long ones the work grows with the square of the length.
+
+`Stream` goes on where it stopped. This is the time for looking at the value after every piece of about four characters, all pieces together, in milliseconds:
+
+<!-- stream -->
+| | boltjson | jiter | partial-json-parser | LangChain | json_repair |
+|---|--:|--:|--:|--:|--:|
+| 1,169 characters, many small values | **0.04 ms** | 0.30 ms | 10.4 ms | 18.0 ms | 38.8 ms |
+| 14,033 characters, many small values | **0.48 ms** | 32.6 ms | 815 ms | 2.5 s | 4.6 s |
+| 139,748 characters, many small values | **4.9 ms** | 3.5 s | 145 s | 264 s | 425 s |
+| 1,168 characters, one long text | **0.06 ms** | 0.14 ms | 10.3 ms | 13.4 ms | 40.0 ms |
+| 10,248 characters, one long text | **0.75 ms** | 5.0 ms | 766 ms | 894 ms | 2.8 s |
+| 100,513 characters, one long text | **7.5 ms** | 405 ms | 116 s | 91 s | 272 s |
+| 1,170 characters, with a mistake | **1.2 ms** | - | - | - | 36.7 ms |
+| 14,034 characters, with a mistake | **149 ms** | - | - | - | 4.2 s |
+| 139,749 characters, with a mistake | **15 s** | - | - | - | 409 s |
+<!-- /stream -->
+
+The last three rows are the first ones again, but with one comma too many near the start. After a mistake, `Stream(repair=True)` can't just go on. It repairs the whole text again each time you look, so for long answers with mistakes, look now and then and not after every piece.
+
+While a list is growing, everything but its last item is complete. So this gives you each item as soon as it is finished:
+
+```python
+stream, done = boltjson.Stream(), 0
+for piece in answer:
+    stream.feed(piece)
+    items = (stream.value or {}).get("items", [])
+    for item in items[done:-1]:
+        show(item)
+    done = max(done, len(items) - 1)
+result = stream.close()      # the same as loads(the whole text)
+```
+
+## What safe means here
+
+- Reading, repairing and streaming have no `unsafe` code of mine, and the compiler enforces that. The libraries underneath do have some: PyO3 for talking to Python, fearless_simd for the vector instructions and simdutf8 for checking UTF-8.
+- Writing has one part with `unsafe` code: it reads Python's own dicts, lists, texts and numbers and the arrays of numpy right from memory, like Python itself does. It only reads, it checks at the start that this Python looks as expected, and it never sees text from outside. If you don't want that, set the environment variable `BOLTJSON_SAFE=1`. Then it asks Python for everything and is about half as fast.
+- About 190 million random documents went through the reader, the writer, the repair and the stream on my PC without a crash or a wrong result, and the checks on GitHub go on with that.
+- If there is not enough memory, you get a `MemoryError`. Nesting is limited to 1,024 levels.
+
+I also tried some odd values on the others. These are results of [bench/crashes.py](bench/crashes.py):
+
+| What gets written | orjson 3.13.0 | boltjson |
+|---|---|---|
+| An enum whose `value` is itself | the program ends | an error |
+| An enum whose `value` raises an error | the program ends | that error |
+| A dataclass with slots and a deleted field | the program ends | written without the field |
+| A time zone whose `utcoffset` raises | the program ends | that error |
+| `datetime(1, 1, 1)` in the pytz zone of Shanghai | the program ends | written |
+| `time(1, 2, 3, 48725)` | `"01:02:03.48725"`, which is wrong | `"01:02:03.048725"` |
+
+## Install
+
+```sh
+pip install boltjson      # Python
+cargo add boltjson        # Rust
+```
+
+There are wheels for Windows, Linux and macOS on Intel and ARM processors. With anything else, pip builds it, and for that you need [Rust](https://rustup.rs).
+
+## Coming from another library
+
+From orjson, change the import. All options have the same names and numbers. The differences: whole numbers keep all of their digits instead of turning into floats beyond 64 bits, `Ctrl+C` inside of a `default` function arrives as what it is, and up to 1,024 levels can be written instead of 254. A few things that orjson refuses get written too, like numpy arrays that aren't in the usual order and names of a class made from `str`.
+
+From `json`, `dumps` gives you `bytes` instead of `str`, and there are no spaces after commas and colons. If you need a `str`, add `.decode()`. Names that are no strings are an error unless you ask for them with `OPT_NON_STR_KEYS`. `NaN` is written as `null`, and reading it is an error, because it isn't JSON.
+
+From json_repair, `json_repair.loads(text)` is `boltjson.loads(text, repair=True)`. If there is nothing like JSON in the text, you get a `JSONDecodeError` instead of an empty string.
+
+## The engine, for Rust
+
+The part without Python is a crate of its own. It reads into your structs and writes them, and the derive macros understand the usual `#[serde(...)]` attributes.
+
+```rust
+use boltjson::{FromJson, ToJson};
+
+#[derive(FromJson, ToJson)]
+struct User {
+    id: u64,
+    name: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+fn main() -> boltjson::Result<()> {
+    let user: User = boltjson::from_str(r#"{"id": 1, "name": "Ann"}"#)?;
+    assert_eq!(boltjson::to_string(&user), r#"{"id":1,"name":"Ann","tags":[]}"#);
+    Ok(())
+}
+```
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/engine-dark.svg">
+  <img src="docs/engine-light.svg" alt="Bars with gigabytes per second for reading and writing twitter.json into structs. boltjson has the longest ones." width="640">
+</picture>
+</p>
+
+simdjson and Glaze are ahead in one place: they read very small documents with short texts faster, because a `std::string` in C++ has room for 15 characters inside of itself, and a `String` in Rust has to ask for memory. And if each document is written into new memory, simdjson is just as fast as boltjson. All numbers are in [docs/benchmarks.md](docs/benchmarks.md).
+
+Not there yet: `flatten`, `with`, `from`/`into`, a `Value` type, and writing to a stream. If you use one of these, the compiler says so.
+
+## Why not just use...
+
+| | Good for | What it leaves out |
+|---|---|---|
+| `json` | It is always there | Speed |
+| orjson | Known by everybody, runs in big programs for years | No repair, no streaming, no version for Python without the lock, and see the table above |
+| msgspec | Reading into your own types and checking them, MessagePack | No repair, no streaming |
+| ssrjson | Very fast writing, reading into dataclasses | No repair, no streaming, no dates, no UUIDs, no `default`, no sorting; Python 3.11 and up |
+| fastsimdjson | Very fast reading, also into dataclasses, many documents at once, or only a part of one | No repair, no streaming; dates, UUIDs and dataclasses need a `default` function when you write them |
+| jiter, partial-json-parser | JSON that isn't complete yet | They read it from the start each time |
+| json_repair, jsonrepair | Broken JSON | They are slower, and they read an unfinished answer from the start each time |
+
+## More
+
+- [docs/benchmarks.md](docs/benchmarks.md): all numbers, how they were measured, and how to run it yourself
+- [docs/repair.md](docs/repair.md): what gets repaired, and how it decides
+- [docs/how-it-works.md](docs/how-it-works.md): why it is fast, and a map of the code
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build and test it
+
+## What's next
+
+- Reading straight into dataclasses and `TypedDict`
+- Speed on Linux, macOS and ARM processors, measured and not guessed
+- The missing Rust features from above
+- A page where you can paste a broken answer and see what comes out
+
+Bug reports are welcome. If you find a document that crashes it or comes out wrong, that's the one I want to hear about first.
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you like better.
