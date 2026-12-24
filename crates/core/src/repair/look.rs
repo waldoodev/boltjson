@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use super::words;
+use crate::read::check::value_end;
 use crate::read::eight;
 
 /// What can be open, and has to be closed again.
@@ -735,18 +736,61 @@ impl<'t> Text<'t> {
 
     /// The same for any line, or only for this one.
     pub fn end_of(&self, start: usize, is_in_line: bool) -> Option<usize> {
+        if let Some(end) = self.end_of_valid(start) {
+            return Some(end).filter(|&end| !is_in_line || !self.breaks(start, end));
+        }
+        if !self.is_tired()
+            && let Ok(end) = self.closer_of(start, is_in_line, true)
+        {
+            return end;
+        }
+        // If a quote is missing somewhere, it is better not to look at them at all.
+        self.closer_of(start, is_in_line, false).ok().flatten()
+    }
+
+    /// Where the list or object ends that starts here, if nothing is wrong with it.
+    pub fn end_of_valid(&self, start: usize) -> Option<usize> {
+        if !matches!(self.get(start), b'{' | b'[') || self.is_tired() {
+            return None;
+        }
+        let end = value_end(self.all.as_bytes(), start);
+        self.walked(end.unwrap_or_else(|end| end) - start);
+        Some(start + self.part(start, end.ok()?).trim_ascii_end().len())
+    }
+
+    /// Can this quote be the first one of a string? There has to be a bracket, a comma or a colon
+    /// before it.
+    fn can_be_first(&self, start: usize, at: usize) -> bool {
+        self.part(start, at).trim_end().ends_with(['{', '[', ',', ':'])
+    }
+
+    /// Finds the bracket for the one that is here. There is none if the text ends before it, and it
+    /// is an error if this is not clear. Those in strings only count if nobody looks at the quotes.
+    fn closer_of(
+        &self,
+        start: usize,
+        is_in_line: bool,
+        has_strings: bool,
+    ) -> Result<Option<usize>, ()> {
         let reach = self.reach(start);
         let mut open = 0_usize;
         let mut at = start;
         while at < reach {
             let width = self.width(at);
-            if self.opener(at).is_some() {
+            if has_strings && self.get(at) == b'"' {
+                match self.next_quote(at + 1, Quote::Double) {
+                    Some(end) if !is_in_line || !self.breaks(at, end) => at = end,
+                    // The text can end in the middle of a string.
+                    None if !self.is_tired() && self.can_be_first(start, at) => return Ok(None),
+                    _ => break,
+                }
+            } else if self.opener(at).is_some() {
                 open += 1;
             } else if self.closer(at).is_some() {
                 open = open.saturating_sub(1);
                 if open == 0 {
                     self.walked(at - start);
-                    return Some(at + width);
+                    return Ok(Some(at + width));
                 }
             } else if is_in_line && self.get(at) == b'\n' {
                 break;
@@ -754,7 +798,7 @@ impl<'t> Text<'t> {
             at += width;
         }
         self.walked(at - start);
-        None
+        if at >= self.all.len() { Ok(None) } else { Err(()) }
     }
 
     /// The word after the three signs that start a block of code, and where its contents are.

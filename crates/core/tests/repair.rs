@@ -35,6 +35,72 @@ fn valid_text_stays_as_it_is() {
     }
 }
 
+/// Texts from real files. Most of them have something in them that looks like JSON, like LaTeX or like a
+/// path of Windows, but is not.
+const REAL_TEXTS: [&str; 34] = [
+    "package main\n\nfunc main() {\n\text := filepath.Ext(name)\n\trace := newRace()\n\tif ext == \"\" {\n\t\treturn\n\t}\n}\n",
+    "all:\n\techo hi\n\trm -rf build\n",
+    "Q:\tWhat is it?\nA:\tNothing",
+    "A:\tParis\nB:\tLondon\nC:\tRome",
+    "x\n:\r\n5",
+    "a:\n\tb: 1",
+    "case x:\n\treturn 5\n",
+    "switch {\ncase a:\n\tbreak\n}",
+    "1:\tone",
+    "if x == 5:\n\ttext = 'a'\n\treturn text",
+    "for i in a:\n\tneg = -i\n\tnew = i",
+    "x:\n\text = 5",
+    "T:\n\tbar()",
+    "try:\n\ttop = 5\n\tto = 6\nexcept E:\n\traise",
+    "eq = 5\neq2 = 6\nne = 7",
+    "Belarussian.\neq Belorussian.",
+    "\tright = 5\n\tleft = 6",
+    "augroup x\n\tau!\n\tau BufRead *.x setf x\n",
+    "a\tau\tb",
+    "x\r\n\r\ny\r\n",
+    "{ ] } [",
+    "```json\n{\"a\": 1}\n```\n",
+    "a \\\" b",
+    "xmap ]] :<C-U>exe \"normal! gv\"\nxmap [[ :<C-U>exe \"normal! gv\"",
+    "let b = '}, ]} /'.s:x\nexec '[{ ?'.s:y",
+    "'^\\s*}'\nmatch '^[^#]*[{(]\\s*$'",
+    "\"0]\"\tif you type ']'\n '{' is at the start when '{' is at the end",
+    "xmap ]] $'<C-\\><C-N>{v:count1}]]m>gv'\nxmap [[ $'<C-\\><C-N>{v:count1}[[m>gv'",
+    "self.expect(\"}\")\r\nhandler = {\r\naxis = self.number()\r\n",
+    "    }\n        'root': [",
+    "} elsif ($options{\"mkdir\"}) {\n    $checked = 1;",
+    "  }\n    if (!initialized) {\n        initialized = 1;",
+    ")\nTrackedArray([[   1,    0,  408],",
+    "]",
+];
+
+#[test]
+fn valid_documents_stay_the_same_in_longer_texts() {
+    for text in REAL_TEXTS {
+        let document = serde_json::json!({"path": "x", "content": text, "is_new": true});
+        let pretty = serde_json::to_string_pretty(&document).unwrap();
+        for document in [document.to_string(), pretty] {
+            for around in ["Sure! {}", "```json\n{}\n```", "Here:\n```\n{}\n```\nIs it right?"] {
+                let whole = around.replace("{}", &document);
+                assert_eq!(boltjson::repair(&whole).unwrap(), document, "in {around:?}");
+            }
+        }
+    }
+}
+
+/// An answer ends in the middle of a text if there are too many words in it.
+#[test]
+fn what_is_there_of_a_document_stays_the_same() {
+    for text in REAL_TEXTS {
+        let expected = serde_json::json!({"path": "x", "content": text});
+        let document = expected.to_string();
+        let document = &document[..document.len() - 2];
+        for around in ["Sure! {}", "Sure! {}\"", "```json\n{}", "```json\n{}\"", "{}"] {
+            assert_eq!(repaired(&around.replace("{}", document)), expected, "in {around:?}");
+        }
+    }
+}
+
 #[test]
 fn the_look_stays_the_same() {
     let text = "{\n  // who\n  'name': 'Ann',\n  tags: [\n    \"a\"\n    \"b\",\n  ],\n}\n";
@@ -564,6 +630,11 @@ fn escapes() {
         (r#"Here: {"a": "\frac{1}{2} \times 2"}"#, r#"{"a": "\\frac{1}{2} \\times 2"}"#),
         (r#"Here: {"a": "C:\new\folder"}"#, r#"{"a": "C:\\new\\folder"}"#),
         (r#"Here: {"a": "one\ntwo\tthree \\frac"}"#, r#"{"a": "one\ntwo\tthree \\frac"}"#),
+        (r#"Here: {"a": "C:\temp"}"#, r#"{"a": "C:\\temp"}"#),
+        (r#"Here: {"a": "c:\test\results.txt"}"#, r#"{"a": "c:\\test\\results.txt"}"#),
+        (r#"Here: {"a": "a \neq b"}"#, r#"{"a": "a \\neq b"}"#),
+        (r#"Here: {"a": "5 \text{ m/s}"}"#, r#"{"a": "5 \\text{ m/s}"}"#),
+        (r#"Here: {"a": "e^{-t/\tau}"}"#, r#"{"a": "e^{-t/\\tau}"}"#),
     ]);
 }
 
@@ -614,6 +685,11 @@ fn json_in_a_longer_text() {
         ("\u{feff}{\"a\": 1}", r#"{"a": 1}"#),
         ("json\n{\"a\": 1}", r#"{"a": 1}"#),
         ("\"{\"a\": 1}\"", r#"{"a": 1}"#),
+        // This is a number, only a very large one.
+        (
+            "Here: [\"a \", 1e400, [\"b\"], 1e400, \" c\"]",
+            r#"["a ", "1e400", ["b"], "1e400", " c"]"#,
+        ),
     ]);
 }
 

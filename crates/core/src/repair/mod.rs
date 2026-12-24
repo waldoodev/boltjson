@@ -27,7 +27,7 @@ use look::{Effort, Text};
 use out::Out;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::read::check::{is_json, value_end};
+use crate::read::check::is_json;
 
 /// Makes valid JSON of a text that is almost JSON.
 ///
@@ -172,20 +172,14 @@ fn document(whole: &Text<'_>, place: &Place, mut out: Out) -> Result<(Out, usize
 /// Often, nothing is wrong with a document, but there is other text around it. Returns where it
 /// ends then.
 fn end_of_valid(text: &Text<'_>, at: usize) -> Option<usize> {
-    if !matches!(text.get(at), b'{' | b'[') || text.is_tired() {
-        return None;
-    }
-    let end = value_end(text.all.as_bytes(), at);
-    text.walked(end.unwrap_or_else(|end| end) - at);
-    let document = text.part(at, end.ok()?).trim_ascii_end();
-    let end = at + document.len();
+    let end = text.end_of_valid(at)?;
     let next = text.skip_after(end);
     // `{"a": 1}, "b": 2}`, or `{"a": "print("}")"}`
     let has_more = text.quote(end).is_some()
         || text.comma(next) != 0
         || text.closer(next).is_some()
         || text.name(next).is_some_and(|name| name.is_quoted);
-    (!has_more && !is_doubtful(document)).then_some(end)
+    (!has_more && !is_doubtful(text.part(at, end))).then_some(end)
 }
 
 /// How it went.

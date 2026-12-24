@@ -5,7 +5,7 @@ use crate::read::eight;
 
 /// Commands of LaTeX that start like an escape of JSON. After a real escape, they would not be
 /// words any more: `\times` would be a tab and "imes".
-const COMMANDS: [&str; 41] = [
+const COMMANDS: [&str; 40] = [
     "bar",
     "begin",
     "beta",
@@ -46,7 +46,6 @@ const COMMANDS: [&str; 41] = [
     "times",
     "triangle",
     "triangleq",
-    "trace",
 ];
 
 /// These could be words, so they only count if there are other commands as well.
@@ -59,15 +58,18 @@ const LONGEST_PATH: usize = 260;
 /// What the backslashes in a string mean.
 #[derive(Clone, Copy, Default)]
 struct Slashes {
-    /// There is a path of Windows in it.
-    is_path: bool,
-    /// There are some that JSON does not know: in LaTeX, or in a regular expression.
+    /// There are some that JSON does not know: in LaTeX, or in a regular expression. So nobody has
+    /// thought about JSON there, and it is only by chance that it knows some of them.
     is_raw: bool,
+    /// The same, and there also is a path of Windows.
+    has_path: bool,
+    /// Up to here, all of them are in the path that was the last one.
+    path: usize,
 }
 
 impl Slashes {
     #[cold]
-    fn of(text: &str) -> Self {
+    fn of(text: &str, is_cut: bool) -> Self {
         let bytes = text.as_bytes();
         let mut slashes = Slashes::default();
         let mut at = 0;
@@ -75,48 +77,105 @@ impl Slashes {
             at += len;
             let Some(&next) = bytes.get(at + 1) else { break };
             slashes.is_raw |= !b"\"\\/bfnrtu'`_\n\r".contains(&next);
-            slashes.is_path = slashes.is_path || is_path(bytes, at);
+            slashes.has_path |= end_of_path(bytes, at, is_cut).is_some();
             // Both can be a part of a longer character, but then there is no backslash.
             at += 2;
         }
+        slashes.has_path &= slashes.is_raw;
         slashes
     }
 
     /// Is this only a backslash with a word after it, even if it looks like an escape?
-    fn is_literal(self, rest: &str) -> bool {
+    fn is_literal(&mut self, text: &str, at: usize, is_cut: bool) -> bool {
+        if at >= self.path {
+            self.path = end_of_path(text.as_bytes(), at, is_cut).unwrap_or(self.path);
+        }
+        let rest = &text[at + 1..];
         let is_word = rest[1..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
-        if self.is_path && is_word {
-            return true;
-        }
-        let end = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
-        let command = &rest[..end];
-        if COMMANDS.contains(&command) {
-            return true;
-        }
-        self.is_raw
-            && match rest.as_bytes()[0] {
-                b'b' => true,
-                b'f' | b'r' => is_word,
-                _ => PERHAPS.contains(&command),
-            }
+        // Names in a path that start like an escape do not go on with a large letter.
+        let is_name = is_word && !rest.as_bytes()[1].is_ascii_uppercase();
+        at < self.path
+            || self.has_path && is_name
+            || is_command(text, at)
+            || self.is_raw
+                && match rest.as_bytes()[0] {
+                    b'b' => true,
+                    b'f' | b'r' => is_word,
+                    _ => PERHAPS.contains(&letters(rest)),
+                }
     }
 }
 
-/// Is this backslash the one of `C:\folder\file`?
-fn is_path(text: &[u8], slash: usize) -> bool {
-    let is_drive = |at: usize| {
-        text[at].is_ascii_alphabetic() && (at == 0 || !text[at - 1].is_ascii_alphanumeric())
+/// The word that a text starts with.
+fn letters(text: &str) -> &str {
+    &text[..text.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(text.len())]
+}
+
+/// Does this backslash start a command of LaTeX?
+fn is_command(text: &str, slash: usize) -> bool {
+    let command = letters(&text[slash + 1..]);
+    let (before, after) = (&text[..slash], &text[slash + 1 + command.len()..]);
+    let is_first = ["\\n", "\\r", "\\t"].iter().any(|end| before.ends_with(end));
+    COMMANDS.contains(&command)
+        && match command {
+            // In code, there can be something with the name `ext`, `frac`, `au` or `eq` at the start
+            // of a line, and there are tables with tabs.
+            "text" | "tfrac" => after.trim_start().starts_with('{'),
+            "tau" => !is_first && !after.starts_with("\\t"),
+            "neq" => {
+                !is_first
+                    && !before.ends_with(['.', ';', ':', ','])
+                    && !after.starts_with(['(', '.', ':', '[', ',', '_'])
+                    && !after
+                        .trim_start_matches(char::is_numeric)
+                        .trim_start_matches(' ')
+                        .starts_with(['=', ':'])
+            }
+            _ => true,
+        }
+}
+
+/// If this backslash is the first one of a path like `C:\folder\file`, returns where that ends.
+///
+/// Most of the time, `\t` is a tab and `\n` is the end of a line, also after a letter and a colon.
+/// So this is only a path if there is something in it that nobody would write otherwise.
+fn end_of_path(text: &[u8], slash: usize, is_cut: bool) -> Option<usize> {
+    let [before @ .., drive, b':'] = &text[..slash] else { return None };
+    let is_drive = match before {
+        // The letter can also be an escape: `\n:`.
+        [.., b'\\'] => !b"bfnrt".contains(drive),
+        [.., last] => !last.is_ascii_alphanumeric() && *last < 0x80,
+        [] => true,
     };
-    if slash < 2 || text[slash - 1] != b':' || !is_drive(slash - 2) {
-        return false;
+    if !is_drive || !drive.is_ascii_alphabetic() {
+        return None;
     }
-    // `Q:\nWhy?\nA:` only has ends of lines.
-    let rest = &text[slash..text.len().min(slash + LONGEST_PATH)];
-    let end = rest.iter().position(|byte| b" \"\n\r\t,;".contains(byte)).unwrap_or(rest.len());
-    let is_name = |pair: &[u8]| pair[0] == b'\\' && pair[1].is_ascii_alphanumeric();
-    let path = &rest[..end];
-    let is_other = |pair: &[u8]| is_name(pair) && pair[1] != b'n';
-    path.get(1) != Some(&b'\\') && (path.ends_with(b"\\") || path.windows(2).any(is_other))
+    let text = &text[..text.len().min(slash + LONGEST_PATH)];
+    let (mut end, mut is_path) = (slash, false);
+    while text.get(end) == Some(&b'\\') {
+        let rest = &text[end + 1..];
+        let is_end = |byte: &u8| *byte < b' ' || b" \\\"/,;:*?<>|".contains(byte);
+        let name = &rest[..rest.iter().position(is_end).unwrap_or(rest.len())];
+        let is_word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte >= 0x80;
+        match name {
+            // `C:\temp\nDone` ends before the end of the line.
+            [b'b' | b'f' | b'n' | b'r' | b't', second, ..] if !second.is_ascii_lowercase() => break,
+            [b'b' | b'f' | b'n' | b'r' | b't'] => break,
+            [b'u', digits @ ..] if self::digits(digits, 4).is_some() => break,
+            // Nobody has a return without a new line, but there are lists like `a:\tfirst`.
+            [b't', ..] => is_path |= matches!(drive, b'C'..=b'P' | b'R'..=b'Z' | b'c' | b'd'),
+            [b'n', ..] => {}
+            [first, ..] if is_word(first) || b"$%~".contains(first) => is_path = true,
+            [] => {
+                // Only a path can end like this, or a text that is not there completely.
+                is_path |= rest.is_empty() && !is_cut && end > slash;
+                break;
+            }
+            _ => break,
+        }
+        end += 1 + name.len();
+    }
+    is_path.then_some(end)
 }
 
 /// Is there something in this valid document that looks like LaTeX or a path of Windows? Nobody
@@ -127,8 +186,9 @@ pub fn is_doubtful(document: &str) -> bool {
     loop {
         at = eight::find(bytes, at, |bytes| eight::equal(bytes, b'\\'));
         let Some(next) = bytes.get(at + 1) else { return false };
-        let is_command = || Slashes::default().is_literal(&document[at + 1..]);
-        if matches!(next, b'b' | b'f' | b'n' | b'r' | b't') && is_command() || is_path(bytes, at) {
+        if matches!(next, b'b' | b'f' | b'n' | b'r' | b't')
+            && (is_command(document, at) || end_of_path(bytes, at, false).is_some())
+        {
             return true;
         }
         at += 2;
@@ -154,9 +214,10 @@ fn digits(text: &[u8], count: usize) -> Option<u32> {
     u32::from_str_radix(str::from_utf8(digits).ok()?, 16).ok().filter(|_| is_hex)
 }
 
-/// The backslash is the first byte.
-fn escape(rest: &str, slashes: Slashes, is_name: bool, is_cut: bool) -> Escape {
+/// The backslash is at `at`.
+fn escape(text: &str, at: usize, slashes: &mut Slashes, is_name: bool, is_cut: bool) -> Escape {
     use Escape::*;
+    let rest = &text[at..];
     let bytes = rest.as_bytes();
     let Some(&next) = bytes.get(1) else {
         return if is_cut { Drop(1) } else { Slash };
@@ -190,7 +251,7 @@ fn escape(rest: &str, slashes: Slashes, is_name: bool, is_cut: bool) -> Escape {
             Some(c) => Char(4, c),
             None => Slash,
         },
-        b'n' | b'r' | b't' | b'b' | b'f' if !slashes.is_literal(&rest[1..]) => Right(2),
+        b'n' | b'r' | b't' | b'b' | b'f' if !slashes.is_literal(text, at, is_cut) => Right(2),
         // A backslash at the end of a line only says that the string goes on.
         b'\'' | b'`' | b'\n' | b'\r' => Drop(1),
         b'_' if is_name || !slashes.is_raw => Drop(1),
@@ -219,8 +280,8 @@ impl Out {
                 done = at;
                 continue;
             }
-            let slashes = *slashes.get_or_insert_with(|| Slashes::of(text));
-            let len = match escape(&text[at..], slashes, is_name, is_cut) {
+            let slashes = slashes.get_or_insert_with(|| Slashes::of(text, is_cut));
+            let len = match escape(text, at, slashes, is_name, is_cut) {
                 Escape::Right(len) => {
                     at += len;
                     continue;

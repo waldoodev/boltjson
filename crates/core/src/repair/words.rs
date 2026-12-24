@@ -55,23 +55,28 @@ pub(super) fn cut(word: &str) -> Option<&'static str> {
 }
 
 pub(super) fn is_plain(word: &str) -> bool {
-    known(word).is_some() || number(word).is_some()
+    known(word).is_some() || any_number(word).is_some()
 }
 
 /// Writes a number in the way of JSON. Returns `None` if it is not a number, but something like
 /// a date, a version or a phone number.
 pub(super) fn number(word: &str) -> Option<Cow<'_, str>> {
+    let number = any_number(word)?;
+    // Nothing can hold numbers that are larger than all floats, unless they are whole.
+    let can_be_large = number.contains(['e', 'E'])
+        || number.len() > f64::MAX_10_EXP as usize && number.contains('.');
+    (!can_be_large || number.parse().is_ok_and(f64::is_finite)).then_some(number)
+}
+
+/// The same, but it can also be too large.
+fn any_number(word: &str) -> Option<Cow<'_, str>> {
     if !matches!(word.as_bytes().first()?, b'0'..=b'9' | b'-' | b'+' | b'.') {
         return None;
     }
     if word.bytes().all(|byte| byte.is_ascii_digit()) && (word == "0" || !word.starts_with('0')) {
         return Some(Cow::Borrowed(word));
     }
-    let number = if is_json(word) { Cow::Borrowed(word) } else { Cow::Owned(fixed(word)?) };
-    // Nothing can hold numbers that are larger than all floats, unless they are whole.
-    let can_be_large = number.contains(['e', 'E'])
-        || number.len() > f64::MAX_10_EXP as usize && number.contains('.');
-    (!can_be_large || number.parse().is_ok_and(f64::is_finite)).then_some(number)
+    Some(if is_json(word) { Cow::Borrowed(word) } else { Cow::Owned(fixed(word)?) })
 }
 
 fn is_json(word: &str) -> bool {
