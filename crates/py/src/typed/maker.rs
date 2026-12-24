@@ -8,7 +8,9 @@ use boltjson::__open::{Ahead, Maker, Wide, mistake};
 use boltjson::{Error, ErrorKind};
 use peek::HAS_LOCK;
 use pyo3::Borrowed;
-use pyo3::exceptions::{PyArithmeticError, PyTypeError, PyUnicodeDecodeError, PyValueError};
+use pyo3::exceptions::{
+    PyArithmeticError, PyException, PyMemoryError, PyTypeError, PyUnicodeDecodeError, PyValueError,
+};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{
@@ -19,7 +21,9 @@ use pyo3::types::{
 use crate::memory::Pause;
 use crate::read::{wide_string, with_shared_names};
 use crate::typed::errors::ValidationError;
-use crate::typed::plan::{Class, List, Mode, Node, Object, Plan, Several, Want, Way};
+use crate::typed::plan::{
+    Class, List, Missing, Mode, Node, Object, Plan, Pydantic, Several, Want, Way,
+};
 use crate::typed::times;
 
 /// Makes what a plan says.
@@ -87,6 +91,8 @@ pub(crate) enum Model {
         /// Where all parameters of the class come from. There is nothing if only `object_of` can
         /// make this object.
         sources: Option<Box<[Source]>>,
+        /// The same for a model of pydantic.
+        ready: Option<Ready>,
     },
     Dict {
         dict: Py<PyDict>,
@@ -101,6 +107,15 @@ pub(crate) enum Source {
     Member(u16),
     /// This one, whatever the values are.
     Always(Py<PyAny>),
+}
+
+/// What all models of pydantic with these members have in common.
+pub(crate) struct Ready {
+    dict: Py<PyDict>,
+    /// The names of the members that are there.
+    given: Py<PyFrozenSet>,
+    /// The places of those that are missing, if something new is made for them each time.
+    made: Box<[u16]>,
 }
 
 /// Why there is no value.
@@ -161,6 +176,20 @@ impl Problem {
             Problem::Python(error) => error.is_instance_of::<PyUnicodeDecodeError>(py),
             Problem::User(error) => is_about_value(py, error),
             _ => true,
+        }
+    }
+
+    /// Would it be the same with any other plan for this type? It is if this is no JSON, or if it is
+    /// not about the document at all.
+    #[cold]
+    pub fn is_final(&self, py: Python<'_>) -> bool {
+        match self {
+            Problem::Json(_) => true,
+            Problem::Python(error) | Problem::User(error) => {
+                !error.is_instance_of::<PyException>(py)
+                    || error.is_instance_of::<PyMemoryError>(py)
+            }
+            _ => false,
         }
     }
 }
@@ -256,6 +285,28 @@ impl<'py, 'p> Typed<'py, 'p> {
                     None => None,
                 }
             }
+            Way::Json(function) => {
+                let json = match (digits, text()) {
+                    (Some(digits), _) => digits.to_owned(),
+                    (None, Some(text)) => boltjson::to_string(text),
+                    _ if value.is_none() => "null".to_owned(),
+                    _ => value.repr()?.to_str()?.to_ascii_lowercase(),
+                };
+                Some(call(function.bind(py), PyBytes::new(py, json.as_bytes()))?)
+            }
+            Way::Between(low, high) => {
+                let number = value.extract::<i64>().ok();
+                number.filter(|number| (low..=high).contains(&number)).map(|_| value.clone())
+            }
+            Way::Within { low, high, is_low_open, is_high_open } => {
+                let fits = |&number: &f64| {
+                    (if *is_low_open { number > *low } else { number >= *low })
+                        && if *is_high_open { number < *high } else { number <= *high }
+                };
+                let number = value.extract::<f64>().ok().filter(fits);
+                number.map(|number| PyFloat::new(py, number).into_any())
+            }
+            Way::Length(low, high) => (*low..=*high).contains(&value.len()?).then(|| value.clone()),
         })
     }
 
@@ -409,6 +460,127 @@ impl<'py, 'p> Typed<'py, 'p> {
             inside.set_item(name, value)?;
         }
         Ok(())
+    }
+
+    /// Makes a model of pydantic.
+    #[inline(never)]
+    fn model_of(&self, of: &Pydantic, members: &Members<'py>, want: Want) -> Result<Value<'py>> {
+        let py = self.py;
+        let (dict, given) = (of.start.bind(py).copy()?, PySet::empty(py)?);
+        for (i, value) in members.all().iter().enumerate() {
+            let name = &of.names[i];
+            match (value, &of.missing[i]) {
+                (Some(value), _) => {
+                    dict.set_item(name, value)?;
+                    given.add(name)?;
+                }
+                (None, Missing::Never) => {
+                    return Err(Problem::Missing(name.clone_ref(py)).into());
+                }
+                (None, Missing::Same) => {}
+                (None, Missing::Made(make)) => dict.set_item(name, new_one(py, make)?)?,
+            }
+        }
+        if self.plan.mode == Mode::Careful && given.is_empty() {
+            // It could be that the right object is inside of this one.
+            return unfit(want);
+        }
+        self.finish_model(of, dict, given.into_any())
+    }
+
+    /// The same if there have been others with these members.
+    #[inline(always)]
+    fn next_model(
+        &self,
+        of: &Pydantic,
+        ready: &Ready,
+        change: &[u16],
+        values: &[(u32, Value<'py>)],
+    ) -> Result<Value<'py>> {
+        let (py, dict) = (self.py, ready.dict.bind(self.py).copy()?);
+        for (slot, (_, value)) in change.iter().zip(values) {
+            dict.set_item(&of.names[*slot as usize], value)?;
+        }
+        for slot in &ready.made {
+            if let Missing::Made(make) = &of.missing[*slot as usize] {
+                dict.set_item(&of.names[*slot as usize], new_one(py, make)?)?;
+            }
+        }
+        let given = py.get_type::<PySet>().call1((&ready.given,))?;
+        self.finish_model(of, dict, given)
+    }
+
+    #[inline(always)]
+    fn finish_model(
+        &self,
+        of: &Pydantic,
+        dict: Bound<'py, PyDict>,
+        given: Bound<'py, PyAny>,
+    ) -> Result<Value<'py>> {
+        let py = self.py;
+        let parts = PyTuple::new(py, [dict.into_any(), py.None().into_bound(py), given])?;
+        match &of.make {
+            Some(make) => call(make.bind(py), parts).map(Some),
+            None => Ok(Some(parts.into_any())),
+        }
+    }
+
+    /// What can be done before the values are there that change. There is nothing if a member is
+    /// missing that has to be there.
+    fn ready_for(
+        &self,
+        of: &Pydantic,
+        members: &Members<'py>,
+        change: &[(&Option<Py<PyString>>, Want)],
+    ) -> Option<Ready> {
+        let py = self.py;
+        let (dict, given) = (of.start.bind(py).copy().ok()?, PySet::empty(py).ok()?);
+        let mut made = Vec::new();
+        for (i, value) in members.all().iter().enumerate() {
+            let changes = change.iter().any(|(_, member)| member.slot() == i);
+            if changes || value.is_some() {
+                given.add(&of.names[i]).ok()?;
+            }
+            match (value, &of.missing[i]) {
+                _ if changes => {}
+                (Some(value), _) => dict.set_item(&of.names[i], value).ok()?,
+                (None, Missing::Never) => return None,
+                (None, Missing::Same) => {}
+                (None, Missing::Made(_)) => made.push(i as u16),
+            }
+        }
+        if self.plan.mode == Mode::Careful && given.is_empty() {
+            return None;
+        }
+        let shared = if HAS_LOCK { with_shared_names(&dict) } else { None };
+        Some(Ready {
+            dict: shared.unwrap_or(dict).unbind(),
+            given: PyFrozenSet::new(py, given).ok()?.unbind(),
+            made: made.into(),
+        })
+    }
+
+    /// The same as `at_once` for all objects that need more work.
+    #[inline(never)]
+    fn one_by_one(
+        &mut self,
+        stay: &[Option<Py<PyAny>>],
+        change: &[u16],
+        values: &[(u32, Value<'py>)],
+        want: Want,
+    ) -> Result<Value<'py>> {
+        let mut members = Members::new(stay.len());
+        for (member, value) in members.all_mut().iter_mut().zip(stay) {
+            *member = value.as_ref().map(|value| value.bind(self.py).clone());
+        }
+        for (slot, (_, value)) in change.iter().zip(values) {
+            members.all_mut()[*slot as usize] = value.clone();
+        }
+        match &self.plan.node(want).object {
+            Object::Class(class) => self.object_of(class, members, want),
+            Object::Pydantic(of) => self.model_of(of, &members, want),
+            _ => unfit(want),
+        }
     }
 
     /// Lets somebody else read the list or the object that has just ended.
@@ -609,6 +781,35 @@ impl<'py, 'p> Typed<'py, 'p> {
         })
     }
 
+    /// A list of models of pydantic. The items are only what they are made of.
+    #[inline(never)]
+    fn models(
+        &self,
+        items: impl ExactSizeIterator<Item = Value<'py>>,
+        [make, make_all]: [&Py<PyAny>; 2],
+        then: Option<&Py<PyAny>>,
+    ) -> Result<Value<'py>> {
+        /// It takes some time to begin with a list. With fewer models, that is not worth it.
+        const MANY: usize = 8;
+        let py = self.py;
+        let models = if items.len() < MANY {
+            let (make, mut problem) = (make.bind(py), None);
+            let model =
+                |parts: Value<'py>| call(make, parts).map_err(|error| problem = Some(error)).ok();
+            let models = PyList::new(py, items.map(model))?;
+            match problem {
+                Some(problem) => return Err(problem),
+                None => models.into_any(),
+            }
+        } else {
+            call(make_all.bind(py), PyList::new(py, items)?)?
+        };
+        match then {
+            Some(then) => call(then.bind(py), models).map(Some),
+            None => Ok(Some(models)),
+        }
+    }
+
     /// A list where each item has a type of its own.
     fn row(
         &self,
@@ -698,6 +899,12 @@ fn call<'py>(
     value: impl IntoPyObject<'py>,
 ) -> Result<Bound<'py, PyAny>> {
     function.call1((value,)).map_err(user)
+}
+
+/// What a member is that is missing, if this is something new each time.
+#[inline(always)]
+fn new_one<'py>(py: Python<'py>, make: &Py<PyAny>) -> Result<Bound<'py, PyAny>> {
+    make.bind(py).call0().map_err(user)
 }
 
 /// Is this what Python raises if a value is not right?
@@ -818,6 +1025,9 @@ impl<'py> Maker for Typed<'py, '_> {
         Ok(Some(match &self.plan.node(want).list {
             List::Usual(_, None) => PyList::new(py, items)?.into_any(),
             List::Usual(_, Some(class)) => call(class.bind(py), PyList::new(py, items)?)?,
+            List::Models { make, make_all, then, .. } => {
+                return self.models(items, [make, make_all], then.as_ref());
+            }
             // Something in it can have no hash.
             List::Set(_) => PySet::new(py, items).map_err(user)?.into_any(),
             List::FrozenSet(_) => PyFrozenSet::new(py, items).map_err(user)?.into_any(),
@@ -889,6 +1099,10 @@ impl<'py> Maker for Typed<'py, '_> {
         }
         Ok(match &self.plan.node(want).object {
             Object::Class(class) => Unfinished::Members(Members::new(class.names.len())),
+            Object::Pydantic(of) => {
+                self.pause.count_four();
+                Unfinished::Members(Members::new(of.names.len()))
+            }
             Object::Raw { .. } => Unfinished::Nothing,
             _ => Unfinished::Dict(PyDict::new(self.py)),
         })
@@ -905,6 +1119,10 @@ impl<'py> Maker for Typed<'py, '_> {
         match (object, name) {
             (Unfinished::Members(members), _) => {
                 let place = &mut members.all_mut()[member.slot()];
+                if member.has(Want::SHARED) && place.is_some() {
+                    // Pydantic knows which one of its names counts.
+                    return unfit(member);
+                }
                 // If there is also one with the exact name, then that is the right one.
                 if !member.has(Want::LOOSE) || place.is_none() {
                     *place = value;
@@ -942,6 +1160,7 @@ impl<'py> Maker for Typed<'py, '_> {
         match object {
             Unfinished::Members(members) => match &self.plan.node(want).object {
                 Object::Class(class) => self.object_of(class, members, want),
+                Object::Pydantic(of) => self.model_of(of, &members, want),
                 _ => unfit(want),
             },
             Unfinished::Dict(dict) => self.finish_dict(dict, want),
@@ -971,15 +1190,17 @@ impl<'py> Maker for Typed<'py, '_> {
                 let is_known = self.plan.mode != Mode::Careful
                     || !change.is_empty()
                     || members.all().iter().any(|value| value.is_some());
-                let sources = match &self.plan.node(want).object {
+                let (mut sources, mut ready) = (None, None);
+                match &self.plan.node(want).object {
                     Object::Class(class) if class.init.is_some() && is_known => {
-                        (0..members.count).map(|i| source(class, i)).collect()
+                        sources = (0..members.count).map(|i| source(class, i)).collect();
                     }
-                    _ => None,
-                };
+                    Object::Pydantic(of) => ready = self.ready_for(of, &members, change),
+                    _ => {}
+                }
                 let stay = members.all().iter().map(|value| value.clone().map(Bound::unbind));
                 let change = change.iter().map(|(_, member)| member.slot() as u16);
-                Model::Members { stay: stay.collect(), change: change.collect(), sources }
+                Model::Members { stay: stay.collect(), change: change.collect(), sources, ready }
             }
             // See the other maker.
             Unfinished::Dict(dict) => {
@@ -1009,26 +1230,27 @@ impl<'py> Maker for Typed<'py, '_> {
         self.pause.count();
         let py = self.py;
         match (model, &self.plan.node(want).object) {
-            (Model::Members { stay, change, sources }, Object::Class(class)) => {
-                if let (Some(sources), Some(init)) = (sources, &class.init) {
-                    let none = PyNone::get(py);
-                    let value = |i: usize| match &sources[i] {
-                        Source::Always(value) => value.bind_borrowed(py),
-                        Source::Member(place) => match &values[*place as usize].1 {
-                            Some(value) => value.as_borrowed(),
-                            None => none.as_any().as_borrowed(),
-                        },
-                    };
-                    return self.new_object(class, init, value).map(Some);
+            (Model::Members { stay, change, sources, .. }, Object::Class(class)) => {
+                let (Some(sources), Some(init)) = (sources, &class.init) else {
+                    return self.one_by_one(stay, change, values, want);
+                };
+                let none = PyNone::get(py);
+                let value = |i: usize| match &sources[i] {
+                    Source::Always(value) => value.bind_borrowed(py),
+                    Source::Member(place) => match &values[*place as usize].1 {
+                        Some(value) => value.as_borrowed(),
+                        None => none.as_any().as_borrowed(),
+                    },
+                };
+                self.new_object(class, init, value).map(Some)
+            }
+            (Model::Members { stay, change, ready, .. }, Object::Pydantic(of)) => {
+                // This is the object, its `__dict__`, a set and a tuple.
+                self.pause.count_four();
+                match ready {
+                    Some(ready) => self.next_model(of, ready, change, values),
+                    None => self.one_by_one(stay, change, values, want),
                 }
-                let mut members = Members::new(stay.len());
-                for (member, value) in members.all_mut().iter_mut().zip(stay) {
-                    *member = value.as_ref().map(|value| value.bind(py).clone());
-                }
-                for (slot, (_, value)) in change.iter().zip(values) {
-                    members.all_mut()[*slot as usize] = value.clone();
-                }
-                self.object_of(class, members, want)
             }
             (Model::Dict { dict, change }, _) => {
                 let dict = dict.bind(py).copy()?;
@@ -1151,9 +1373,11 @@ impl<'py> Maker for Typed<'py, '_> {
             return Ok(if list.is_nobody() { list } else { self.unused_item(list, index) });
         }
         match &self.plan.node(list).list {
-            List::Usual(item, _) | List::Set(item) | List::FrozenSet(item) | List::Tuple(item) => {
-                Ok(*item)
-            }
+            List::Usual(item, _)
+            | List::Models { parts: item, .. }
+            | List::Set(item)
+            | List::FrozenSet(item)
+            | List::Tuple(item) => Ok(*item),
             List::Row { items, .. } => match items.get(index) {
                 Some(item) => Ok(*item),
                 None => Err(Problem::Length(list, None).into()),
@@ -1185,6 +1409,7 @@ impl<'py> Maker for Typed<'py, '_> {
             },
             false => match &self.plan.node(object).object {
                 Object::Class(Class { members, .. })
+                | Object::Pydantic(Pydantic { members, .. })
                 | Object::TypedDict { members, .. }
                 | Object::Named { members, .. } => Some(members),
                 Object::Dict { value, .. } => return Ok(*value),
@@ -1207,6 +1432,12 @@ impl<'py> Maker for Typed<'py, '_> {
         }
         if str::from_utf8(name).is_err() {
             return Err(Error { kind: ErrorKind::NotUtf8, position: 0 }.into());
+        }
+        if !object.has(Want::UNUSED)
+            && let Object::Pydantic(Pydantic { is_closed: true, .. }) =
+                &self.plan.node(object).object
+        {
+            return unfit(object);
         }
         Ok(Want::NOBODY)
     }

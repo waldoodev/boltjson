@@ -10,7 +10,7 @@ use pyo3::exceptions::{PyMemoryError, PyTypeError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyList, PyModule, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyMappingProxy, PyModule, PyString, PyTuple};
 
 /// What a value has to become: a node of the plan. A member of an object also has a place there.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -47,6 +47,8 @@ impl Want {
     /// Somebody has to look at such a list or object before it is read.
     pub const LIST_FIRST: u16 = 1 << 13;
     pub const OBJECT_FIRST: u16 = 1 << 14;
+    /// This member of a model has more than one name.
+    pub const SHARED: u16 = 1 << 15;
 
     pub const NOBODY: Want = Want { node: u32::MAX, slot: 0, ways: Want::UNUSED };
 
@@ -96,11 +98,33 @@ pub(crate) enum Way {
     Try(Py<PyAny>),
     /// The same with what comes out of another way.
     Then(Box<Way>, Py<PyAny>),
+    /// Called with the value as JSON.
+    Json(Py<PyAny>),
+    /// A whole number between these two.
+    Between(i64, i64),
+    /// Something that becomes a float between these two. If a side is `open`, it cannot be that
+    /// number itself.
+    Within {
+        low: f64,
+        high: f64,
+        is_low_open: bool,
+        is_high_open: bool,
+    },
+    /// A string with at least and at most so many characters.
+    Length(usize, usize),
 }
 
 pub(crate) enum List {
     Never,
     Usual(Want, Option<Py<PyAny>>),
+    /// The same, but the items are only what models of pydantic are made of. One function makes a
+    /// single model, and one makes all models of a list.
+    Models {
+        parts: Want,
+        make: Py<PyAny>,
+        make_all: Py<PyAny>,
+        then: Option<Py<PyAny>>,
+    },
     Set(Want),
     FrozenSet(Want),
     Tuple(Want),
@@ -134,6 +158,7 @@ pub(crate) enum Object {
         needed: Box<[Py<PyString>]>,
     },
     Class(Class),
+    Pydantic(Pydantic),
     /// A class that nobody knows the parameters of. It gets the members that are there.
     Named {
         class: Py<PyAny>,
@@ -253,6 +278,33 @@ pub(crate) struct Class {
     pub only_init: Box<[bool]>,
 }
 
+/// How to make a model of pydantic, see `Core` in `types.py`.
+pub(crate) struct Pydantic {
+    /// Pydantic itself, but only the last step of what it does. This gets the `__dict__` of the
+    /// model, None, and a set with the names of the members that were there, all in one tuple. If
+    /// it is not there, the tuple is all that is needed here, because somebody else makes the model.
+    pub make: Option<Py<PyAny>>,
+    /// The `__dict__` if all members are missing. Those without a default only keep their place.
+    pub start: Py<PyDict>,
+    /// By the names that they have in the JSON.
+    pub members: Names,
+    /// The names that they have in the model.
+    pub names: Box<[Py<PyString>]>,
+    pub missing: Box<[Missing]>,
+    /// There must be no members that it does not know.
+    pub is_closed: bool,
+}
+
+/// What a member of a model is if it is missing.
+pub(crate) enum Missing {
+    /// It has to be there.
+    Never,
+    /// Always the same.
+    Same,
+    /// This makes a new one for each model.
+    Made(Py<PyAny>),
+}
+
 pub(crate) struct Node {
     /// What should be here, for messages.
     pub says: String,
@@ -286,6 +338,13 @@ pub(crate) struct Plan {
     pub root: Want,
     /// No code of the user runs while a document is read.
     pub is_quiet: bool,
+    /// There are models of pydantic that are made here.
+    pub makes_models: bool,
+    /// What the models were like when this was made: their attributes, and the one of these that is
+    /// another one if somebody lets pydantic work out a model anew.
+    models: Box<[(Py<PyMappingProxy>, Py<PyAny>)]>,
+    /// The type itself, if the order of the types in its unions matters. For pydantic, it does.
+    order: Option<Py<PyAny>>,
 }
 
 /// Finds the member of a class by its name.
@@ -307,12 +366,17 @@ impl Names {
         if all.len() >= u16::MAX as usize {
             return Err(PyTypeError::new_err("boltjson cannot read a type with so many members"));
         }
-        let plain = (mode != Mode::Strict).then(|| {
+        let plain = matches!(mode, Mode::Careful | Mode::Loose).then(|| {
             let mut names = HashMap::new();
             for (name, want) in &all {
-                // If two of them are the same then, nobody can tell which one is meant.
+                // If two of them are the same then, nobody can tell which one is meant. But they can
+                // also be names of the same member.
                 let loose = Want { ways: want.ways | Want::LOOSE, ..*want };
-                names.entry(plain(name)).and_modify(|want| *want = None).or_insert(Some(loose));
+                let is_same = |known: &Want| want.has(Want::SHARED) && known.slot == want.slot;
+                names
+                    .entry(plain(name))
+                    .and_modify(|known: &mut Option<Want>| *known = known.filter(is_same))
+                    .or_insert(Some(loose));
             }
             names.remove("");
             let names = names.into_iter().filter_map(|(name, want)| Some((name, want?)));
@@ -367,44 +431,77 @@ impl Names {
     }
 }
 
+/// Are two types the same, and also all types in them, in the same order?
+fn same_order(one: &Bound<'_, PyAny>, other: &Bound<'_, PyAny>) -> bool {
+    fn inside<'py>(kind: &Bound<'py, PyAny>) -> Vec<Bound<'py, PyAny>> {
+        let args = kind.getattr(intern!(kind.py(), "__args__")).ok();
+        args.and_then(|args| args.extract().ok()).unwrap_or_default()
+    }
+    one.is(other)
+        || one.eq(other).unwrap_or(false) && {
+            let (one, other) = (inside(one), inside(other));
+            one.len() == other.len() && one.iter().zip(&other).all(|(a, b)| same_order(a, b))
+        }
+}
+
 /// How many nodes there are in all plans. The first number is for documents without a type.
 static NODES: Mutex<u32> = Mutex::new(1);
 
 impl Plan {
-    /// Finds the plan for a type, or makes one.
+    /// Finds the plan for a type, or makes one. If this `is_raw`, all models of pydantic get the text
+    /// of their part. Otherwise, the simple ones are made here.
     #[inline(always)]
-    pub fn of<'py>(kind: &Bound<'py, PyAny>, mode: Mode) -> PyResult<Bound<'py, Plan>> {
-        static PLANS: [PyOnceLock<Py<PyDict>>; 3] = [const { PyOnceLock::new() }; 3];
+    pub fn of<'py>(
+        kind: &Bound<'py, PyAny>,
+        mode: Mode,
+        is_raw: bool,
+    ) -> PyResult<Bound<'py, Plan>> {
+        static PLANS: [PyOnceLock<Py<PyDict>>; 6] = [const { PyOnceLock::new() }; 6];
         /// If somebody makes new types all the time, they do not stay forever.
         const MOST: usize = 1024;
         let py = kind.py();
-        let plans = PLANS[mode as usize].get_or_init(py, || PyDict::new(py).unbind()).bind(py);
+        let plans = &PLANS[2 * mode as usize + is_raw as usize];
+        let plans = plans.get_or_init(py, || PyDict::new(py).unbind()).bind(py);
         // Some types have something in them that cannot be a key.
-        let known = plans.get_item(kind);
-        if let Ok(Some(plan)) = &known {
-            return Ok(plan.cast::<Plan>()?.clone());
+        let (mut key, mut known) = (kind.clone(), plans.get_item(kind));
+        if let Ok(Some(plan)) = &known
+            && !plan.cast::<Plan>()?.get().has_order_of(kind)
+        {
+            // Python thinks that `A | B` is the same as `B | A`.
+            key = types(py)?.call_method1(intern!(py, "ordered"), (kind,))?;
+            known = plans.get_item(&key);
         }
-        let plan = Bound::new(py, Plan::new(kind, mode)?)?;
+        if let Ok(Some(plan)) = &known {
+            let plan = plan.cast::<Plan>()?;
+            if plan.get().is_current(py) {
+                return Ok(plan.clone());
+            }
+        }
+        let plan = Bound::new(py, Plan::new(kind, mode, is_raw)?)?;
         if known.is_ok() {
             if plans.len() >= MOST {
                 plans.clear();
             }
-            plans.set_item(kind, &plan)?;
+            plans.set_item(key, &plan)?;
         }
         Ok(plan)
     }
 
     #[cold]
     #[inline(never)]
-    fn new(kind: &Bound<'_, PyAny>, mode: Mode) -> PyResult<Self> {
+    fn new(kind: &Bound<'_, PyAny>, mode: Mode, is_raw: bool) -> PyResult<Self> {
         let py = kind.py();
         let name = match mode {
             Mode::Strict => "strict",
             Mode::Careful => "careful",
             Mode::Loose => "loose",
         };
-        let described = types(py)?.call_method1(intern!(py, "describe"), (kind, name))?;
-        let (nodes, root, is_quiet) = described.extract::<(Bound<PyList>, usize, bool)>()?;
+        let described = types(py)?.call_method1(intern!(py, "describe"), (kind, name, is_raw))?;
+        type Models = Vec<(Py<PyMappingProxy>, Py<PyAny>)>;
+        type Described<'py> = (Bound<'py, PyList>, usize, bool, bool, Models, bool);
+        let (nodes, root, is_quiet, makes_models, models, is_ordered) =
+            described.extract::<Described>()?;
+        let (models, order) = (models.into(), is_ordered.then(|| kind.clone().unbind()));
         let first = numbers_for(nodes.len())
             .ok_or_else(|| PyMemoryError::new_err("there have been too many types"))?;
         // What can be done with each node has to be known before the others can say it.
@@ -412,7 +509,26 @@ impl Plan {
         let want =
             |number: usize| Want { node: first + number as u32, slot: 0, ways: ways[number] };
         let nodes = nodes.iter().map(|node| Node::new(&node, mode, &want));
-        Ok(Plan { mode, nodes: nodes.collect::<PyResult<_>>()?, first, root: want(root), is_quiet })
+        let (nodes, root) = (nodes.collect::<PyResult<_>>()?, want(root));
+        Ok(Plan { mode, nodes, first, root, is_quiet, makes_models, models, order })
+    }
+
+    /// Is this the right plan for a type that is the same for Python?
+    #[inline(always)]
+    fn has_order_of(&self, kind: &Bound<'_, PyAny>) -> bool {
+        self.order.as_ref().is_none_or(|order| same_order(order.bind(kind.py()), kind))
+    }
+
+    /// Are the models still what they were when this was made?
+    #[inline(always)]
+    fn is_current(&self, py: Python<'_>) -> bool {
+        for (attributes, known) in &self.models {
+            let name = intern!(py, "__pydantic_validator__");
+            if !attributes.bind(py).as_any().get_item(name).is_ok_and(|now| now.is(known)) {
+                return false;
+            }
+        }
+        true
     }
 
     #[inline(always)]
@@ -489,6 +605,7 @@ fn bits_of(way: &Bound<'_, PyAny>, keep: u16) -> PyResult<u16> {
         "float" => Want::AS_FLOAT,
         "digits" => Want::EXACT,
         "call" | "try" => Want::ALONE,
+        "json" if way.get_item(2)?.is_truthy()? => Want::ALONE,
         "table" if !way.get_item(2)?.is_none() => Want::ALONE,
         "then" => Want::ALONE | inside(&way.get_item(1)?)?,
         "first" => {
@@ -544,6 +661,15 @@ impl Way {
             }
             "try" => Way::Try(function()?),
             "then" => Way::Then(Box::new(Way::new(&get(1)?)?), get(2)?.unbind()),
+            "json" => Way::Json(function()?),
+            "between" => Way::Between(get(1)?.extract()?, get(2)?.extract()?),
+            "within" => Way::Within {
+                low: get(1)?.extract()?,
+                high: get(2)?.extract()?,
+                is_low_open: get(3)?.extract()?,
+                is_high_open: get(4)?.extract()?,
+            },
+            "length" => Way::Length(get(1)?.extract()?, get(2)?.extract()?),
             other => return Err(PyTypeError::new_err(format!("what is `{other}`?"))),
         })
     }
@@ -558,6 +684,12 @@ impl List {
         let item = || PyResult::Ok(want(get(1)?.extract()?));
         Ok(match get(0)?.extract::<String>()?.as_str() {
             "list" => List::Usual(item()?, optional(get(2)?)),
+            "models" => List::Models {
+                parts: item()?,
+                make: get(2)?.unbind(),
+                make_all: get(3)?.unbind(),
+                then: optional(get(4)?),
+            },
             "set" => List::Set(item()?),
             "frozenset" => List::FrozenSet(item()?),
             "tuple" => List::Tuple(item()?),
@@ -608,6 +740,40 @@ impl Object {
                 needed: names(3)?,
             },
             "several" => Object::Several(Several::new(object, mode, want)?),
+            "model" => {
+                let places = get(3)?.extract::<Vec<(u16, bool)>>()?.into_iter();
+                let place = |((name, node), (slot, is_shared)): ((String, usize), (u16, bool))| {
+                    let mut want = Want { slot, ..want(node) };
+                    if is_shared {
+                        // It has to come each time, or nobody would see that it is there twice.
+                        want.ways |= Want::SHARED | Want::ALONE;
+                    }
+                    (name, want)
+                };
+                let members = members(2)?.into_iter().zip(places).map(place).collect();
+                let (names, defaults) = (names(4)?, get(5)?.cast_into::<PyDict>()?);
+                let made = get(6)?.extract::<Vec<String>>()?;
+                let (py, start) = (object.py(), PyDict::new(object.py()));
+                let mut missing = Vec::new();
+                for name in &names {
+                    let (value, text) = (defaults.get_item(name)?, name.bind(py).to_str()?);
+                    let is_made = made.iter().any(|made| made == text);
+                    start.set_item(name, value.as_ref().filter(|_| !is_made))?;
+                    missing.push(match value {
+                        None => Missing::Never,
+                        Some(function) if is_made => Missing::Made(function.unbind()),
+                        Some(_) => Missing::Same,
+                    });
+                }
+                Object::Pydantic(Pydantic {
+                    make: optional(get(1)?),
+                    start: start.unbind(),
+                    members: Names::new(members, mode)?,
+                    names,
+                    missing: missing.into(),
+                    is_closed: get(7)?.extract()?,
+                })
+            }
             "raw" => Object::Raw {
                 read: get(1)?.unbind(),
                 members: plain(members(2)?)?,

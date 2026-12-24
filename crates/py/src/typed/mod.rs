@@ -29,7 +29,7 @@ thread_local! {
 /// Reads a document into this type.
 ///
 /// A document that fits is always read in the same way. Only if there is something wrong with it,
-/// `repair` gives it another chance.
+/// `repair` gives it another chance. Without that, pydantic has the last word about its models.
 pub(crate) fn read<'py>(
     text: &[u8],
     kind: &Bound<'py, PyAny>,
@@ -37,16 +37,39 @@ pub(crate) fn read<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     guarded(|| {
         let mode = if repair { Mode::Careful } else { Mode::Strict };
-        let (py, plan) = (kind.py(), Plan::of(kind, mode)?);
+        let (py, plan) = (kind.py(), Plan::of(kind, mode, false)?);
         let mut failure = None;
+        match read_as(py, text, plan.get(), &mut failure) {
+            Some(value) => Ok(value),
+            None => go_on(text, kind, plan, failure),
+        }
+    })
+}
+
+/// Finds out what can still become of a document that does not fit, or what the error is.
+#[cold]
+#[inline(never)]
+fn go_on<'py>(
+    text: &[u8],
+    kind: &Bound<'py, PyAny>,
+    mut plan: Bound<'py, Plan>,
+    mut failure: Failure,
+) -> PyResult<Bound<'py, PyAny>> {
+    let (py, mode) = (kind.py(), plan.get().mode);
+    let is = |failure: &Failure, what: fn(&Problem, Python<'py>) -> bool| {
+        failure.as_ref().is_some_and(|(problem, _)| what(problem, py))
+    };
+    if plan.get().makes_models && !is(&failure, Problem::is_final) {
+        // The same again, but now pydantic gets the text of all its models.
+        plan = Plan::of(kind, mode, true)?;
         if let Some(value) = read_as(py, text, plan.get(), &mut failure) {
             return Ok(value);
         }
-        match failure {
-            Some((problem, _)) if repair && problem.is_in_text(py) => read_again(text, kind),
-            failure => Err(as_error(py, text, plan.get(), failure)),
-        }
-    })
+    }
+    match mode == Mode::Careful && is(&failure, Problem::is_in_text) {
+        true => read_again(text, kind),
+        false => Err(as_error(py, text, plan.get(), failure)),
+    }
 }
 
 /// The place is where a list or an object starts, or where any other value ends.
@@ -89,7 +112,7 @@ pub(crate) fn read_loosely<'py>(
 #[cold]
 #[inline(never)]
 fn read_again<'py>(text: &[u8], kind: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let (py, plan) = (kind.py(), Plan::of(kind, Mode::Loose)?);
+    let (py, plan) = (kind.py(), Plan::of(kind, Mode::Loose, true)?);
     let mut failure = None;
     if mistake(text).is_none() {
         if let Some(value) = read_as(py, text, plan.get(), &mut failure) {

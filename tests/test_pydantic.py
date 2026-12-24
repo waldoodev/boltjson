@@ -4,6 +4,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
+import gc
 import json
 import random
 import threading
@@ -12,8 +13,10 @@ import typing
 import pytest
 
 import boltjson
+from test_collector import LARGE, is_locked, leave_it_as_it_was  # noqa: F401
+from test_leaks import nothing_stays
 from test_types_repair import Mood, scramble
-from things import ROUNDS, SEED, difference
+from things import ROUNDS, SEED, difference, newer
 
 pydantic = pytest.importorskip("pydantic", minversion="2.10")
 from pydantic import (  # noqa: E402
@@ -22,6 +25,9 @@ from pydantic import (  # noqa: E402
 from pydantic.alias_generators import to_camel  # noqa: E402
 from pydantic.dataclasses import dataclass as checked_dataclass  # noqa: E402
 
+from test_pydantic_random import is_made_here  # noqa: E402
+
+U = typing.TypeVar("U")
 T = typing.TypeVar("T")
 
 
@@ -503,18 +509,434 @@ def test_nothing_that_pydantic_does_is_left_out():
 
 
 def test_deep_documents():
-    """Pydantic has a limit of its own. That must not end the whole program."""
+    """Pydantic has a limit of its own. That must not end the whole program. Models that boltjson makes itself can be deeper."""
     for depth in (50, 150, 250, 900):
         for text in ('{"content": ' * depth + "5" + "}" * depth, '{"content": ' + "[" * depth + "]" * depth + "}"):
             right = outcome(Page[typing.Any].model_validate_json, text)
             result = outcome(boltjson.loads, text, type=Page[typing.Any])
-            assert isinstance(result, ValueError) if isinstance(right, ValueError) else repr(result) == repr(right)
+            if isinstance(right, ValueError):
+                assert depth > 200
+                right = Page[typing.Any](content=boltjson.loads(text)["content"])
+            assert repr(result) == repr(right)
             outcome(boltjson.loads, text.replace("content", "Content"), type=Page[typing.Any], repair=True)
+            assert isinstance(outcome(boltjson.loads, text, type=Page[int]), ValueError) == (text[-3:] != "5}}" or depth > 1)
     text = '{"value": 1, "second": {"first": ' * 40 + '{"Value": "5"}' + "}}" * 40
     result = boltjson.loads(text, type=First, repair=True)
     for _ in range(40):
         result = result.second.first
     assert result == First(value=5)
+    for depth in (30, 100, 400):
+        text = '{"value": 1, "second": {"first": ' * depth + '{"value": 5}' + "}}" * depth
+        result = boltjson.loads(text, type=First)
+        for _ in range(depth):
+            result = result.second.first
+        assert result == First(value=5)
+
+
+# With one member of these types, a model still is so simple that boltjson makes it. Pydantic may still have to read the member.
+SIMPLE_MEMBERS = [
+    int, float, str, bool, None, typing.Any, int | None, int | str, list[int], dict[str, float], tuple[int, str], tuple[int, ...], set[str], Mood, typing.Literal["a", 1], datetime.date, datetime.datetime, decimal.Decimal,
+    HttpUrl, SecretStr, Json[list[int]], Item, Item | None, list[Item], dict[str, Item], Cat | Dog, typing.Annotated[Cat | Dog, Field(discriminator="kind")], Page[Item], Row, Names, Plain, Point, Person, Keeps, Early,
+    typing.Annotated[int, Field(gt=0)], typing.Annotated[str, Field(max_length=5)], typing.Annotated[str, Field(pattern="a+")], typing.Annotated[str, AfterValidator(str.upper)], typing.Annotated[str, BeforeValidator(str)],
+]
+
+
+@pytest.mark.parametrize("kind", SIMPLE_MEMBERS)
+def test_these_are_made_here(kind):
+    assert is_made_here(pydantic.create_model("New", x=(kind, ...)))
+    assert is_made_here(pydantic.create_model("New", x=(kind, Field(None, alias="y")), z=(int, 5)))
+
+
+class Open(BaseModel):
+    """This function gets any kind of value, and it makes the right one of it."""
+    a: int
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def first(cls, value):
+        return value if isinstance(value, dict) else {"a": len(value) if hasattr(value, "__len__") else value}
+
+
+OUTSIDE = [
+    Open, Open | None, Open | int, Open | list[int], list[Open], dict[str, Open], Names | None, Names | int, Names | list[int],
+    pydantic.PositiveInt, list[pydantic.PositiveInt], typing.Annotated[int, Field(gt=0)], typing.Annotated[int, Field(gt=0)] | None,
+    typing.Annotated[str, Field(max_length=3)], typing.Annotated[list[int], Field(min_length=1)], HttpUrl, PastDate, Json[list[int]],
+    typing.Annotated[int, AfterValidator(lambda value: value + 1)],
+]
+
+
+@pytest.mark.parametrize("kind", OUTSIDE)
+def test_outside_of_models(kind):
+    """What is written for pydantic is read by pydantic, wherever it is. A limit must never be ignored silently."""
+    adapter = pydantic.TypeAdapter(kind)
+    for text in ("5", "-5", "2.5", "true", "null", '"abc"', '"abcdef"', '"5"', "[]", '["a"]', "[1, 2]", "[-1]", '"[1, 2]"',
+                 '{"a": 5}', '{"x": "abc"}', '"http://a.b"', '"2020-01-01"'):
+        right, result = outcome(adapter.validate_json, text), outcome(boltjson.loads, text, type=kind)
+        if isinstance(right, ValueError):
+            assert isinstance(result, ValueError), (text, result)
+        else:
+            assert difference(result, right) is None, (text, result, right)
+            assert difference(outcome(boltjson.loads, text, type=kind, repair=True), right) is None, text
+
+
+@checked_dataclass
+class Box(typing.Generic[T]):
+    inside: T
+    more_of_it: list[T] = Field(default_factory=list)
+
+
+@checked_dataclass
+class IntBox(Box[int], typing.Generic[U]):
+    other: U | None = None
+
+
+@dataclasses.dataclass
+class Shelf(typing.Generic[T]):
+    box: Box[T]
+    page: Page[T]
+
+
+@pydantic.with_config(ConfigDict(str_to_lower=True))
+class Lower(newer.TypedDict):
+    first_name: str
+
+
+@pytest.mark.parametrize("kind, text, careless", [
+    (Box[int], '{"inside": 5, "more_of_it": [1]}', '{"Inside": "5", "moreOfIt": 1}'), (Box, '{"inside": "x"}', '{"Inside": "x"}'),
+    (Box[Box[int]], '{"inside": {"inside": 1}}', '{"inside": {"Inside": "1.0"}}'), (list[Box[str]], '[{"inside": "5"}]', '{"Inside": 5}'),
+    (IntBox[str], '{"inside": 5, "other": "5"}', '{"inside": "5", "Other": 5}'), (Page[Box[int]], '{"content": {"inside": 5}}', '{"Content": {"Inside": "5"}}'),
+    (Shelf[int], '{"box": {"inside": 5}, "page": {"content": 5}}', '{"Box": {"Inside": "5"}, "Page": {"Content": "5"}}'),
+    (Lower, '{"first_name": "ANN"}', '{"firstName": "ANN"}'), (list[Lower] | None, '[{"first_name": "Ann"}]', '{"FirstName": "Ann"}'),
+])
+def test_other_classes_for_pydantic(kind, text, careless):
+    """These have no reader of their own, or only for all types together."""
+    right = pydantic.TypeAdapter(kind).validate_json(text)
+    assert difference(boltjson.loads(text, type=kind), right) is None
+    assert difference(boltjson.loads(text, type=kind, repair=True), right) is None
+    assert difference(boltjson.loads(careless, type=kind, repair=True), right) is None or "more_of_it" in text
+    with pytest.raises(boltjson.ValidationError):
+        boltjson.loads("{}", type=kind)
+
+
+class NumberModel(RootModel[int]):
+    pass
+
+
+class SameAsItem(Item):
+    pass
+
+
+class BothOrders(BaseModel):
+    a: Item | SameAsItem
+    b: SameAsItem | Item
+
+
+@dataclasses.dataclass
+class BothOrdersPlain:
+    a: Item | SameAsItem
+    b: SameAsItem | Item
+
+
+def test_the_order_of_a_union():
+    """If two types are just as good, pydantic takes the first one. But for Python, `A | B` is the same as `B | A`."""
+    item = json.dumps(ITEM)
+    kinds = {
+        item: [Item | SameAsItem, SameAsItem | Item, typing.Union[Item, SameAsItem, None], typing.Union[None, SameAsItem, Item]],
+        "5": [NumberModel | int, int | NumberModel, NumberModel | str, str | NumberModel, float | NumberModel, NumberModel | float],
+        f"[{item}, {item}]": [list[Item | SameAsItem], list[SameAsItem | Item], tuple[Item | SameAsItem, SameAsItem | Item]],
+        f'{{"a": {item}, "b": {item}}}': [BothOrders, BothOrdersPlain, dict[str, Item | SameAsItem], dict[str, SameAsItem | Item]],
+    }
+    for text, kinds in kinds.items():
+        for kind in (*kinds, *reversed(kinds)):
+            right = pydantic.TypeAdapter(kind).validate_json(text)
+            for repair in (False, True):
+                result = boltjson.loads(text, type=kind, repair=repair)
+                assert difference(result, right) is None and repr(result) == repr(right), (kind, repair)
+
+
+def with_info():
+    class New(BaseModel):
+        a: int
+        b: int
+
+        @pydantic.field_validator("b")
+        @classmethod
+        def check(cls, value, info):
+            return value + info.data["a"]
+    return New
+
+
+def with_own_init():
+    class New(BaseModel):
+        a: int
+
+        def __init__(self, **values):
+            super().__init__(**{name: value * 2 for name, value in values.items()})
+    return New
+
+
+def with_own_reader():
+    class New(BaseModel):
+        a: int
+
+        @classmethod
+        def model_validate_json(cls, text, **options):
+            return cls(a=len(text))
+    return New
+
+
+@pytest.mark.parametrize("kind", [Names, Row, Keeps, Early, Aliases, with_info(), with_own_init(), with_own_reader(), int, Plain])
+def test_these_are_not(kind):
+    assert not is_made_here(kind)
+    for text in ('{"a": 1, "b": 2}', '{"b": 2, "a": 1}', '{"theA": 1, "c": [5]}', '["a"]', '{"row_id": 5}', '{"user_id": 5, "x": [1]}'):
+        if hasattr(kind, "model_validate_json"):
+            right = outcome(kind.model_validate_json, text)
+            assert difference(outcome(boltjson.loads, text, type=kind), right) is None or isinstance(right, ValueError)
+
+
+def test_other_names_for_a_model():
+    """Pydantic decides which one of several models is meant, whatever they are called here."""
+    names = typing.Annotated[Item, "something"], typing.NewType("NewItem", Item), newer.TypeAliasType("SameItem", Item)
+    for name in names:
+        for repair in (False, True):
+            assert boltjson.loads('{"item_name": "a", "price": 1}', type=name, repair=repair) == Item(item_name="a", price=1)
+            assert boltjson.loads('[{"item_name": "a", "price": 1}, {"kind": "cat", "lives": 1}]', type=list[typing.Union[name, Cat]], repair=repair) == [Item(item_name="a", price=1), Cat(kind="cat", lives=1)]
+
+
+def test_a_model_can_become_another_one():
+    """That is what `model_rebuild` does. Others where it is inside stay as they are until this is done for them as well."""
+    def compare():
+        for number in ("5", '"a"', "null"):
+            for kind, text in ((Inner, f'{{"value": {number}}}'), (Outer, f'{{"inner": {{"value": {number}}}, "more": [{{"value": {number}}}]}}'), (Lazy, f'{{"inner": {{"value": {number}}}}}')):
+                right = outcome(kind.model_validate_json, text)
+                for repair in (False, True) if not isinstance(right, ValueError) else (False,):
+                    result = outcome(boltjson.loads, text, type=kind, repair=repair)
+                    assert isinstance(result, ValueError) if isinstance(right, ValueError) else difference(result, right) is None, (kind, text, result, right)
+                in_a_list = outcome(boltjson.loads, f"[{text}]", type=list[kind])
+                assert isinstance(in_a_list, ValueError) if isinstance(right, ValueError) else difference(in_a_list, [right]) is None
+
+    class Inner(BaseModel):
+        value: int
+
+    class Outer(BaseModel):
+        inner: Inner
+        more: list[Inner] = []
+
+    class Lazy(BaseModel):
+        model_config = ConfigDict(defer_build=True)
+        inner: Inner
+
+    compare()
+    for kind in (str, int | None, str | None, int):
+        Inner.model_fields["value"].annotation = kind
+        Inner.model_rebuild(force=True)
+        compare()
+        Outer.model_rebuild(force=True)
+        compare()
+    Inner.model_config["extra"] = "forbid"
+    Inner.model_rebuild(force=True)
+    compare()
+    with pytest.raises(boltjson.ValidationError):
+        boltjson.loads('{"value": 1, "x": 2}', type=Inner)
+
+
+def test_functions_are_called_once():
+    """If a document is fine, everything is done exactly once."""
+    calls = []
+
+    def seen(name):
+        return AfterValidator(lambda value: calls.append(name) or value)
+
+    class Part(BaseModel):
+        a: typing.Annotated[int, seen("a")]
+        b: typing.Annotated[list[typing.Annotated[str, seen("item")]], seen("b")] = Field(default_factory=lambda: calls.append("made") or [])
+
+        def model_post_init(self, context):
+            calls.append("done")
+
+        @pydantic.model_validator(mode="after")
+        def check(self):
+            calls.append("checked")
+            return self
+
+    class All(BaseModel):
+        parts: list[Part]
+        one: Part | None = None
+        day: typing.Annotated[datetime.date, seen("day")]
+
+    assert is_made_here(All) and is_made_here(Part)
+    text = '{"parts": [{"a": 1, "b": ["x", "y"]}, {"a": 2}, {"a": 3}], "one": {"a": 1}, "day": "2026-12-24"}'
+    for repair in (False, True):
+        for _ in range(3):
+            calls.clear()
+            result = boltjson.loads(text, type=All, repair=repair)
+            ours = list(calls)
+            calls.clear()
+            assert difference(result, All.model_validate_json(text)) is None
+            assert ours == calls
+
+
+def test_plugins(monkeypatch):
+    """Something like logfire wants to see each document that a model gets."""
+    loader = pytest.importorskip("pydantic.plugin._loader")
+    seen = []
+
+    class Handler:
+        def on_enter(self, data, **options):
+            seen.append(data)
+
+        def on_success(self, result):
+            seen.append(result)
+
+        def on_error(self, error):
+            seen.append(type(error))
+
+        def on_exception(self, error):
+            seen.append(type(error))
+
+    class Plugin:
+        def new_schema_validator(self, *about):
+            return None, Handler(), None
+
+    monkeypatch.setattr(loader, "_plugins", {"one": Plugin()})
+
+    class Watched(BaseModel):
+        a: int
+
+    assert not is_made_here(Watched)
+    assert boltjson.loads('{"a": 1}', type=Watched) == Watched(a=1)
+    assert seen == [b'{"a": 1}', Watched(a=1)]
+
+
+def models_with_code(work):
+    """All ways in which code of the user can run while a simple model is made."""
+    class Late(BaseModel):
+        id: typing.Annotated[int, AfterValidator(lambda value: work() or value)]
+
+    class LateList(BaseModel):
+        tags: typing.Annotated[list, AfterValidator(lambda value: work() or value)]
+
+    class Before(BaseModel):
+        id: typing.Annotated[int, BeforeValidator(lambda value: work() or value)]
+
+    class After(BaseModel):
+        id: int
+
+        def model_post_init(self, context):
+            work()
+
+    class Checked(BaseModel):
+        id: int
+
+        @pydantic.model_validator(mode="after")
+        def check(self):
+            work()
+            return self
+
+    class Factory(BaseModel):
+        id: int
+        x: typing.Any = Field(default_factory=work)
+
+    class Hidden(BaseModel):
+        id: int
+        _x: typing.Any = pydantic.PrivateAttr(default_factory=work)
+
+    class Missing(enum.Enum):
+        A = "a"
+
+        @classmethod
+        def _missing_(cls, value):
+            work()
+            return cls.A
+
+    class Enumerated(BaseModel):
+        id: Missing
+
+    class Default:
+        __hash__ = None
+
+        def __deepcopy__(self, memo):
+            work()
+            return self
+
+    class Copied(BaseModel):
+        id: int
+        x: typing.Any = Default()
+
+    class Inside(BaseModel):
+        id: int
+        x: Before = Field(default_factory=lambda: Before(id=5))
+
+    return [Late, LateList, Before, After, Checked, Factory, Hidden, Enumerated, Copied, Inside]
+
+
+def test_the_garbage_collector_and_code_of_the_user():
+    """The same as in `test_collector.py`."""
+    seen = []
+    for kind in models_with_code(lambda: seen.append(gc.isenabled())):
+        assert is_made_here(kind)
+        seen.clear()
+        boltjson.loads(LARGE, type=list[kind])
+        assert seen == [True] * 20_000, kind
+    for kind in models_with_code(lambda: gc.disable()):
+        boltjson.loads(LARGE, type=list[kind])
+        assert not gc.isenabled(), kind
+        gc.enable()
+
+
+def test_there_are_no_collections_meanwhile():
+    if not is_locked():
+        pytest.skip("others could need it meanwhile")
+
+    class Simple(BaseModel):
+        id: int
+        tags: list
+        when: datetime.date = datetime.date(2026, 12, 24)
+        more: list[str] = []
+
+    kept, phases = boltjson.loads(LARGE, type=list[Simple]), []
+    gc.collect()
+    for _ in range(2):
+        kept = boltjson.loads(LARGE, type=list[Simple])
+    gc.callbacks.append(lambda phase, info: phases.append(phase))
+    try:
+        for _ in range(5):
+            kept = boltjson.loads(LARGE, type=list[Simple])
+            during = len(phases)
+        assert during == 0
+    finally:
+        gc.callbacks.pop()
+    assert len(kept) == 20_000
+
+
+ORDERS = json.dumps([{"id": i, "orderItems": [{**ITEM, "price": i}] * (i % 12), "note": str(i % 5)} for i in range(100)]).encode()
+NOT_KEPT = typing.Annotated[list[Order | None], {}]
+
+
+def read_anew():
+    """If there are more objects of the same shape, that is remembered for some time. See "new plans" in `test_leaks.py`."""
+    Order.model_rebuild(force=True)
+    boltjson.loads(ORDERS[:300], type=list[Order], repair=True)
+
+
+WORK = {
+    "models": lambda: boltjson.loads(ORDERS, type=list[Order]),
+    "repair": lambda: boltjson.loads(ORDERS.replace(b"orderItems", b"order_items"), type=list[Order], repair=True),
+    "wrong": lambda: [outcome(boltjson.loads, ORDERS.replace(b'"id": %d,' % i, b'"id": "x",'), type=list[Order], repair=i % 2 == 0) for i in range(5)],
+    "error of a function": lambda: outcome(boltjson.loads, '[{"is_new": true}, {"is_new": true, "price": -1}]', type=list[Later]),
+    "functions": lambda: boltjson.loads(b'[%s]' % b", ".join([b'{"is_new": true, "price": 1, "born": "1994-05-17"}'] * 50), type=list[Later]),
+    "several models": lambda: boltjson.loads(json.dumps([DOG, CAT] * 50), type=list[Pet]),
+    "one of several": lambda: boltjson.loads(json.dumps([{"pet": CAT, "others": {"a": DOG}}] * 50), type=list[Home]),
+    "aliases": lambda: boltjson.loads('[{"theA": 1, "b1": 2}, {"theA": 1, "b1": 2, "b2": 3}]', type=list[Aliases]),
+    # These have no hash, or are other ones each time, so they are worked out again.
+    "new plans": lambda: [boltjson.loads(ORDERS[:0] + b"[null]", type=NOT_KEPT, repair=repair) for repair in (False, True) for _ in range(5)],
+    "a model that changes": read_anew,
+}
+
+
+@pytest.mark.parametrize("name", WORK)
+def test_nothing_stays(name):
+    nothing_stays(WORK[name])
 
 
 def test_many_threads_with_a_new_model():
@@ -589,10 +1011,12 @@ def test_types_that_cannot_be_read():
         shape: Shape
         names: Names | None = None
 
-    # In a union, there still can be only one kind of list.
+    # Without a model in it, there can be only one kind of list in a union.
     with pytest.raises(TypeError, match="nobody can tell which kind of list is meant"):
-        boltjson.loads("[]", type=Names | list[int])
-    # But for objects, pydantic can tell.
+        boltjson.loads("[]", type=list[str] | list[int])
+    # But with one, pydantic can tell.
+    assert boltjson.loads('["a"]', type=Names | list[int]) == Names(["a"])
+    assert boltjson.loads("[1]", type=Names | list[int]) == [1]
     assert boltjson.loads('{"a": 5}', type=Prices | dict[str, int]) == {"a": 5}
     assert boltjson.loads('{"a": 5}', type=Prices | dict[str, int], repair=True) == {"a": 5}
     assert boltjson.loads('{"Shape": "Round", "names": "a"}', type=Holder, repair=True) == Holder(shape=Shape.ROUND, names=Names(["a"]))

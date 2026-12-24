@@ -251,6 +251,16 @@ impl<'py> Pause<'py> {
         }
     }
 
+    /// The same for something that is made of four objects.
+    #[inline(always)]
+    pub fn count_four(&mut self) {
+        // It does not have to be exact, but it must not miss the end.
+        if self.count < Self::FEW - 4 {
+            self.count += 3;
+        }
+        self.count();
+    }
+
     #[cold]
     #[inline(never)]
     fn start(&self) -> PyResult<Option<&'static Py<PyAny>>> {

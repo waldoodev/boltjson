@@ -39,6 +39,8 @@ def child(who, job, file, ms, by):
         import functools
 
         import models
+        # For those of pydantic.
+        sys.path.append(str(ROOT / "bench/rivals/py_more/pydantic"))
         file, kind = models.model(*file.split(":"))
         special = functools.partial(contenders.get(who)[0], type=kind)
     if file.startswith("="):

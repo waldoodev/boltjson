@@ -132,9 +132,12 @@ def blocks():
 
 @pytest.mark.parametrize("name", WORK)
 def test_nothing_stays(name):
+    nothing_stays(WORK[name])
+
+
+def nothing_stays(work):
     if not sys.getallocatedblocks():
         pytest.skip("this Python does not count them")
-    work = WORK[name]
     growth = []
     # Names, classes and so on are remembered at first, but this has to end. A leak would never do so.
     while len(growth) < 60:
