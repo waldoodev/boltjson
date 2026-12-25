@@ -94,7 +94,7 @@ def unknown(kind, why=""):
 def members_in(object):
     """The members of an object that is described like this, with the number of the node for each of them."""
     how, *rest = object
-    return rest[0] if how in ("open", "typed dict") else rest[1] if how in ("class", "named", "raw", "model") else []
+    return rest[0] if how in ("open", "typed dict") else rest[1] if how in ("class", "named", "raw") else []
 
 
 def takes_all(object):

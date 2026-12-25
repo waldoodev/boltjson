@@ -101,6 +101,18 @@ pub trait Maker {
         value: Self::Value,
         member: Self::Want,
     ) -> Result<(), Self::Error>;
+    /// The same for an object of a known shape. Each of its names is for another member, so the only
+    /// value that can be there already is the one of the model.
+    #[inline(always)]
+    fn replace(
+        &mut self,
+        object: &mut Self::Object,
+        name: &Self::Name,
+        value: Self::Value,
+        member: Self::Want,
+    ) -> Result<(), Self::Error> {
+        self.set(object, name, value, member)
+    }
     /// The value of a member that is there.
     fn get(
         &mut self,
@@ -1781,7 +1793,7 @@ impl<S: Simd, M: Maker> Open<'_, '_, S, M> {
         );
         for (slot, value) in self.values.drain(base..) {
             let Known { name, want, .. } = &known.names[slot as usize];
-            if let Err(error) = self.maker.set(&mut object, name, value, *want) {
+            if let Err(error) = self.maker.replace(&mut object, name, value, *want) {
                 self.failure = Failure::Maker(error);
                 return None;
             }

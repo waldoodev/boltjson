@@ -756,6 +756,35 @@ class WithWrap(Usual):
         return handler(values)
 
 
+def test_something_around_a_model_that_keeps_all_members():
+    class Keeps(BaseModel, extra="allow"):
+        size: int = 5
+
+    class Needs(Keeps):
+        name: str
+
+    class Early(Keeps):
+        """Only pydantic can read this one, so nobody else knows what it needs."""
+        name: str
+
+        @pydantic.model_validator(mode="before")
+        def early(cls, data):
+            return data
+
+    text = '{"result": {"name": "x", "size": "7"}}'
+    # It takes any name, so this fits already.
+    assert boltjson.loads(text, type=Keeps, repair=True) == Keeps(result={"name": "x", "size": "7"})
+    # But this one cannot be made of the outer object, because it needs a name.
+    assert boltjson.loads(text, type=Needs, repair=True) == Needs(name="x", size=7)
+    assert boltjson.loads(text, type=Needs | None, repair=True) == Needs(name="x", size=7)
+    assert boltjson.loads('{"Name": "x", "more": {"name": "y"}}', type=Needs, repair=True) == Needs(name="x", more={"name": "y"})
+    for kind, message in (Needs, "name is missing"), (Early, "name is missing"):
+        with pytest.raises(boltjson.ValidationError, match=message):
+            boltjson.loads('{"result": {"title": "x"}}', type=kind, repair=True)
+    with pytest.raises(boltjson.ValidationError, match="name is missing"):
+        boltjson.loads(text, type=Early, repair=True)
+
+
 @pytest.mark.parametrize("kind", [Usual, WithInfo, WithInit, WithPath, WithEarly, WithBefore, WithWrap])
 def test_repair_if_pydantic_reads_the_model(kind):
     """A function that comes before all others may be waiting for the names and values just as they are."""

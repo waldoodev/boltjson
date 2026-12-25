@@ -6,6 +6,7 @@ import datetime
 import decimal
 import enum
 import json
+import locale
 import random
 import re
 import typing
@@ -59,27 +60,53 @@ class Person(newer.TypedDict):
     city: str | None
 
 
+Ages = typing.Literal["<18", "18-30", ">30"]
+Words = typing.Literal["C++", "Java", "in progress", "e-mail", "gpt-4", "v1.2", "-5%", ".5%", "A*", "don't", "=", "Q&A", "café"]
+
+
+class Language(enum.Enum):
+    C = "c"
+    CPP = "C++"
+    CSHARP = "C#"
+    V1_2 = "v1.2"
+
+
+class Whole(int):
+    """Somebody's own kind of number."""
+
+
 ID = "12345678-1234-5678-1234-567812345678"
 WORKS = [
     # Numbers in quotes, and the other way round
     ('"5"', int, 5), ('" +5 "', int, 5), ("5.0", int, 5), ('"5.0"', int, 5), ("5e2", int, 500), ("[5]", int, 5), ('"12345678901234567890123"', int, 12345678901234567890123),
     ('"3.14"', float, 3.14), ('" 1e3"', float, 1000.0), ('".5"', float, 0.5), ("5", str, "5"), ("1.10", str, "1.10"), ("1e400", str, "1e400"),
     ("123456789012345678901234567890", str, "123456789012345678901234567890"), ("true", str, "true"), ('["a"]', str, "a"), ('" 1.10 "', decimal.Decimal, decimal.Decimal("1.10")),
-    ('"1e400"', decimal.Decimal, decimal.Decimal("1e400")),
+    ('"1e400"', decimal.Decimal, decimal.Decimal("1e400")), ('"9007199254740992.0"', int, 2**53), ("-9007199254740992.0", int, -2**53), ('"5.0"', Whole, Whole(5)), ("5e0", Whole, Whole(5)),
     # Yes and no
     ("1", bool, True), ("0", bool, False), ("1.0", bool, True), ('"Yes"', bool, True), ('" no "', bool, False), ('"TRUE"', bool, True), ('"off"', bool, False), ('"1"', bool, True),
+    ('"y"', bool, True), ('"T"', bool, True), ('"on"', bool, True), ('"n"', bool, False), ('"F"', bool, False), ('"0"', bool, False),
     # Nothing
-    ('"N/A"', int | None, None), ('""', int | None, None), ('"None"', User | None, None), ('" null "', type(None), None), ("null", list[int], []), ("null", dict[str, int], {}),
+    ('"nil"', int | None, None), ('"undefined"', int | None, None), ('"N/A"', int | None, None), ('""', int | None, None), ('"None"', User | None, None), ('" null "', type(None), None), ("null", list[int], []), ("null", dict[str, int], {}),
     ("null", set[int], set()), ("null", list[int] | None, None), ('"none"', str | None, "none"),
     # One of a few values
     ('"Good"', Mood, Mood.GOOD), ('"NOT_SO_GOOD"', Mood, Mood.NOT_SO_GOOD), ('"not-so-good"', Mood, Mood.NOT_SO_GOOD), ('"unknown"', Mood, Mood.UNKNOWN), ('"high"', Level, Level.HIGH),
     ('"2"', Level, Level.HIGH), ("2.0", Level, Level.HIGH), ('"s"', Size, Size.SMALL), ('"small"', Size, Size.SMALL), ('"xs"', Size, Size.S), ('"1"', typing.Literal[1, 2], 1),
     ("1", typing.Literal["1", "2"], "1"), ('"B"', typing.Literal["a", "b"], "b"), ('"TRUE"', typing.Literal[True, "maybe"], True), ("2", typing.Literal["2.0", "x"], "2.0"),
-    ('"Red"', Color | None, Color.RED), ('"Red"', Color | str, "Red"),
+    ('"< 18"', Ages, "<18"), ('" 18 – 30 "', Ages, "18-30"), ('"18_30"', Ages, "18-30"), ('"c++"', Words, "C++"), ('"C ++"', Words, "C++"), ('"**Java**"', Words, "Java"), ('"`java`."', Words, "Java"),
+    ('"In-Progress…"', Words, "in progress"), ('"IN_PROGRESS"', Words, "in progress"), ('"(In progress!)"', Words, "in progress"), ('"* In progress"', Words, "in progress"), ('"Email"', Words, "e-mail"),
+    ('"GPT 4"', Words, "gpt-4"), ('"V 1.2"', Words, "v1.2"), ('"−5 %"', Words, "-5%"), ('"(- 5%)"', Words, "-5%"), ('".5 %"', Words, ".5%"), ('"a*"', Words, "A*"), ('"Don’t"', Words, "don't"),
+    ('" = "', Words, "="), ('"q & a"', Words, "Q&A"), ('"CAFE\\u0301"', Words, "café"), ('"C"', Language, Language.C), ('"c#"', Language, Language.CSHARP), ('"cpp"', Language, Language.CPP),
+    ('"v1_2"', Language, Language.V1_2),
+    ('"Red"', Color | None, Color.RED), ('"Red"', Color | str, "Red"), ("true", typing.Literal["True", "x"], "True"), ("false", typing.Literal["yes", "false"], "false"),
     # Dates and times
     ('"2026/12/24"', datetime.date, datetime.date(2026, 12, 24)), ('"December 24, 2026"', datetime.date, datetime.date(2026, 12, 24)), ('"24 Dec 2026"', datetime.date, datetime.date(2026, 12, 24)),
     ('"2026-12-24T00:00:00Z"', datetime.date, datetime.date(2026, 12, 24)), ('"2026-12-24"', datetime.datetime, datetime.datetime(2026, 12, 24)),
-    ('"10:30"', datetime.time, datetime.time(10, 30)), ('"3:30 PM"', datetime.time, datetime.time(15, 30)), (f'"{{{ID}}}"', uuid.UUID, uuid.UUID(ID)), (f'"urn:uuid:{ID}"', uuid.UUID, uuid.UUID(ID)),
+    ('"10:30"', datetime.time, datetime.time(10, 30)), ('"3:30 PM"', datetime.time, datetime.time(15, 30)),
+    ('"Dec 24, 2026"', datetime.date, datetime.date(2026, 12, 24)), ('"24 December 2026"', datetime.date, datetime.date(2026, 12, 24)), ('" 24 Dec 2026 "', datetime.datetime, datetime.datetime(2026, 12, 24)),
+    ('"9:05"', datetime.time, datetime.time(9, 5)), ('"9:05:07"', datetime.time, datetime.time(9, 5, 7)), ('"3:30:15 pm"', datetime.time, datetime.time(15, 30, 15)), ('"3 PM"', datetime.time, datetime.time(15)),
+    ('"Sept. 5th, 2026"', datetime.date, datetime.date(2026, 9, 5)), ('"1st may 2026"', datetime.date, datetime.date(2026, 5, 1)), ('"2026-1-5"', datetime.date, datetime.date(2026, 1, 5)),
+    ('"12:30 a.m."', datetime.time, datetime.time(0, 30)), ('"12pm"', datetime.time, datetime.time(12)),
+    (f'"{{{ID}}}"', uuid.UUID, uuid.UUID(ID)), (f'"urn:uuid:{ID}"', uuid.UUID, uuid.UUID(ID)),
     # One value where a list should be, and a list with one value
     ('"python"', list[str], ["python"]), ("5", list[int], [5]), ('"5"', list[int], [5]), ('"a"', set[str], {"a"}), ('"1"', tuple[int, ...], (1,)), ('"1"', collections.deque[int], collections.deque([1])),
     ('{"a": 1}', list[dict], [{"a": 1}]), ('[{"a": "1"}]', dict[str, int], {"a": 1}), ('{"x": 1}', list[Point], [Point(1)]), ('{"a": 5}', list[dict[str, int]], [{"a": 5}]),
@@ -95,6 +122,8 @@ WORKS = [
     # Names in another style, and members that are missing or null
     ('{"itemName": "x", "Price": 2, "count": null, "tags": "new"}', Item, Item("x", 2.0, 1, ["new"])), ('{"ITEM-NAME": "x", "price": "2.50", "tags": null}', Item, Item("x", 2.5)),
     ('{"itemName": "wrong", "item_name": "x", "price": 1}', Item, Item("x", 1.0)), ('{"item_name": "x", "itemName": "wrong", "price": 1}', Item, Item("x", 1.0)),
+    ('{"itemName": "wrong", "ItemName": "x", "price": 1}', Item, Item("x", 1.0)), ('{"itemName": "wrong", "item_name": "x", "ITEM_NAME": "wrong", "Price": 1}', Item, Item("x", 1.0)),
+    ('{"firstName": "wrong", "FirstName": "Ann"}', Person, {"first_name": "Ann", "city": None}), ('{"firstName": "wrong", "first_name": "Ann", "FirstName": "wrong"}', Person, {"first_name": "Ann", "city": None}),
     ('{"firstName": "Ann", "age": null}', Person, {"first_name": "Ann", "city": None}), ('{"first_name": "Ann", "age": "5", "city": "Gdynia"}', Person, {"first_name": "Ann", "age": 5, "city": "Gdynia"}),
     ('{"X": "1", "Y": null}', Point, Point(1)), ('{"x": 1, "kids": {"x": "2", "kids": null}}', Tree, Tree(1, [Tree(2, [])])), ('{"Inside": "5"}', Box[int], Box(5)),
     # Which class it is
@@ -110,6 +139,7 @@ WORKS = [
     ('{"order_id": 7, "items": "[{\\"item_name\\": \\"a\\", \\"price\\": 1}]", "is_paid": 1}', Order, Order(7, [Item("a", 1.0)], True, None)),
     ("{'x': 1, 'kids': [{'x': 2, 'kids': [", Tree, Tree(1, [Tree(2, [])])), ("[1, 2, 3", list[int], [1, 2, 3]), ('{"x": 0x10}', dict[str, int], {"x": 16}), ("[1e400]", list[decimal.Decimal], [decimal.Decimal("1e400")]),
     # Only the answer, and no JSON at all
+    ('Here it is:\n```json\n"Good"\n```\nAnything else?', Mood, Mood.GOOD), ('The answer:\n```json\n"42"\n```\nIt is 6 * 7.', int, 42), ("Sure!\n```\nTrue\n```", bool, True),
     ("Good.", Mood, Mood.GOOD), ("not so good", Mood, Mood.NOT_SO_GOOD), ("no idea", str, "no idea"), (" Yes\n", bool, True), ("December 24, 2026", datetime.date, datetime.date(2026, 12, 24)),
 ]
 
@@ -128,6 +158,17 @@ def test_what_becomes_of_it(text, kind, value):
 STAYS_WRONG = [
     # The text, the type, what is wrong, and the path to it
     ("5.5", int, "the document should be an int, but this is 5.5", ()), ('"five"', int, 'the document should be an int, but this is "five"', ()),
+    ('"9007199254740994.0"', int, 'the document should be an int, but this is "9007199254740994.0"', ()), ('"five"', Whole, 'the document should be an int, but this is "five"', ()),
+    ('"25:99"', datetime.time, 'the document should be a time, but this is "25:99"', ()), ('"!!"', Mood, 'the document should be one of "good", "not so good", "?", but this is "!!"', ()),
+    *((f'"{text}"', Ages, f'the document should be one of "<18", "18-30", ">30", but this is "{text}"', ()) for text in ["18+", "18", ">=30", "1830", "18-30-40", "=<18"]),
+    *((f'"{text}"', Words, 'the document should be one of ' + ", ".join(f'"{word}"' for word in typing.get_args(Words)[:12]) + f', ..., but this is "{text}"', ())
+      for text in ["C", "C#", "v12", "v1,2", "5%", "+5%", "0.5%", "A", "!=", "==", "QA", "!Java", "Java*", "gpt-4.1"]),
+    ('"C+"', Language, 'the document should be one of "c", "C++", "C#", "v1.2", but this is "C+"', ()),
+    ('"Feb 30, 2026"', datetime.date, 'the document should be a date, but this is "Feb 30, 2026"', ()), ('"Ma 5, 2026"', datetime.date, 'the document should be a date, but this is "Ma 5, 2026"', ()),
+    ('"Octember 5, 2026"', datetime.date, 'the document should be a date, but this is "Octember 5, 2026"', ()), ('"2026-12/24"', datetime.date, 'the document should be a date, but this is "2026-12/24"', ()),
+    ('"13:30 PM"', datetime.time, 'the document should be a time, but this is "13:30 PM"', ()), ('"0 AM"', datetime.time, 'the document should be a time, but this is "0 AM"', ()),
+    ('"15"', datetime.time, 'the document should be a time, but this is "15"', ()),
+    ('"A B"', typing.Literal["a-b", "a_b"], 'the document should be one of "a-b", "a_b", but this is "A B"', ()),
     ('"1,000"', int, 'the document should be an int, but this is "1,000"', ()), ("1e30", int, "the document should be an int, but this is 1e30", ()),
     ("[5, 6]", int, "the document should be an int, but this is a list", ()), ('"$5"', float, 'the document should be a float, but this is "$5"', ()),
     ('"nan"', float, 'the document should be a float, but this is "nan"', ()), ('"1e400"', float, 'the document should be a float, but this is "1e400"', ()),
@@ -284,6 +325,55 @@ def test_the_class_that_knows_more():
             assert difference(boltjson.loads(text, type=kind, repair=True), value) is None, text
 
 
+@pytest.mark.parametrize("before", [0, 1, 2, 3, 4, 5, 9, 30])
+def test_null_after_many_other_values(before):
+    """Objects that look like the ones before them are read in a faster way. There, null has to become the default as well."""
+    @dataclasses.dataclass
+    class Usual:
+        x: int
+        size: int = 7
+        tags: list[str] = dataclasses.field(default_factory=lambda: ["none"])
+
+    @dataclasses.dataclass(frozen=True, slots=True)
+    class Frozen:
+        x: int
+        size: int = 7
+        tags: list[str] = dataclasses.field(default_factory=lambda: ["none"])
+
+    class Tuple(typing.NamedTuple):
+        x: int
+        size: int = 7
+        tags: tuple[str, ...] = ("none",)
+
+    class Dict(newer.TypedDict):
+        x: int
+        size: newer.NotRequired[int]
+        tags: newer.NotRequired[list[str]]
+
+    for kind in Usual, Frozen, Tuple, Dict:
+        for after in 1, 2, 5:
+            many = [{"x": i % 3, "size": i % 2, "tags": ["a", "b"][i % 2:]} for i in range(before)] + [{"x": 1, "size": None, "tags": None}] * after + [{"x": 2, "size": 5, "tags": None}, {"x": "3"}]
+            right = [kind(**{**one, "tags": tuple(one["tags"]) if kind is Tuple else one["tags"]}) for one in many[:before]] + [kind(x=1)] * after + [kind(x=2, size=5), kind(x=3)]
+            assert difference(boltjson.loads(json.dumps(many), type=list[kind], repair=True), right) is None
+
+
+def test_dates_do_not_depend_on_the_language_of_the_computer():
+    old, count = locale.setlocale(locale.LC_TIME), 0
+    try:
+        for name in "pl_PL.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8":
+            try:
+                locale.setlocale(locale.LC_TIME, name)
+            except locale.Error:
+                continue  # This one is not installed.
+            count += 1
+            assert boltjson.loads('"December 24, 2026"', type=datetime.date, repair=True) == datetime.date(2026, 12, 24)
+            assert boltjson.loads('"3:30 PM"', type=datetime.time, repair=True) == datetime.time(15, 30)
+    finally:
+        locale.setlocale(locale.LC_TIME, old)
+    if not count:
+        pytest.skip("no other languages")
+
+
 def test_names_that_are_nearly_the_same():
     @dataclasses.dataclass
     class Both:
@@ -296,6 +386,32 @@ def test_names_that_are_nearly_the_same():
     # Only its style is another one, but the values fit. Without `repair=True`, this is an unknown name.
     assert boltjson.loads('{"C": 4}', type=Both, repair=True) == Both(c=4)
     assert boltjson.loads('{"C": 4}', type=Both) == Both()
+
+
+@pytest.mark.parametrize("before", [3, 5, 12, 30, 80])
+def test_another_value_after_many_that_are_the_same(before):
+    """What was the same in all objects so far is remembered. That must not count more than what is written now."""
+    rng = random.Random(before)
+    for name, note in [("item_name", "note"), ("itemName", "Note"), ("Item-Name", "NOTE")]:
+        written, values = [], []
+        for i in range(before * 3):
+            # At first only one of the members changes, then sometimes also the others.
+            others = [rng.choice([default, i]) if i >= before else default for default in (5, 7)]
+            written.append(f'{{"{name}": "x{others[0]}", "price": "{i}", "Count": "{others[1]}"}}')
+            values.append(Item(f"x{others[0]}", float(i), others[1]))
+        text = f"[{', '.join(written)}]"
+        assert boltjson.loads(text, type=list[Item], repair=True) == values
+        kind = newer.TypedDict("Kind", {"item_name": str, "price": float, "count": int})
+        assert boltjson.loads(text, type=list[kind], repair=True) == [{"item_name": item.item_name, "price": item.price, "count": item.count} for item in values]
+
+
+def test_many_names_in_another_style():
+    """The last one counts, but the exact one always wins."""
+    count = 130
+    kind = dataclasses.make_dataclass("Many", [(f"member_{i}", int) for i in range(count)])
+    for style in ('"Member-{0}": 5, "MEMBER_{0}": "{0}"', '"Member-{0}": 5, "member_{0}": {0}, "MEMBER_{0}": 7', '"member_{0}": "{0}", "MEMBER_{0}": 7'):
+        text = "{" + ", ".join(style.format(i) for i in range(count)) + "}"
+        assert boltjson.loads(text, type=kind, repair=True) == kind(*range(count))
 
 
 def test_names_that_are_only_signs():

@@ -76,6 +76,8 @@ pub(crate) struct Members<'py> {
     count: usize,
     /// Those that a model does not know, but keeps.
     others: Option<Bound<'py, PyDict>>,
+    /// One bit for each of them, if its value comes from a name in another style.
+    loose: Option<Box<[u64]>>,
 }
 
 /// With so many of them, no memory has to be allocated.
@@ -88,7 +90,7 @@ impl<'py> Members<'py> {
         if count > FEW {
             many.resize_with(count, || None);
         }
-        Members { few: [const { None }; FEW], many, count, others: None }
+        Members { few: [const { None }; FEW], many, count, others: None, loose: None }
     }
 
     #[inline(always)]
@@ -99,6 +101,22 @@ impl<'py> Members<'py> {
     #[inline(always)]
     fn all_mut(&mut self) -> &mut [Value<'py>] {
         if self.count > FEW { &mut self.many } else { &mut self.few[..self.count] }
+    }
+
+    /// A value for this member is here. If its name was in another style, does it count? Like
+    /// everywhere, the last one of several does, but the exact name always wins.
+    #[cold]
+    #[inline(never)]
+    fn takes(&mut self, slot: usize, is_loose: bool) -> bool {
+        let is_there = self.all()[slot].is_some();
+        let words = self.count.div_ceil(64);
+        let loose = self.loose.get_or_insert_with(|| vec![0; words].into());
+        let (word, bit) = (&mut loose[slot / 64], 1 << (slot % 64));
+        if is_loose && is_there && *word & bit == 0 {
+            return false;
+        }
+        *word = if is_loose { *word | bit } else { *word & !bit };
+        true
     }
 }
 
@@ -1174,20 +1192,38 @@ impl<'py> Maker for Typed<'py, '_> {
                 others.set_item(name, value)?;
             }
             (Unfinished::Members(members), _) => {
-                let place = &mut members.all_mut()[member.slot()];
+                let (slot, is_loose) = (member.slot(), member.has(Want::LOOSE));
+                if (is_loose || members.loose.is_some()) && !members.takes(slot, is_loose) {
+                    return Ok(());
+                }
+                let place = &mut members.all_mut()[slot];
                 if member.has(Want::SHARED) && place.is_some() {
                     // Pydantic knows which one of its names counts.
                     return unfit(member);
                 }
-                // If there is also one with the exact name, then that is the right one.
-                if !member.has(Want::LOOSE) || place.is_none() {
-                    *place = value;
-                }
+                *place = value;
             }
             (Unfinished::Dict(dict), Some(name)) => dict.set_item(name, value)?,
             _ => {}
         }
         Ok(())
+    }
+
+    #[inline(always)]
+    fn replace(
+        &mut self,
+        object: &mut Unfinished<'py>,
+        name: &Self::Name,
+        value: Value<'py>,
+        member: Want,
+    ) -> Result<()> {
+        match object {
+            Unfinished::Members(members) if member.slot() != Want::OTHERS => {
+                members.all_mut()[member.slot()] = value;
+                Ok(())
+            }
+            _ => self.set(object, name, value, member),
+        }
     }
 
     fn get(
@@ -1292,6 +1328,11 @@ impl<'py> Maker for Typed<'py, '_> {
                 let (Some(sources), Some(init)) = (sources, &class.init) else {
                     return self.one_by_one(stay, change, values, want);
                 };
+                let is_left_out = |(_, value): &(u32, Value<'py>)| value.is_none();
+                if self.plan.mode == Mode::Loose && values.iter().any(is_left_out) {
+                    // It gets its default now, see `Want::LEFT_OUT`.
+                    return self.one_by_one(stay, change, values, want);
+                }
                 let none = PyNone::get(py);
                 let value = |i: usize| match &sources[i] {
                     Source::Always(value) => value.bind_borrowed(py),

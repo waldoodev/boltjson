@@ -119,10 +119,8 @@ pub(crate) fn moment<'py>(
     let mut micros = 0;
     if rest.takes(b".") {
         let count = rest.0.iter().take_while(|byte| byte.is_ascii_digit()).count();
-        micros = rest.number(count)?.checked_mul(10_u32.pow(6_u32.checked_sub(count as u32)?))?;
-        if count == 0 {
-            return None;
-        }
+        let missing = 6_usize.checked_sub(count).filter(|_| count > 0)?;
+        micros = rest.number(count)? * 10_u32.pow(missing as u32);
     }
     let seconds = match rest.0 {
         [] => None,

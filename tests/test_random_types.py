@@ -25,9 +25,14 @@ TEXTS = ["", "a", "Ann", "x" * 31, "x" * 32, "y" * 200, "aé", "漢字", "😀 b
 class Style:
     """How a document is written. Real ones are written by the same program from start to end."""
 
-    def __init__(self, rng):
+    def __init__(self, rng, loose=0):
         self.rng, self.kind = rng, rng.randrange(4)
         self.depth, self.ascii = 0, rng.random() < 0.5
+        # How often something is written in another way than its type says, so that only `repair=True` can read it.
+        self.loose, self.names, self.is_in_text = loose, {}, False
+
+    def is_loose(self):
+        return self.loose and self.rng.random() < self.loose
 
     def gap(self, after=""):
         if self.kind == 3:
@@ -49,6 +54,24 @@ class Style:
         texts = [self.line() + part() + self.gap() for part in parts]
         self.depth -= 1
         return brackets[0] + ",".join(texts) + (self.line() if texts else self.gap()) + brackets[1]
+
+    def in_text(self, write):
+        """JSON in a string. There is none in another one, or there would be too many backslashes."""
+        if self.is_in_text or not self.is_loose():
+            return write()
+        self.is_in_text = True
+        text, value = write()
+        self.is_in_text = False
+        # A number that is too large for a float is no JSON for `loads` without a type.
+        return json.dumps(text, ensure_ascii=self.ascii) if text[0] in "[{" and "1e400" not in text else text, value
+
+    def name(self, name):
+        """The name of a member in the style of this document. It rarely changes."""
+        if name not in self.names or self.rng.random() < 0.02:
+            first, *others = name.split("_") if name.strip("_") else [name]
+            ways = [name, name.capitalize(), name.replace("_", "-"), name.replace("_", " ").title(), first + "".join(map(str.capitalize, others))]
+            self.names[name] = self.rng.choice(ways) if self.is_loose() else name
+        return self.names[name]
 
 
 class Wrong:
@@ -77,19 +100,30 @@ class Kind:
         """Would this simple text be fine here?"""
         raise NotImplementedError
 
+    def is_clear_alone(self, text, value):
+        """Is it clear what is meant if this value is where a list with nothing else in it should be?"""
+        return False
+
 
 OTHERS = ["null", "true", "false", "5", "-7", "1.5", "1e3", "123456789012345678901234567890", '"abc"', '"5"', '""', "[]", "{}", "[1, 2]"]
 
 
 class Simple(Kind):
-    def __init__(self, hint, says, write, takes):
-        self.hint, self.says, self.pick, self.fits = hint, says, write, takes
+    def __init__(self, hint, says, write, takes, loosely=lambda text, value: ()):
+        self.hint, self.says, self.pick, self.fits, self.loosely = hint, says, write, takes, loosely
 
     def write(self, style):
-        return self.pick(style)
+        text, value = self.pick(style)
+        if style.is_loose():
+            text = style.rng.choice([f"[{text}]", *self.loosely(text, value) * 2])
+        return text, value
 
     def takes(self, text):
         return text in self.fits
+
+    def is_clear_alone(self, text, value):
+        # Null is a list without anything, and these texts can stand for null.
+        return text != "null" and value not in ("", "null") and value is not None
 
 
 class Color(enum.Enum):
@@ -155,25 +189,50 @@ def one_of(*pairs):
     return lambda style: style.rng.choice(pairs)
 
 
+def in_quotes(text, value):
+    return f'"{text}"', f'" {text} "'
+
+
+def loose_whole(text, value):
+    return (*in_quotes(text, value), *((f"{value}.0", f'"{value}.0"', f"{value}E0") if abs(value) <= 2**53 else ()))
+
+
+def loose_day(text, value):
+    year = f"{value.year:04}"
+    return f'"February 28, {year}"', f'" 28 Feb {year}"', f'"{year}/2/28"', f'"{year}-02-28T00:00:00Z"'
+
+
+def loose_clock(text, value):
+    return f'"{(value.hour + 11) % 12 + 1}:05:06 {"AM" if value.hour < 12 else "PM"}"', f'"{value.hour}:05:06"'
+
+
+def among(**texts):
+    """The same as `one_of`, by the name of the value."""
+    return lambda text, value: tuple(texts[getattr(value, "name", str(value)).lower()])
+
+
 WHOLE = {"5", "-7", "123456789012345678901234567890"}
 NUMBERS = WHOLE | {"1.5", "1e3"}
 STRINGS = {'"abc"', '"5"', '""'}
 SIMPLE = [
-    Simple(int, "an int", whole, WHOLE),
-    Simple(float, "a float", fraction, NUMBERS),
-    Simple(str, "a str", string, STRINGS),
-    Simple(bool, "a bool", one_of(("true", True), ("false", False)), {"true", "false"}),
-    Simple(None, "null", one_of(("null", None)), {"null"}),
-    Simple(decimal.Decimal, "a number", exact, NUMBERS | {'"5"'}),
+    Simple(int, "an int", whole, WHOLE, loose_whole),
+    Simple(float, "a float", fraction, NUMBERS, in_quotes),
+    Simple(str, "a str", string, STRINGS, lambda text, value: ("5",) if value == "5" else ()),
+    Simple(bool, "a bool", one_of(("true", True), ("false", False)), {"true", "false"},
+           among(true=['"yes"', "1", '" TRUE"', "1.0"], false=['"No"', "0", '"false"', "-0.0"])),
+    Simple(None, "null", one_of(("null", None)), {"null"}, among(none=['"N/A"', '"null"', '""'])),
+    Simple(decimal.Decimal, "a number", exact, NUMBERS | {'"5"'}, lambda text, value: ('" ' + text.strip('"') + ' "',)),
     Simple(datetime.datetime, "a date with a time", moment, ()),
-    Simple(datetime.date, "a date", day, ()),
-    Simple(datetime.time, "a time", clock, ()),
-    Simple(uuid.UUID, "a UUID", identity, ()),
+    Simple(datetime.date, "a date", day, (), loose_day),
+    Simple(datetime.time, "a time", clock, (), loose_clock),
+    Simple(uuid.UUID, "a UUID", identity, (), lambda text, value: (f'"{{{value}}}"', f'"urn:uuid:{value}"')),
     Simple(Color, 'one of "red", "sky blue", 5, null',
-           one_of(('"red"', Color.RED), ('"sky blue"', Color.BLUE), ("5", Color.FIVE), ("null", Color.NOTHING)), {"5", "null"}),
-    Simple(Level, "one of 1, 2", one_of(("1", Level.LOW), ("2", Level.HIGH)), ()),
+           one_of(('"red"', Color.RED), ('"sky blue"', Color.BLUE), ("5", Color.FIVE), ("null", Color.NOTHING)), {"5", "null"},
+           among(red=['"RED"', '"Red."'], blue=['"Sky-Blue"', '"blue"'], five=['"5"', "5.0", '"five"'], nothing=['"Nothing"'])),
+    Simple(Level, "one of 1, 2", one_of(("1", Level.LOW), ("2", Level.HIGH)), (), among(low=['"1"', "1.0", '"Low"'], high=['"2"', '"HIGH"'])),
     Simple(typing.Literal["x", 7, True, None], 'one of "x", 7, true, null',
-           one_of(('"x"', "x"), ("7", 7), ("true", True), ("null", None)), {"true", "null"}),
+           one_of(('"x"', "x"), ("7", 7), ("true", True), ("null", None)), {"true", "null"},
+           lambda text, value: {"x": ('"X"', '"x!"'), 7: ('"7"', "7.0"), None: ('"NULL"',)}.get(None if value is None else value if value != 1 else 0, ('"TRUE"',))),
 ]
 
 
@@ -202,15 +261,27 @@ class Many(Kind):
         self.make = {"tuple": tuple, "set": set, "frozenset": frozenset, "deque": collections.deque}.get(how, list)
 
     def write(self, style):
+        return style.in_text(lambda: self.write_items(style))
+
+    def write_items(self, style):
         count, values = style.rng.choice([0, 1, 2, 3, 5, 5, 40]), []
         if style.depth > 2:
             count = min(count, 3)
+        if count < 2 and style.is_loose():
+            if not count:
+                return "null", self.make([])
+            text, value = self.item.write(style)
+            if self.item.is_clear_alone(text, value):
+                return text, self.make([value])
 
         def part():
             text, value = self.item.write(style)
             values.append(value)
             return text
         text = style.inside("[]", [part] * count)
+        item = self.item.other if isinstance(self.item, Maybe) else self.item
+        if style.is_loose() and not isinstance(item, (Map, Anything)):
+            text = f'{{"nobody": {text}}}'
         return text, self.make(values)
 
     def write_wrong(self, style):
@@ -238,6 +309,9 @@ class Row(Kind):
         self.hint = tuple[tuple(item.hint for item in items)] if items else tuple[()]
 
     def write(self, style):
+        return style.in_text(lambda: self.write_items(style))
+
+    def write_items(self, style):
         values = []
 
         def part(item):
@@ -283,7 +357,12 @@ class Map(Kind):
         return style.rng.sample(range(-50, 1000), count) if self.numbers else style.rng.sample([*NAMES, "", "a b", 'q"', "7"], count)
 
     def write(self, style):
+        return style.in_text(lambda: self.write_members(style))
+
+    def write_members(self, style):
         names, values = self.names(style), {}
+        if not names and style.is_loose():
+            return "null", {}
 
         def part(name):
             text, values[name] = self.value.write(style)
@@ -320,7 +399,15 @@ class Maybe(Kind):
 
     def write(self, style):
         text, value = self.other.write(style)
-        return ("null", None) if style.rng.random() < 0.3 or text == "null" else (text, value)
+        if style.rng.random() < 0.3 or text == "null":
+            # Where any text is fine, these are only texts.
+            is_clear = isinstance(self.other, Class) or self.other.hint in (int, float, bool, datetime.date, uuid.UUID)
+            return style.rng.choice(['"N/A"', '"none"', '""']) if is_clear and style.is_loose() else "null", None
+        # Color.NOTHING is null as well, but None comes first.
+        return text, None if text == "[null]" and value is Color.NOTHING else value
+
+    def is_clear_alone(self, text, value):
+        return value is not None and self.other.is_clear_alone(text, value)
 
     def write_wrong(self, style):
         mistake = self.other.write_wrong(style)
@@ -340,6 +427,9 @@ class Member:
     @property
     def is_needed(self):
         return self.default is self.factory is dataclasses.MISSING
+
+    #: Does this one say which class it is?
+    is_own = False
 
 
 class Class(Kind):
@@ -382,25 +472,54 @@ class Class(Kind):
         return style.text(name) + style.gap() + ":" + style.gap(" ") + text
 
     def write(self, style):
-        values = {}
+        return style.in_text(lambda: self.write_members(style))
+
+    def is_there(self, member, values):
+        """What can be null can also be missing, and what cannot be null gets its default then. Returns False if this one is
+        not there, and None if there is null in its place."""
+        takes_null = member.kind.takes("null")
+        if member.is_own or isinstance(member.kind, Anything) or takes_null != member.is_needed:
+            return True
+        if takes_null:
+            values[member.name] = Color.NOTHING if member.kind.hint is Color else None
+            return False
+        return None
+
+    def is_clear_alone(self, text, value):
+        # If nothing in this object is known, there could be something else in it.
+        return self.how != "named tuple" and self.known > 0
+
+    def write_members(self, style):
+        values, last = {}, self.last.setdefault(bool(style.loose), {})
         if self.how == "named tuple" and style.rng.random() < 0.2:
             needed = sum(member.is_needed for member in self.members)
             parts = [member.kind.write(style) for member in self.members[:style.rng.randrange(needed, len(self.members) + 1)]]
             return style.inside("[]", [lambda text=text: text for text, _ in parts]), self.hint(*(value for _, value in parts))
 
-        def part(member):
+        def part(member, is_there):
             if isinstance(member, str):
                 return self.member(style, member, Anything().write(style)[0])
+            name = style.name(member.name)
+            if is_there is None:
+                return self.member(style, name, "null")
             if style.rng.random() < 0.02:
                 # The last one with the same name counts, but each of them has to fit.
-                before = self.member(style, member.name, member.kind.write(style)[0]) + ","
+                before = self.member(style, name, member.kind.write(style)[0]) + ","
             else:
                 before = ""
-            if member.name not in self.last or style.rng.random() < 0.5:
-                self.last[member.name] = member.kind.write(style)
-            text, values[member.name] = self.last[member.name]
-            return before + self.member(style, member.name, text)
-        text = style.inside("{}", [lambda member=member: part(member) for member in self.members_for(style)])
+            if member.name not in last or style.rng.random() < 0.5:
+                last[member.name] = member.kind.write(style)
+            text, value = last[member.name]
+            if text == "null" and not member.is_needed and not member.kind.takes(text):
+                values.pop(member.name, None)  # It stands for the default, and not for an empty list.
+            else:
+                values[member.name] = value
+            return before + self.member(style, name, text)
+
+        members = [(one, self.is_there(one, values) if isinstance(one, Member) and style.is_loose() else True) for one in self.members_for(style)]
+        members = [(one, is_there) for one, is_there in members if is_there is not False]
+        self.known = sum(isinstance(one, Member) for one, _ in members)
+        text = style.inside("{}", [lambda pair=pair: part(*pair) for pair in members])
         return text, self.make(values)
 
     def write_wrong(self, style):
@@ -433,15 +552,19 @@ class Choice(Kind):
         self.options, self.has_tag = [], rng.random() < 0.5
         for i in range(rng.randrange(2, 5)):
             options = random_class(rng, rng.choice(["plain", "slots", "frozen", "typed dict"]), rng.choice([0, 1, 2, 4]), depth)
-            own = Member("kind", Simple(typing.Literal[f"x {i}"], f'"x {i}"', one_of((f'"x {i}"', f"x {i}")), ()))
+            own = Member("kind", Simple(typing.Literal[f"x {i}"], f'"x {i}"', one_of((f'"x {i}"', f"x {i}")), (), lambda text, value: (text.upper(), text.replace(" ", "-"))))
             if not self.has_tag:
                 own = Member(f"only_{i}", rng.choice(SIMPLE))
+            own.is_own = True
             self.options.append(Class([own, *options.members], options.how))
         self.hint = typing.Union[tuple(option.hint for option in self.options)]
         self.says = " or ".join(option.says for option in self.options)
 
     def write(self, style):
         return style.rng.choice(self.options).write(style)
+
+    def is_clear_alone(self, text, value):
+        return True  # There always is a member that says which one it is.
 
     def write_wrong(self, style):
         if style.rng.random() < 0.2:
@@ -518,6 +641,17 @@ def check(kind, rng):
     assert difference(result, (value, 5)) is None, text
 
 
+def check_loose(kind, rng):
+    style = Style(rng, rng.choice([0.02, 0.1, 0.4]))
+    text, value = kind.write(style)
+    if isinstance(kind, (Class, Choice)) and text[0] == "{" and style.is_loose():
+        text = f'{{"nobody": {text}}}'
+    if text[0] in "[{" and style.is_loose():
+        text = f"Here you are:\n```json\n{text}\n```"
+    result = boltjson.loads(text if rng.random() < 0.3 else text.encode(), type=kind.hint, repair=True)
+    assert difference(result, value) is None, text
+
+
 def check_wrong(kind, rng):
     mistake = kind.write_wrong(Style(rng))
     if mistake is None:
@@ -546,12 +680,14 @@ def test_random_types(part):
             continue  # This is what `type` is if there is none.
         for _ in range(12):
             check(kind, rng)
+            check_loose(kind, rng)
             check_wrong(kind, rng)
         # Many objects in a row: most of their shapes are known after a while.
         if isinstance(kind, (Class, Choice)):
             many = Many(kind, "list")
             for _ in range(6):
                 check(many, rng)
+                check_loose(many, rng)
                 check_wrong(many, rng)
 
 
@@ -564,4 +700,5 @@ def test_number_of_members(how, count):
     for _ in range(3):
         check(kind, rng)
         check(many, rng)
+        check_loose(many, rng)
         check_wrong(many, rng)

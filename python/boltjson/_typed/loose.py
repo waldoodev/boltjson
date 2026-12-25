@@ -250,9 +250,10 @@ class Loose:
         new = {number: self.maker(number, pack) for number, *_ in options}
         options = [(new[at][0], members, needed, texts, new[at][1]) for at, members, needed, texts, _ in options]
         tag = tag and (tag[0], [(text, new[at][0]) for text, at in tag[1]])
-        # If it could just as well be a dict with this one value, then it is one. And there are models that take any name.
+        # If it could just as well be a dict with this one value, then it is one. And there are models that take any name, but
+        # that does not help them if there is a member that they need.
         is_clear = values is None or pack and (values == 0 or not self.old[values].list)
-        is_clear = is_clear and not any(takes_all(self.old[at].object) for at in new)
+        is_clear = is_clear and not any(takes_all(self.old[at].object) and not needed for at, (_, needed) in new.items())
         around = self.add(self.old[number].says, ("dict", number, None, only_value)) if is_clear else None
         return "several", options, other, tag, (around, "[" if pack else "{")
 

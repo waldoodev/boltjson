@@ -12,7 +12,7 @@ from .hints import (
 from .models import complete, is_model, Models, says_more
 from .nodes import attempt, call, chained, digits, FLOAT, KEEP, members_in, more, Node, table, then, Unknown, unknown
 from .values import (
-    as_bool, as_day, as_float, as_int, as_moment, as_null, as_time, by_text, day_of, NUMBER, plain, without_errors,
+    as_bool, as_day, as_float, as_int, as_moment, as_null, as_time, by_text, day_of, NUMBER, without_errors,
 )
 
 NULL = Node("null", null=KEEP, more=more(1, attempt(as_null), "string"))
@@ -304,11 +304,8 @@ class Plan(Models):
             for name in Node.SCALARS[1:]:
                 tables.setdefault(name, {})
         says = ", ".join(list(texts)[:12]) + (", ..." if len(texts) > 12 else "")
-        # The value itself comes before its name.
-        values = {plain(word) for word, _ in words}
-        words += [(name, result) for name, result in (names or {}).items() if plain(name) not in values]
         return Node(f"one of {says}" if len(texts) > 1 else says, None if others else list(texts),
-                    more(0, attempt(by_text(words)), *Node.SCALARS[1:]),
+                    more(0, attempt(by_text(words, list((names or {}).items()))), *Node.SCALARS[1:]),
                     **{name: table(values, others) for name, values in tables.items()})
 
     def union(self, kinds, kind):
