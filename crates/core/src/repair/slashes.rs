@@ -163,6 +163,8 @@ pub(super) struct Slashes<'t> {
     path: Path,
     /// The quote that is open in some code, and up to where this is known.
     quotes: (Option<Open>, usize),
+    /// There are backticks without a backslash. Nobody has asked yet if there is nothing here.
+    has_ticks: Option<bool>,
 }
 
 /// A quote in some code.
@@ -205,6 +207,7 @@ impl<'t> Slashes<'t> {
             is_doubled: false,
             path: Path::default(),
             quotes: (None, 0),
+            has_ticks: None,
         };
         let mut at = 0;
         while let Some(len) = text[at..].iter().position(|&byte| byte == b'\\') {
@@ -216,7 +219,7 @@ impl<'t> Slashes<'t> {
             match letter {
                 b'n' => slashes.has_lines |= !is_word && !is_path,
                 b't' => slashes.has_tabs |= (!is_word || is_next) && !is_path,
-                b'x' => slashes.has_bytes |= is_byte(&text[at..]),
+                b'x' => slashes.has_bytes |= is_byte(&text[at..]) || is_range(text, at),
                 b'\\' => {
                     let next = text.get(at + 2);
                     slashes.is_doubled |= next.is_some_and(u8::is_ascii_alphabetic);
@@ -287,10 +290,13 @@ impl<'t> Slashes<'t> {
                 && (self.has_bytes || self.open_quote(at).is_some_and(|open| open.is_sure))
     }
 
-    /// `\'` is here. In some code, it needs the backslash: `'it\'s'`.
+    /// `\'` or a backtick is here. In some code, it needs the backslash: `'it\'s'`.
     pub fn is_quote_of_code(&mut self, at: usize) -> bool {
         let quote = self.text[at + 1];
         if self.open_quote(at).is_some_and(|open| open.quote == quote) {
+            return true;
+        }
+        if quote == b'`' && *self.has_ticks.get_or_insert_with(|| has_ticks(self.text)) {
             return true;
         }
         let is_letter = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphabetic() || *c >= 0x80);
@@ -614,6 +620,30 @@ fn is_byte(text: &[u8]) -> bool {
         Some(0xC2..0xF5) => is_more(),
         _ => false,
     }
+}
+
+/// Is the character at this place in brackets, or the first one of a range? Then this is a regular
+/// expression: `[\x20-\x7e]`.
+fn is_range(text: &[u8], at: usize) -> bool {
+    let (before, rest) = text.split_at(at);
+    let is_first = before.ends_with(b"[") || before.ends_with(b"[^");
+    is_first || rest.get(4..).is_some_and(|rest| rest.starts_with(b"-\\x"))
+}
+
+/// Some models write a backslash before each backtick. But if there are others without one, then it
+/// is there for a reason: this is a template of JavaScript, which can go over many lines. Three of
+/// them say nothing, because they are around the code.
+fn has_ticks(text: &[u8]) -> bool {
+    let mut at = 0;
+    while let Some(len) = text[at..].iter().position(|&byte| byte == b'`') {
+        at += len;
+        let count = text[at..].iter().take_while(|&&byte| byte == b'`').count();
+        if count < 3 && !text[..at].ends_with(b"\\") {
+            return true;
+        }
+        at += count;
+    }
+    false
 }
 
 /// The value of so many digits at the start of this text.

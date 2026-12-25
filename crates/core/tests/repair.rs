@@ -739,6 +739,16 @@ fn backslashes_in_code() {
         (r"say 'x\nand \'y\'", Some("say 'x\nand 'y'")),
         // These are two, because the other one has nobody doubled either.
         (r"path.replace('\\', '/') \d", None),
+        (r"/^[\x20-\x7e]+$/ and \x41", None),
+        (r"[^\x41]", None),
+        (r"[a-z\x41-\x43]", None),
+        (r"A-\x41", Some("A-A")),
+        // Templates of JavaScript go over many lines.
+        (r"const a = `\n  Use \`x\`.\n`;", Some("const a = `\n  Use \\`x\\`.\n`;")),
+        (r"a(`\n${b.map((c) => `\`${c}\``)}\n`)", Some("a(`\n${b.map((c) => `\\`${c}\\``)}\n`)")),
+        (r"Use \`x\` and \`y\`.", Some("Use `x` and `y`.")),
+        (r"```js\nconst a = \`x\`;\n```", Some("```js\nconst a = `x`;\n```")),
+        (r"\`\`\`js\nconst a = \`x\`;\n\`\`\`", Some("```js\nconst a = `x`;\n```")),
         (r"path.replace('\\', '/') \\d \w", Some(r"path.replace('\', '/') \d \w")),
         (r"[^\\] \d", None),
         (r"[^/\\]+\.py", None),
