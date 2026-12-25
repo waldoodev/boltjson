@@ -1241,8 +1241,7 @@ impl<'py> Maker for Typed<'py, '_> {
 
     fn count(&mut self, object: &Unfinished<'py>) -> usize {
         match object {
-            // Nothing is learned about objects with others.
-            Unfinished::Members(Members { others: Some(_), .. }) => usize::MAX,
+            // Nothing is learned about objects with others, because they are not counted.
             Unfinished::Members(members) => members.all().iter().flatten().count(),
             Unfinished::Dict(dict) => dict.len(),
             Unfinished::Nothing => 0,

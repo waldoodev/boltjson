@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COPIES = ROOT / "bench/out/mutants"
 READ, WRITE, REPAIR = "crates/core/src/read/", "crates/core/src/write/", "crates/core/src/repair/"
 PEEK, PY, LOADS = "crates/peek/src/", "crates/py/src/write/", "crates/py/src/"
+TYPES = "crates/py/src/typed/"
 
 MISTAKES = [
     # Reading
@@ -348,6 +349,85 @@ FREE = [
      "if positions.len() != self.known", "if false && positions.len() != self.known"),
 ]
 
+# Reading into classes. Some of these are only noticed if pydantic is there.
+TYPED = [
+    (TYPES + "maker.rs", "numbers that are too large are infinite",
+     "            Way::Keep if value.cast::<PyFloat>().is_ok_and(|it| it.value().is_infinite()) => None,\n", ""),
+    (TYPES + "maker.rs", "an error in JSON in a string is forgotten",
+     "                                    && !error.is_instance_of::<ValidationError>(py) =>\n", "                                =>\n"),
+    (TYPES + "maker.rs", "the lowest number never fits", "(if *is_low_open { number > *low } else { number >= *low })", "(*is_low_open || number > *low)"),
+    (TYPES + "maker.rs", "the lowest number always fits", "(if *is_low_open { number > *low } else { number >= *low })", "(*is_low_open || number >= *low)"),
+    (TYPES + "maker.rs", "the highest number never fits", "&& if *is_high_open { number < *high } else { number <= *high }", "&& (*is_high_open || number < *high)"),
+    (TYPES + "maker.rs", "an object without anything for its class is fine",
+     "if self.plan.mode == Mode::Careful && members.all().iter().all(|value| value.is_none()) {", "if false {"),
+    (TYPES + "maker.rs", "a frozen class is filled even if only its own code can do that", "if class.fills && is_unusual {", "if false && is_unusual {"),
+    (TYPES + "maker.rs", "models know nothing of the members that were there",
+     "                    dict.set_item(name, value)?;\n                    given.add(name)?;\n", "                    dict.set_item(name, value)?;\n"),
+    (TYPES + "maker.rs", "models know nothing of the members that they keep",
+     "        for name in members.others.iter().flat_map(|others| others.keys()) {\n            given.add(name)?;\n        }\n", ""),
+    (TYPES + "maker.rs", "a model without anything for it is fine",
+     "        if self.plan.mode == Mode::Careful && given.is_empty() {\n            // It could", "        if false {\n            // It could"),
+    (TYPES + "maker.rs", "all models after the first one are fine without anything",
+     "        if self.plan.mode == Mode::Careful && given.is_empty() {\n            return None;\n        }\n", ""),
+    (TYPES + "maker.rs", "a default that is made anew is missing after the first model", "(None, Missing::Made(_)) => made.push(i as u16),", "(None, Missing::Made(_)) => {}"),
+    (TYPES + "maker.rs", "members that are always the same are not given", "            if changes || value.is_some() {\n", "            if changes {\n"),
+    (TYPES + "maker.rs", "nobody misses anything in a TypedDict", "Object::TypedDict { members, .. } if dict.len() == members.count() => {", "Object::TypedDict { .. } => {"),
+    (TYPES + "maker.rs", "any error of a class is about a missing member", "Some(name) if error.is_instance_of::<PyTypeError>(py) => {", "Some(name) => {"),
+    (TYPES + "maker.rs", "a dict without anything for it is fine", "if self.plan.mode == Mode::Careful && dict.is_empty() =>", "if false && dict.is_empty() =>"),
+    (TYPES + "maker.rs", "names in another style are not seen if nobody uses the object",
+     "            Some(member) if member.has(Want::LOOSE) && self.plan.mode == Mode::Careful => {\n", "            Some(member) if false && member.has(Want::LOOSE) => {\n"),
+    (TYPES + "maker.rs", "an object with one value stands for it, even if there are others", "            count == 1 && seen.iter()", "            count > 0 && seen.iter()"),
+    (TYPES + "maker.rs", "it does not matter if a class is possible", "let rank = (is_possible, count, is_exact, Reverse(choice.kinds.len()));", "let rank = (true, count, is_exact, Reverse(choice.kinds.len()));"),
+    (TYPES + "maker.rs", "it does not matter how many members a class knows", "let rank = (is_possible, count, is_exact, Reverse(choice.kinds.len()));", "let rank = (is_possible, 0, is_exact, Reverse(choice.kinds.len()));"),
+    (TYPES + "maker.rs", "it does not matter if a class fits exactly", "let rank = (is_possible, count, is_exact, Reverse(choice.kinds.len()));", "let rank = (is_possible, count, true, Reverse(choice.kinds.len()));"),
+    (TYPES + "maker.rs", "the class with the most members is the best one", "let rank = (is_possible, count, is_exact, Reverse(choice.kinds.len()));", "let rank = (is_possible, count, is_exact, choice.kinds.len());"),
+    (TYPES + "maker.rs", "another class that knows more of the members is not seen", "            && count < closest.0\n", "            && count > closest.0\n"),
+    (TYPES + "maker.rs", "one of two classes is the closest one", "            } else if count == closest.0 {\n                closest.1 = None;\n            }\n", "            }\n"),
+    (TYPES + "maker.rs", "a dict that fits becomes a class", "            Some(((_, _, false, _), _)) if is_dict => dict,\n", ""),
+    (TYPES + "maker.rs", "a row can be too short", "        if items.len() < needed {\n", "        if false {\n"),
+    (TYPES + "maker.rs", "any name can be a number", "            _ if !times::is_number(text) => return Err(unfit()),\n", ""),
+    (TYPES + "maker.rs", "1e5 is a whole number", "matches!(byte, b'.' | b'e' | b'E')) => 1 << 3,", "matches!(byte, b'.')) => 1 << 3,"),
+    (TYPES + "maker.rs", "a list in a string is no list", "        [b'\"', text @ .., b'\"'] if mistake(text).is_none() => text.trim_ascii_start(),\n", ""),
+    (TYPES + "maker.rs", "escapes make another value", "    if value.first() == Some(&b'\"')\n        && value.contains", "    if false\n        && value.contains"),
+    (TYPES + "maker.rs", "null is never left out", "        if want.has(Want::LEFT_OUT) {\n            return Ok(None);\n        }\n", ""),
+    (TYPES + "maker.rs", "a list with more items stands for the first one", "(Some(Some(value)), None) => Ok(Some(value)),", "(Some(Some(value)), _) => Ok(Some(value)),"),
+    (TYPES + "maker.rs", "the last of several names always counts", "if member.has(Want::SHARED) && place.is_some() {", "if false && place.is_some() {"),
+    (TYPES + "maker.rs", "a name in another style is as good as the exact one", "if is_loose && is_there && *word & bit == 0 {", "if false {"),
+    (TYPES + "maker.rs", "the first name in another style counts", "if is_loose && is_there && *word & bit == 0 {", "if is_loose && is_there {"),
+    (TYPES + "maker.rs", "an exact name between two others does not count", "*word = if is_loose { *word | bit } else { *word & !bit };", "*word |= bit;"),
+    (TYPES + "maker.rs", "a frozen class is filled without its own code later", "default.filter(|_| !(class.fills && class.only_init[i]))", "default.filter(|_| true)"),
+    (TYPES + "maker.rs", "a class is learned without anything for it", "let is_known = self.plan.mode != Mode::Careful\n", "let is_known = true || self.plan.mode != Mode::Careful\n"),
+    (TYPES + "maker.rs", "null is None and not the default after many objects", "if self.plan.mode == Mode::Loose && values.iter().any(is_left_out) {", "if false && values.iter().any(is_left_out) {"),
+    (TYPES + "maker.rs", "the same text is for the same class anywhere", "known.want == want && text.starts_with", "text.starts_with"),
+    (TYPES + "maker.rs", "somebody else gets objects without anything for them", "            if is_new && count > 0 {\n", "            if false && is_new && count > 0 {\n"),
+    (TYPES + "maker.rs", "somebody else gets the whole document", "Some(source) if text.len() == self.text.trim_ascii().len() => call(read, source),", "Some(source) => call(read, source),"),
+    (TYPES + "maker.rs", "items with types of their own are alike", "List::Raw { items, .. } => items.len() < 2,", "List::Raw { .. } => true,"),
+    (TYPES + "maker.rs", "names in another style are not seen",
+     "            if member.has(Want::LOOSE) && self.plan.mode == Mode::Careful {\n                return unfit(object);", "            if false {\n                return unfit(object);"),
+    (TYPES + "maker.rs", "closed models are open", "            return if of.is_closed {\n", "            return if false {\n"),
+    (TYPES + "maker.rs", "one object is used twice", "        !want.has(Want::ALONE)\n", "        true\n"),
+    (TYPES + "plan.rs", "one of two names that are alike is meant", "*known = known.filter(is_same))", "*known = known.filter(|_| true))"),
+    (TYPES + "plan.rs", "names of the same member are not alike", "*known = known.filter(is_same))", "*known = known.filter(|_| false))"),
+    (TYPES + "plan.rs", "a name without any letters is known", "            names.remove(\"\");\n", ""),
+    (TYPES + "plan.rs", "the order in a union never matters", "one.len() == other.len() && one.iter().zip(&other).all(|(a, b)| same_order(a, b))", "one.len() == other.len()"),
+    (TYPES + "plan.rs", "models never change", "is_ok_and(|now| now.is(known)) {\n                return false;", "is_ok_and(|now| now.is(known)) {\n                return true;"),
+    (TYPES + "plan.rs", "names of the same member are not known as such", "                    if is_shared {\n", "                    if false && is_shared {\n"),
+    (TYPES + "plan.rs", "defaults are not used if they are None", "start.set_item(name, value.as_ref().filter(|_| !is_made))?;", "start.set_item(name, py.None())?;"),
+    (TYPES + "mod.rs", "pydantic never has the last word", "if plan.get().makes_models && !is(&failure, Problem::is_final) {", "if false && !is(&failure, Problem::is_final) {"),
+    (TYPES + "mod.rs", "it is tried again after any error", "match mode == Mode::Careful && is(&failure, Problem::is_in_text) {", "match mode == Mode::Careful {"),
+    (TYPES + "mod.rs", "numbers that are too large are not repaired", "if !failure.as_ref().is_some_and(|(problem, _)| is_json(problem)) {", "if true || !failure.as_ref().is_some_and(|(problem, _)| is_json(problem)) {"),
+    (TYPES + "mod.rs", "any text is a value for any type", "                && plan.get().is_for_one_value()\n", ""),
+    (TYPES + "mod.rs", "nothing is a value", "                && !whole.trim().is_empty() =>\n", "                =>\n"),
+    (TYPES + "errors.rs", "nobody says that this is no JSON", "    if let Some(error) = mistake(text) {\n        return at_place(text, error);\n    }\n", ""),
+    (TYPES + "errors.rs", "other errors of the user become something else", "        Problem::User(error) if !is_about_value(py, &error) => return error,\n", ""),
+    (TYPES + "errors.rs", "nobody knows the cause of an error", "    new.set_cause(py, cause);\n", "    let _ = cause;\n"),
+    (TYPES + "errors.rs", "the place of an error is the one of its object", "                    part = follow(text, &way).unwrap_or(part);\n", ""),
+    (TYPES + "times.rs", "an hour can have 60 minutes", "(minutes < 60).then", "(minutes < 61).then"),
+    (TYPES + "times.rs", "something can be after a date", "        self.0.is_empty().then_some(value)\n", "        Some(value)\n"),
+    (TYPES + "times.rs", "hyphens can be anywhere in a UUID", "            if byte != b'-' {\n                return None;\n            }\n", ""),
+    (TYPES + "times.rs", "a number can have a space after it", "        && !text.ends_with(|c: char| !c.is_ascii_digit())\n", ""),
+]
+
 # For 3.10 and 3.11. There, the garbage collector can start with any new object, even if that is only an error that nobody
 # gets to see. And then it runs the code of others.
 OLD = [
@@ -392,15 +472,18 @@ def build(copy, target, python):
     return place
 
 
-def test(copy, target, python, is_engine):
+def test(copy, target, python, file):
     """Says what the tests make of this copy: None if they notice nothing."""
-    if is_engine:
+    if file.startswith(TYPES):
+        words = ["types", "pydantic", "attrs", "collector", "leaks", "nested", "package"]
+        return test_with(copy, target, python, False, words)
+    if file.startswith("crates/core"):
         # Some parts of the engine are only there for Python, and are mostly tested from there.
         return test_with(copy, target, python, True) or test_with(copy, target, python, False)
     return test_with(copy, target, python, False)
 
 
-def test_with(copy, target, python, in_rust):
+def test_with(copy, target, python, in_rust, words=("",)):
     if in_rust:
         env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
         if subprocess.run(["cargo", "test", "-p", "boltjson", "--no-run"], cwd=copy, env=env, capture_output=True).returncode:
@@ -410,8 +493,11 @@ def test_with(copy, target, python, in_rust):
         place = build(copy, target, python)
         if place is None:
             return "DOES NOT BUILD"
-        env = {**os.environ, "PYTHONPATH": str(place), "PYTHONUTF8": "1"}
-        where, command = ROOT, [python, "-m", "pytest", "tests", "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore"]
+        # Whoever has pydantic somewhere else can say where.
+        places = [str(place), *filter(None, [os.environ.get("PYTHONPATH")])]
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(places), "PYTHONUTF8": "1"}
+        tests = sorted(str(path.relative_to(ROOT)) for word in words for path in (ROOT / "tests").glob(f"test_*{word}*.py"))
+        where, command = ROOT, [python, "-m", "pytest", *tests, "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore"]
 
     def run(command):
         return subprocess.run(command, cwd=where, env=env, capture_output=True, text=True, errors="replace", timeout=400)
@@ -432,10 +518,10 @@ def test_with(copy, target, python, in_rust):
             continue
         what = failed[0].removeprefix("FAILED ").removeprefix("test ")
         name = what.split(" - ")[0]
-        if in_rust or len(command) > 20 or run([*command[:3], name, *command[4:]]).returncode:
+        if in_rust or command.count("--deselect") > 5 or run([*command[:3], name, *command[3 + len(tests):]]).returncode:
             return what[:70]
         # If there is no memory left, or if the computer is very busy, some tests fail for no other reason.
-        command.append(f"--deselect={name}")
+        command += ["--deselect", name]
 
 
 def work(number, left, unnoticed, version):
@@ -454,7 +540,7 @@ def work(number, left, unnoticed, version):
             shutil.copyfile(ROOT / other, copy / other)
         path = copy / file
         path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8", newline="\n")
-        how = test(copy, target, python, file.startswith("crates/core"))
+        how = test(copy, target, python, file)
         if how is None or how == "DOES NOT BUILD":
             unnoticed.append(wrong)
         say(f"{'NOT NOTICED' if how is None else 'noticed':11}  {file.split('/')[1]}/{path.name + ':':12} {wrong:55} {how or ''}")
@@ -468,7 +554,7 @@ def main():
     parser.add_argument("--python", default="")
     args = parser.parse_args()
     left, unnoticed, changed = queue.Queue(), [], 0
-    for file, wrong, old, new in FREE if args.python.endswith("t") else OLD if args.python in ("3.10", "3.11") else MISTAKES:
+    for file, wrong, old, new in FREE if args.python.endswith("t") else OLD if args.python in ("3.10", "3.11") else MISTAKES + TYPED:
         count = (ROOT / file).read_text(encoding="utf-8").count(old)
         if count != 1:
             print(f"{file} has changed, so this one has to change as well: {wrong} ({count})")

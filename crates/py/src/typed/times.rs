@@ -71,7 +71,8 @@ impl Digits<'_> {
         };
         let hours = self.number(2)?;
         let minutes = if self.takes(b":") || !self.0.is_empty() { self.number(2)? } else { 0 };
-        (hours < 24 && minutes < 60).then(|| Some(sign * (60 * hours + minutes) as i32 * 60))
+        // Python itself does not make a zone that is a day away, or more.
+        (minutes < 60).then(|| Some(sign * (60 * hours + minutes) as i32 * 60))
     }
 
     /// The value if there is nothing after it.

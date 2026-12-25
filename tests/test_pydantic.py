@@ -1,5 +1,6 @@
 """Models of pydantic. Without `repair=True`, a model is exactly what `model_validate_json` makes of the same text. With it,
 names and values are put right first, and pydantic still has the last word."""
+import collections
 import dataclasses
 import datetime
 import decimal
@@ -16,6 +17,7 @@ import uuid
 import pytest
 
 import boltjson
+from boltjson._typed.plan import Plan
 from test_collector import LARGE, is_locked, leave_it_as_it_was  # noqa: F401
 from test_leaks import nothing_stays
 from test_types_repair import Mood, scramble
@@ -27,6 +29,7 @@ from pydantic import (  # noqa: E402
     PlainSerializer, RootModel, SecretStr, Tag, TypeAdapter)
 from pydantic.alias_generators import to_camel  # noqa: E402
 from pydantic.dataclasses import dataclass as checked_dataclass  # noqa: E402
+import pydantic_core  # noqa: E402
 
 from test_pydantic_random import is_made_here  # noqa: E402
 
@@ -552,6 +555,173 @@ def test_these_are_made_here(kind):
     assert is_made_here(pydantic.create_model("New", x=(kind, Field(None, alias="y")), z=(int, 5)))
 
 
+# Kinds of members, also those with limits that are odd.
+class Rate(enum.Enum):
+    LOW = 1.0
+    HIGH = 2.5
+
+
+class Odd(enum.Enum):
+    YES = True
+    NOTHING = None
+    PAIR = (1, 2)
+    WORD = "a"
+
+
+class Step(enum.IntEnum):
+    ONE = 1
+    TWO = 2
+
+
+class Shade(enum.Enum):
+    RED = "a"
+
+    @classmethod
+    def _missing_(cls, value):
+        return cls.RED if value in ("A", 5) else None
+
+
+MEMBERS = [
+    bool, int, float, str, bytes, None, typing.Any, decimal.Decimal, uuid.UUID, datetime.date, datetime.datetime, datetime.time, datetime.timedelta, Mood, Rate, Odd, Step, Shade,
+    typing.Literal[True], typing.Literal[False, 1], typing.Literal[None, "a"], typing.Literal[1, "1", 2], typing.Literal["a", "b"], typing.Literal[Step.ONE, "a"], typing.Literal[2**64, -1],
+    pydantic.StrictBool, pydantic.StrictInt, pydantic.StrictFloat, pydantic.StrictStr, pydantic.UUID1, pydantic.UUID4, pydantic.UUID7, AwareDatetime, pydantic.NaiveDatetime, PastDate,
+    *(typing.Annotated[int, Field(**limits)] for limits in ({"ge": 1}, {"gt": 1}, {"le": 1}, {"lt": 1}, {"ge": 1, "gt": 2}, {"le": 5, "lt": 2}, {"gt": -2, "lt": 2}, {"multiple_of": 5}, {"ge": 2**63}, {"lt": 2**65}, {"gt": -2**63})),
+    *(typing.Annotated[float, Field(**limits)] for limits in ({"ge": 1}, {"gt": 1}, {"le": 1}, {"lt": 1}, {"ge": 1, "gt": 2}, {"le": 5, "lt": 2.5}, {"gt": -1, "lt": 2.5}, {"multiple_of": 0.5}, {"allow_inf_nan": False}, {"strict": True})),
+    *(typing.Annotated[str, Field(**limits)] for limits in ({"min_length": 1}, {"max_length": 1}, {"min_length": 1, "max_length": 2}, {"pattern": "a"}, {"strict": True})),
+    typing.Annotated[str, pydantic.StringConstraints(strip_whitespace=True, to_upper=True)], typing.Annotated[bool, pydantic.Strict()], typing.Annotated[datetime.date, pydantic.Strict()],
+    *(typing.Annotated[kind, Field(**limits)] for limits in ({"min_length": 1}, {"max_length": 1}, {"min_length": 1, "max_length": 2}) for kind in (list[int], set[int], frozenset[int], dict[str, typing.Any], tuple[int, ...])),
+    list, dict, set, tuple, list[int], list[typing.Any], set[str], frozenset[int], tuple[int, str], tuple[()], tuple[int, ...], dict[str, int], dict[int, int], dict[typing.Literal["a"], int], dict[Mood, int], typing.Sequence[int],
+    typing.Iterable[int], typing.Mapping[str, int], collections.deque[int], collections.OrderedDict[str, int], collections.defaultdict[str, int], list[int] | set[int], dict[str, int] | dict[str, str],
+    bool | int, int | bool, int | float, float | int, float | bool, str | int, str | float | bool, Mood | str, str | Mood, Mood | int, Step | int, int | Step, Step | bool, typing.Literal[1] | bool, bool | typing.Literal[1], typing.Literal["a"] | Mood,
+    typing.Literal[5] | float, float | typing.Literal[5], datetime.date | str, str | datetime.date, datetime.datetime | datetime.date, datetime.date | datetime.datetime, uuid.UUID | str, int | list[int], typing.Any | int, int | typing.Any,
+    typing.Annotated[int, Field(gt=1)] | str, typing.Annotated[int, Field(gt=1)] | float, typing.Annotated[int, AfterValidator(abs)], typing.Annotated[int | str, AfterValidator(str)], typing.Annotated[list[int], AfterValidator(sum)],
+    typing.Annotated[int, PlainSerializer(str)], typing.Annotated[int | None, BeforeValidator(lambda value: value or None)],
+]
+VALUES = [
+    "null", "true", "false", "0", "1", "-1", "2", "5", "10", "1.0", "2.5", "5.0", "-0.0", "1e2", "0.1", "9223372036854775807", "9223372036854775808", "-9223372036854775809", "18446744073709551616", "1" + "0" * 40,
+    '""', '"a"', '"A"', '"b"', '"ab"', '"abc"', '" a "', '"good"', '"1"', '"5"', '"-1"', '"2.5"', '"5.0"', '"1e2"', '"true"', '"yes"', '"nan"', '"inf"', '"null"', r'"\u0061"', '"é"', '"PT5S"', '"10:30"', '"10:30:00"',
+    '"2026-12-24"', '"2020-01-01"', '"2026-12-24T10:00:00"', '"2026-12-24T10:00:00Z"', '"2026-12-24T10:00:00+01:00"', '"2026-12-24T00:00:00"', '"1735000000"', "1735000000",
+    '"12345678-1234-1234-8234-123456789012"', '"12345678-1234-4234-8234-123456789012"', '"12345678-1234-7234-8234-123456789012"', '"12345678-1234-4234-0234-123456789012"',
+    "[]", "[1]", "[1, 1]", "[1, 2]", "[1, 2, 3]", '["a"]', '["1", 2.0]', '[1, "a"]', '[1, "a", "b"]', "[null]", "[[]]", "[1, [2]]", "{}", '{"a": 1}', '{"a": "1"}', '{"a": "x"}', '{"1": 1}', '{"good": 1}', '{"a": 1, "b": 2, "c": 3}', '{"a": null}',
+]
+
+
+@pytest.mark.parametrize("kind", MEMBERS, ids=str)
+def test_each_kind_of_value_for_each_kind_of_member(kind):
+    alone, maybe = pydantic.create_model("Alone", x=(kind, ...)), pydantic.create_model("Maybe", x=(typing.Optional[kind], 5))
+    many, pair = pydantic.create_model("Many", x=(list[kind], ...)), pydantic.create_model("Pair", x=(tuple[kind, kind], ...), y=(dict[str, kind], ...))
+    for text in VALUES:
+        for model, document in [(alone, f'{{"x": {text}}}'), (maybe, f'{{"x": {text}}}'), (many, f'{{"x": [{text}, {text}]}}'), (pair, f'{{"x": [{text}, {text}], "y": {{"a": {text}}}}}')]:
+            right, result = outcome(model.model_validate_json, document), outcome(boltjson.loads, document, type=model)
+            if isinstance(right, ValueError):
+                assert isinstance(result, boltjson.ValidationError), (document, result)
+            elif "Iterable" in str(kind):
+                assert not isinstance(result, ValueError)  # This is only read when somebody needs it.
+            else:
+                repaired = outcome(boltjson.loads, document, type=model, repair=True)
+                assert repr(result) == repr(repaired) == repr(right), (document, result, repaired, right)
+                # NaN is never the same as itself.
+                assert "nan" in text or difference(result, right) is difference(repaired, right) is None, document
+
+
+def is_read_here(plan, number, value):
+    """Does boltjson read this value itself? Or does pydantic get its text?"""
+    node = plan.nodes[number]
+    if isinstance(value, dict):
+        how, *rest = node.object
+        if how == "same":
+            return is_read_here(plan, rest[0], value)
+        if how == "tagged":
+            return is_read_here(plan, dict(rest[1])[json.dumps(value[rest[0]])], value)
+        places = dict(rest[1]) if how == "model" else {name: rest[0] for name in value} if how == "dict" else {}
+        return value.keys() <= places.keys() and all(is_read_here(plan, places[name], one) for name, one in value.items())
+    if isinstance(value, list):
+        how, items, *_ = node.list
+        return how != "raw" and all(map(is_read_here, itertools.repeat(plan), items if how == "row" else itertools.repeat(items), value))
+    way = getattr(node, {bool: "boolean", int: "whole", float: "float", str: "string"}.get(type(value), "null"))
+    while way[0] in ("first", "then"):
+        way = way[1][0] if way[0] == "first" else way[1]
+    return way[0] != "json"
+
+
+class Simple(BaseModel):
+    size: int
+    kind: typing.Literal["simple"] = "simple"
+
+
+class Around1(BaseModel):
+    """Has a member of a type that is inside of itself."""
+    simple: Simple | None = None
+    more: "list[Around1]" = []
+
+
+ID = "12345678-1234-4234-8234-123456789012"
+READ_HERE = [
+    (None, None), (typing.Any, {"a": [1, None]}), (bool, True), (int, 5), (int, -5), (float, 5.5), (float, 5), (str, "a"), (datetime.datetime, "2026-12-24T10:00:00Z"), (datetime.date, "2026-12-24"), (uuid.UUID, ID),
+    *((typing.Annotated[int, Field(**limits)], 5) for limits in ({"ge": 5}, {"gt": 4}, {"le": 5}, {"lt": 6}, {"ge": 1, "lt": 9}, {"ge": 5, "gt": 4, "le": 5, "lt": 6}, {"gt": 2 - 2**63, "lt": 2**63 - 2}, {"description": "how many"})),
+    *((typing.Annotated[float, Field(**limits)], value) for limits in ({"ge": 5}, {"gt": 4.5}, {"le": 5.5}, {"lt": 6}, {"ge": 1, "lt": 9}, {"allow_inf_nan": True}) for value in (5, 5.5)), (pydantic.StrictFloat, 5.5),
+    *((typing.Annotated[str, Field(**limits)], "abc") for limits in ({"min_length": 3}, {"max_length": 3}, {"min_length": 1, "max_length": 3})), (pydantic.StrictStr, "a"), (pydantic.StrictInt, 5), (pydantic.StrictBool, False),
+    (typing.Literal["a", 1], "a"), (typing.Literal["a", 1], 1), (Mood, "good"), (Step, 2), (Shade, "a"), (int | None, None), (int | None, 5), (str | None, "a"), (Simple | None, None), (Simple | None, {"size": 5}),
+    (int | str, 5), (int | str, "a"), (str | int, 5), (float | str, 5.5), (int | float, 5), (int | float, 5.5), (bool | int, True), (bool | int, 5), (bool | str, "a"), (typing.Literal["a"] | int, 5), (typing.Literal["a"] | int, "a"), (int | list[int], [5]), (int | list[int], 5),
+    (int | Simple, {"size": 5}), (typing.Annotated[int, Field(gt=1)] | str, 5), (Mood | None, "good"), (datetime.date | None, "2026-12-24"),
+    (list, [1]), (list[int], [5, 6]), (typing.Annotated[list[int], Field(max_length=3)], [5]), (typing.Annotated[list[int], Field(min_length=1)], [5]), (set[int], [5]), (set, [5]), (frozenset[str], ["a"]), (tuple[int, str], [1, "a"]), (tuple[int, ...], [1, 2]), (tuple[()], []),
+    (dict, {"a": 1}), (dict[str, float], {"a": 1.5}), (typing.Annotated[dict[str, int], Field(min_length=1)], {"a": 1}), (dict[str, list[Simple]], {"a": [{"size": 5}]}),
+    (Simple, {"size": 5, "kind": "simple"}), (list[Simple], [{"size": 5}]), (list[Simple | None], [{"size": 5}, None]), (Page[Simple], {"content": {"size": 5}}), (Page[int], {"content": 5}), (Around1, {"simple": {"size": 5}, "more": [{"more": []}]}),
+    (Cat | Dog, CAT), (Cat | Dog, DOG), (typing.Annotated[Cat | Dog, Field(discriminator="kind")], DOG), (list[Cat | Dog], [CAT, DOG]), (Names, ["a"]), (list[Names], [["a"]]), (Names | None, ["a"]), (RootModel[int], 5), (RootModel[dict[str, int]], {"a": 5}),
+    (typing.Annotated[int, AfterValidator(abs)], 5), (typing.Annotated[list[int], AfterValidator(sum)], [5]), (typing.Annotated[dict[str, int], AfterValidator(len)], {"a": 5}), (typing.Annotated[str, AfterValidator(str.upper)], "a"), (typing.Annotated[int, PlainSerializer(str)], 5),
+]
+
+
+@pytest.mark.parametrize("kind, value", READ_HERE, ids=str)
+def test_usual_values_are_read_here(kind, value):
+    """Pydantic would do that as well, but a lot slower. Nobody else would tell if this did not work any more."""
+    for model in pydantic.create_model("New", x=(kind, ...)), pydantic.create_model("New", x=(kind, Field(None, alias="x")), y=(int, 5)):
+        plan = Plan("strict", False)
+        assert is_read_here(plan, plan.add(model), {"x": value})
+        document = json.dumps({"x": value})
+        right = model.model_validate_json(document)
+        assert difference(boltjson.loads(document, type=model), right) is None
+    # And this is what it looks like if it does not work.
+    plan = Plan("strict", False)
+    assert not is_read_here(plan, plan.add(pydantic.create_model("New", x=(decimal.Decimal, ...))), {"x": 5})
+
+
+SETTINGS = [
+    {}, {"validate_default": True}, {"use_enum_values": True}, {"str_strip_whitespace": True}, {"str_to_upper": True}, {"str_to_lower": True}, {"str_max_length": 2}, {"str_min_length": 1}, {"strict": True}, {"allow_inf_nan": False},
+    {"coerce_numbers_to_str": True}, {"extra": "forbid"}, {"extra": "allow"}, {"frozen": True}, {"validate_assignment": True}, {"revalidate_instances": "always"}, {"hide_input_in_errors": True}, {"defer_build": True}, {"val_json_bytes": "base64"},
+    {"regex_engine": "python-re"}, {"str_strip_whitespace": False, "strict": False}, {"title": "Other"}, {"use_attribute_docstrings": True}, {"from_attributes": True}, {"loc_by_alias": False},
+]
+
+
+@pytest.mark.parametrize("settings", SETTINGS, ids=str)
+def test_settings(settings):
+    class New(BaseModel):
+        model_config = ConfigDict(**settings)
+        number: int = "5"  # Pydantic only looks at these if it is told to.
+        word: str = " a "
+        mood: Mood = "good"
+        words: list[str] = [1, " b "]
+        # Both of them get this value.
+        one: int = Field(0, alias="same")
+        other: typing.Any = Field(None, alias="same")
+        checked: int = Field("7", validate_default=True)
+
+    class Around(BaseModel):
+        inside: New
+        more: list[New] = []
+
+    for value in ['"number": 6', '"number": "6"', '"word": " B "', '"word": ""', '"word": 5', '"mood": "good"', '"words": [" C ", ""]', '"same": 5', '"same": "5"', '"checked": 1', '"unknown": 5', '"one": 5', ""]:
+        for more in ("", '"words": []', '"word": "abc"'):
+            inside = f"{{{', '.join(filter(None, [value, more]))}}}"
+            for kind, text in (New, inside), (Around, f'{{"inside": {inside}, "more": [{{}}, {inside}]}}'), (list[New], f"[{inside}, {{}}]"):
+                right, result = outcome(TypeAdapter(kind).validate_json, text), outcome(boltjson.loads, text, type=kind)
+                if isinstance(right, ValueError):
+                    assert isinstance(result, boltjson.ValidationError), (text, result)
+                else:
+                    assert difference(result, right) is None and repr(result) == repr(right), (text, result, right)
+                    assert difference(outcome(boltjson.loads, text, type=kind, repair=True), right) is None, text
+
+
 class Open(BaseModel):
     """This function gets any kind of value, and it makes the right one of it."""
     a: int
@@ -821,6 +991,56 @@ def test_a_root_model_sees_the_members_around_it(part):
                     assert isinstance(result, boltjson.ValidationError)
 
 
+def test_names_in_another_style_where_pydantic_reads():
+    """Pydantic would not say anything about them, so somebody has to notice that they are there."""
+    class First(BaseModel):
+        a: int = 0
+
+    class Second(BaseModel):
+        big_name: int = 0
+
+    class Pair(RootModel[tuple[First, Second]]):
+        pass
+
+    class Both(BaseModel):
+        # These are the same in another style, but it is the same member.
+        big_name: int = Field(0, validation_alias=AliasChoices("bigName", "big_name"))
+        other: int = 0
+
+    for text, kind, value in [
+        ('[{"a": 1}, {"BigName": 2}]', Pair, Pair((First(a=1), Second(big_name=2)))),
+        ('[{"A": 1}, {"big_name": 2}]', Pair, Pair((First(a=1), Second(big_name=2)))),
+        ('[{"BigName": 1}, {"big_name": 2}]', Pair, Pair((First(), Second(big_name=2)))),
+        ('{"BigName": 2}', Both, Both(bigName=2)), ('[{"BigName": 2}, {"big_name": 3}]', list[Both], [Both(bigName=2), Both(bigName=3)]),
+        ('{"BigName": 2, "other": 5}', Both, Both(bigName=2, other=5)),
+    ]:
+        assert boltjson.loads(text, type=kind, repair=True) == value
+
+
+def test_no_object_is_used_twice():
+    """What always is the same is only made once, but not if it could be changed later."""
+    class Words(BaseModel):
+        words: typing.Annotated[list[str], BeforeValidator(str.split)]
+        number: int
+
+    text = ", ".join(json.dumps({"words": "a b", "number": i}) for i in range(100))
+    models = boltjson.loads(f"[{text}]", type=list[Words])
+    assert models == [Words(words="a b", number=i) for i in range(100)] and len({id(model.words) for model in models}) == 100
+
+
+def test_wrapped_again_and_again():
+    """What is known from the documents before must not make a model without anything in it."""
+    class Easy(pydantic.BaseModel):
+        a: int = 1
+        b: str = "b"
+    for text, kind, value in [
+        ('{"result": {"a": 5}}', Easy, Easy(a=5)),
+        ('[{"result": {"a": 5}}, {"a": 7}]', list[Easy], [Easy(a=5), Easy(a=7)]),
+    ]:
+        for _ in range(40):
+            assert boltjson.loads(text, type=kind, repair=True) == value
+
+
 def test_the_members_that_a_model_keeps():
     class Open(BaseModel, extra="allow"):
         a: int = 0
@@ -926,6 +1146,251 @@ def test_the_order_of_a_union():
                 assert difference(result, right) is None and repr(result) == repr(right), (kind, repair)
 
 
+def test_repair_and_the_functions_of_a_model():
+    """Those that come first get a value as it is. The others get it when it has been put right."""
+    seen = {}
+
+    def early(name):
+        return BeforeValidator(lambda value: seen.setdefault(name, value) and [])
+
+    class New(BaseModel):
+        after: typing.Annotated[list[int], AfterValidator(sum)]
+        printed: typing.Annotated[list[int], PlainSerializer(str)]
+        wrapped: typing.Annotated[list[int], pydantic.WrapSerializer(lambda value, handler: str(value))]
+        any_kind: pydantic.SerializeAsAny[list[int]]
+        late: list[int]
+        before: typing.Annotated[list[int], early("before")]
+        inside: list[typing.Annotated[list[int], early("inside")]]
+        plain: list[int]
+        first: list[int]
+
+        @pydantic.field_validator("late")
+        def check_late(cls, value):
+            return [*value, "checked"]
+
+        @pydantic.field_validator("plain", mode="plain")
+        def check_plain(cls, value):
+            return seen.setdefault("plain", value) and []
+
+        @pydantic.field_validator("first", mode="wrap")
+        def check_first(cls, value, handler):
+            return seen.setdefault("first", value) and []
+
+    names = list(New.model_fields)
+    text = json.dumps({name.replace("_", " ").title(): ["5"] if name == "inside" else "5" for name in names})
+    result = boltjson.loads(text, type=New, repair=True)
+    assert (result.after, result.printed, result.wrapped, result.any_kind, result.late) == (5, [5], [5], [5], [5, "checked"])
+    assert (result.before, result.inside, result.plain, result.first) == ([], [[]], [], [])
+    assert seen == dict.fromkeys(["before", "inside", "plain", "first"], "5")
+
+    class Every(BaseModel):
+        value: list[int]
+        other: int = 0
+
+        @pydantic.field_validator("*", mode="before")
+        def check(cls, value):
+            return value.split(",") if isinstance(value, str) else value
+
+    assert boltjson.loads('{"Value": "5,6", "Other": 5}', type=Every, repair=True) == Every(value=[5, 6], other=5)
+
+
+class Exact(BaseModel):
+    word: SecretStr
+    size: int = 0
+
+
+@dataclasses.dataclass
+class Address:
+    zip_code: str
+    city: str | None
+    street: str = "?"
+
+
+class AddressDict(newer.TypedDict):
+    zip_code: str
+    city: str | None
+
+
+class AddressTuple(typing.NamedTuple):
+    zip_code: str
+    city: str | None
+    street: str = "?"
+
+
+class Places(BaseModel):
+    one: Address
+    two: AddressDict
+    three: AddressTuple
+
+
+@dataclasses.dataclass
+class Whole:
+    a: int
+    b: int = 0
+
+
+@dataclasses.dataclass
+class Half:
+    a: int
+    c: int
+
+
+@dataclasses.dataclass(init=False)
+class OwnInit:
+    a: list[int]
+
+    def __init__(self, a: int):
+        raise KeyError("pydantic does not call this")
+
+
+@dataclasses.dataclass
+class OwnSchema:
+    a_b: int
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source, handler):
+        return pydantic_core.core_schema.no_info_plain_validator_function(lambda value: cls(value["aB"]))
+
+
+class Parts2(BaseModel):
+    many: collections.deque[int] = collections.deque()
+    either: Whole | Half | None = None
+    own: OwnInit | None = None
+    schema_of_its_own: OwnSchema | None = None
+    never_null: int = 5
+    maybe: int | None = 5
+
+
+class Alike(BaseModel):
+    a_b: int = 0
+    aB: int = 0
+    c: int = 0
+
+
+class NeedsCity(BaseModel):
+    size: int
+    city: str | None
+
+
+class NeedsOther(BaseModel):
+    count: int
+
+
+class NeedsAnything(BaseModel):
+    anything: typing.Any
+    size: int = 0
+
+
+@dataclasses.dataclass
+class PlainWithLimit:
+    limited: typing.Annotated[int, Field(gt=1)] | None
+    size: int = 0
+
+
+@checked_dataclass(config=ConfigDict(populate_by_name=True))
+class ByName:
+    user_id: int = Field(alias="x")
+
+
+class ByAlias(BaseModel):
+    model_config = ConfigDict(validate_by_alias=False, validate_by_name=True)
+    user_id: int = Field(0, alias="number")
+    size: int = 0
+
+
+CITY = '"ZipCode": 80331'
+REPAIRED = [
+    # What looks like a date is only one where a date should be.
+    ('{"Word": "May 17, 1994", "Size": "1"}', Exact, Exact(word="May 17, 1994", size=1)),
+    # What can be null can also be missing.
+    (f'{{"One": {{{CITY}}}, "Two": {{{CITY}}}, "Three": {{{CITY}}}}}', Places, Places(one=Address("80331", None), two={"zip_code": "80331", "city": None}, three=("80331", None))),
+    ('{"One": {"zipCode": "1", "city": "a", "Street": "b"}, "Two": {"zip_code": "1", "City": "a"}, "Three": ["1", "a"]}', Places, Places(one=Address("1", "a", "b"), two={"zip_code": "1", "city": "a"}, three=("1", "a"))),
+    ('{"Size": "1"}', NeedsCity, NeedsCity(size=1, city=None)), ('{"Size": "1"}', NeedsOther | NeedsCity, NeedsCity(size=1, city=None)), ('{"Count": "1"}', NeedsOther | NeedsCity, NeedsOther(count=1)), ('{"Size": 1}', NeedsAnything, ValueError),
+    ('{"Size": "5"}', PlainWithLimit, PlainWithLimit(None, 5)), ('{"Limited": null, "size": 5}', PlainWithLimit, PlainWithLimit(None, 5)), ('{"Limited": "2", "size": 5}', PlainWithLimit, PlainWithLimit(2, 5)), ('{"Limited": 1, "size": 5}', PlainWithLimit, ValueError),
+    # Null is a value if a member can have it, and otherwise it is as if nothing was there.
+    ('{"Maybe": null, "NeverNull": null}', Parts2, Parts2(maybe=None, never_null=5)), ('{"Maybe": null, "never_null": 6}', Parts2, Parts2(maybe=None, never_null=6)),
+    # What is inside of a model
+    ('{"Many": [1, "2", 2.0]}', Parts2, Parts2(many=[1, 2, 2])), ('{"Either": {"A": "1"}}', Parts2, Parts2(either=Whole(1))), ('{"Either": {"A": "1", "C": 2}}', Parts2, Parts2(either=Half(1, 2))), ('{"Own": {"A": "5"}}', Parts2, Parts2(own={"a": [5]})),
+    ('{"SchemaOfItsOwn": {"aB": 5}}', Parts2, Parts2(schema_of_its_own={"aB": 5})),
+    # Names
+    ('{"A-B": 5, "C": "6"}', Alike, Alike(c=6)), ('{"a_b": "1", "aB": "2", "C": "6"}', Alike, Alike(a_b=1, aB=2, c=6)), ('{"UserId": "5"}', ByName, ByName(x=5)), ('{"X": "5"}', ByName, ByName(x=5)),
+    ('{"UserId": "5"}', ByAlias, ByAlias(user_id=5)), ('{"Number": 5, "Size": 1}', ByAlias, ByAlias(size=1)),
+    # Only pydantic knows which kind of dict is meant.
+    ('{"item_name": "x", "price": 1}', Item | dict[str, int] | dict[str, str], Item(item_name="x", price=1)), ('{"a": 1}', Item | dict[str, int] | dict[str, str], {"a": 1}), ('{"a": "b"}', Item | dict[str, int] | dict[str, str], {"a": "b"}),
+]
+
+
+@pytest.mark.parametrize("text, kind, value", REPAIRED)
+def test_repair_inside_of_models(text, kind, value):
+    for _ in range(2):
+        if value is ValueError:
+            with pytest.raises(boltjson.ValidationError):
+                boltjson.loads(text, type=kind, repair=True)
+        else:
+            result = boltjson.loads(text, type=kind, repair=True)
+            assert difference(result, value) is None and repr(result) == repr(value)
+
+
+def test_what_is_only_for_people_changes_nothing():
+    """These are still types of Python, which are taken at their word."""
+    for about in ("how many", Field(description="how many"), Field(title="Number", examples=[5])):
+        assert boltjson.loads("5", type=typing.Annotated[int, about]) == 5
+        with pytest.raises(boltjson.ValidationError, match='the document should be an int, but this is "5"'):
+            boltjson.loads('"5"', type=typing.Annotated[int, about])
+
+
+def test_a_member_in_another_style_is_missing():
+    with pytest.raises(boltjson.ValidationError) as caught:
+        boltjson.loads('{"Price": 1, "itemCount": 5}', type=Usual)
+    assert (caught.value.path, caught.value.msg) == (("price",), "price is missing")
+    with pytest.raises(boltjson.ValidationError) as caught:
+        boltjson.loads('{"a_b": 1, "aB": "x"}', type=Alike)
+    assert caught.value.path == ("aB",)
+
+
+def test_a_model_with_its_own_reader_inside_of_another_one():
+    """Pydantic only calls that for a whole document."""
+    class Reader(BaseModel):
+        a: int
+
+        @classmethod
+        def model_validate_json(cls, text, **options):
+            return cls(a=len(text))
+
+    class Holder(BaseModel):
+        one: Reader
+        more: list[Reader] = []
+        maybe: Reader | None = None
+
+    text = '{"one": {"a": 1}, "more": [{"a": 2}, {"a": "3"}], "maybe": {"a": 4}}'
+    for repair in (False, True):
+        assert boltjson.loads(text, type=Holder, repair=repair) == Holder(one={"a": 1}, more=[{"a": 2}, {"a": 3}], maybe={"a": 4})
+        assert boltjson.loads('{"a": 1}', type=Reader, repair=repair) == Reader(a=8)
+
+
+def test_nothing_is_left_of_a_model_that_did_not_work():
+    """If boltjson sees in the middle of a model that only pydantic can make it, then it starts again."""
+    class Inner(BaseModel):
+        a: int
+
+    class Other(BaseModel):
+        b: str
+        c: list[int] = []
+        d: dict[str, float] = {}
+
+    class Odd(BaseModel):
+        inner: Inner
+        by_number: dict[int, Plain] = {}
+        last: int = Field(0, validation_alias=AliasPath("x", 0))
+
+    kind = tuple[Odd, Other, Inner, dict[int, Plain]]
+    text = '[{"inner": {"a": 1}, "by_number": {"5": {"x_size": 2}}, "x": [7]}, {"b": "b", "c": [1], "d": {"a": 1}}, {"a": 2}, {"6": {"x_size": 3}}]'
+    right = (Odd(inner={"a": 1}, by_number={5: Plain(2)}, x=[7]), Other(b="b", c=[1], d={"a": 1}), Inner(a=2), {6: Plain(3)})
+    assert not is_made_here(Odd) and difference(boltjson.loads(text, type=kind), right) is None
+    for other in (text, text.replace("x_size", "X Size").replace("inner", "Inner").replace("by_number", "ByNumber")):
+        assert difference(boltjson.loads(other, type=kind, repair=True), right) is None
+
+
 def with_info():
     class New(BaseModel):
         a: int
@@ -983,8 +1448,15 @@ def test_a_model_can_become_another_one():
     """That is what `model_rebuild` does. Others where it is inside stay as they are until this is done for them as well."""
     def compare():
         for number in ("5", '"a"', "null"):
-            for kind, text in ((Inner, f'{{"value": {number}}}'), (Outer, f'{{"inner": {{"value": {number}}}, "more": [{{"value": {number}}}]}}'), (Lazy, f'{{"inner": {{"value": {number}}}}}')):
+            inner = f'{{"value": {number}}}'
+            for kind, text in ((Inner, inner), (Outer, f'{{"inner": {inner}, "more": [{inner}]}}'), (Lazy, f'{{"inner": {inner}}}'), (Tree, f'{{"leaf": {inner}, "more": [{{"leaf": {inner}}}]}}')):
                 right = outcome(kind.model_validate_json, text)
+                # One that was there before, and one that nobody has seen yet.
+                for same in kind, typing.NewType("Same", kind):
+                    fresh, both = outcome(boltjson.loads, text, type=same), outcome(boltjson.loads, f"[{text}, {inner}]", type=tuple[same, Inner])
+                    assert isinstance(fresh, ValueError) if isinstance(right, ValueError) else difference(fresh, right) is None, (kind, text, fresh, right)
+                    pair = outcome(TypeAdapter(tuple[kind, Inner]).validate_json, f"[{text}, {inner}]")
+                    assert isinstance(both, ValueError) if isinstance(pair, ValueError) else difference(both, pair) is None, (kind, text, both, pair)
                 for repair in (False, True) if not isinstance(right, ValueError) else (False,):
                     result = outcome(boltjson.loads, text, type=kind, repair=repair)
                     assert isinstance(result, ValueError) if isinstance(right, ValueError) else difference(result, right) is None, (kind, text, result, right)
@@ -1001,6 +1473,14 @@ def test_a_model_can_become_another_one():
     class Lazy(BaseModel):
         model_config = ConfigDict(defer_build=True)
         inner: Inner
+
+    class Leaf(BaseModel):
+        inner: Inner
+
+    class Tree(BaseModel):
+        leaf: Inner
+        more: "list[Tree]" = []
+        others: Leaf | None = None
 
     compare()
     for kind in (str, int | None, str | None, int):

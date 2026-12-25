@@ -24,10 +24,6 @@ def filled(hint, values):
     if isinstance(hint, type) and hasattr(hint, "__pydantic_generic_metadata__"):
         # A model with variables is a class of its own.
         origin, args = hint, hint.__pydantic_generic_metadata__["parameters"]
-    if not args or name_of(origin) == "Literal":
-        return hint
-    if origin is typing.Annotated:
-        return origin[(filled(args[0], values), *args[1:])]
     new = tuple(filled(arg, values) for arg in args)
     if all(a is b for a, b in zip(args, new)):
         return hint
@@ -93,13 +89,13 @@ def only_fills(kind, names):
     code = kind.__init__.__code__
     if code.co_names != ("__setattr__",) or "__dataclass_builtins_object__" not in code.co_freevars:
         return False
-    if {const for const in code.co_consts if const is not None} != set(names) or not kind.__dictoffset__:
-        return False
-    return not any(setters(kind, names))
+    # A member that is no parameter is there as well, if something has to be made for it.
+    return {const for const in code.co_consts if const is not None} == set(names) and not any(setters(kind, names))
 
 
 def setters(kind, names):
-    """Something like a property, that decides itself what happens to the value of a member."""
+    """Something like a property, that decides itself what happens to the value of a member. The slots of a class are also like
+    that."""
     for base in kind.__mro__:
         for name in names:
             kind_of_value = type(vars(base).get(name))

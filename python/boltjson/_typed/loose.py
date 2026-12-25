@@ -29,7 +29,7 @@ class Inside(Plan):
 
     def __init__(self, plan):
         super().__init__(plan.mode, True)
-        self.nodes, self.kinds, self.is_quiet, self.inside, self.depth = plan.nodes, plan.kinds, False, self, 1
+        self.nodes, self.kinds, self.inside, self.depth = plan.nodes, plan.kinds, self, 1
 
     def add(self, kind):
         number = len(self.nodes)
@@ -78,18 +78,18 @@ class Inside(Plan):
     def object(self, kind, function, members):
         fields = getattr(kind, "__dataclass_fields__", {})
         needed = [name for name in members if name in fields and not has_default(fields[name])]
-        return ("open", self.members(kind, members), None, [([name], True) for name in needed], False)
+        return ("open", self.members(kind, members), None, [[name] for name in needed], False)
 
     def named_tuple(self, kind, args):
         node = super().named_tuple(kind, args)
         _, _, members, names, _, defaults, *_ = node.object
         node.list = (*node.list[:-1], None)
-        node.object = ("open", members, None, [([name], True) for name in names if name not in defaults], False)
+        node.object = ("open", members, None, [[name] for name in names if name not in defaults], False)
         return node
 
     def typed_dict(self, kind, args):
         _, members, needed = super().typed_dict(kind, args)
-        return ("open", members, None, [([name], True) for name in needed], False)
+        return ("open", members, None, [[name] for name in needed], False)
 
 
 class Missing:
@@ -261,18 +261,18 @@ class Loose:
         """A node only for the objects of one class. Also returns the members that it cannot be made without."""
         how, *rest = self.old[number].object
         if how == "raw":
-            return self.add(self.old[number].says, ("raw", chained(rest[0], pack), [], None)) if pack else number, []
+            return self.add(self.old[number].says, ("raw", chained(rest[0], pack), [], None)), []
         if how == "open":
             members, read, groups, _ = rest
             ways = {name: self.old[at].null for name, at in members if at}
-            nulls = [names for names, is_plain in groups if is_plain and all(ways.get(name) == KEEP for name in names)]
-            needed = {name for names, _ in groups for name in names}
+            nulls = [names for names in groups if all(ways.get(name) == KEEP for name in names)]
+            needed = {name for names in groups for name in names}
             left_out = [name for name, _ in members if name not in needed and name in ways and not ways[name]]
             end = read_json_of(read) if read else None
             end = chained(end or itself, pack) if pack else end
             says = self.old[number].says
             new = self.add(says, ("open", members, open_to(members, left_out, nulls, end), left_out))
-            return new, [names[0] for names, _ in groups if len(names) == 1 and names not in nulls]
+            return new, [names[0] for names in groups if len(names) == 1 and names not in nulls]
         if how == "class":
             make, members, names, count, defaults, made, init, fills, _ = rest
         else:

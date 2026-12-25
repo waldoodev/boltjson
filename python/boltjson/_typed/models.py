@@ -102,7 +102,7 @@ def complete(kind):
 
 def fields_of(kind):
     """The members of a model of pydantic with their types. Then for each one that has to be there: the names that it can
-    have, and if it can be missing when it can be null. The last thing is if the model also keeps all other members.
+    have. The last thing is if the model also keeps all other members.
 
     Returns None if only the model itself knows what it does with them."""
     # For models, `Page[int]` is a class of its own, but not for dataclasses.
@@ -134,7 +134,7 @@ def fields_of(kind):
         for one in names:
             members.setdefault(one, typing.Any if is_own else hint)
         if field.is_required() and not hasattr(alias, "path"):
-            groups.append((names, not is_own))
+            groups.append(names)
     return members, groups, config.get("extra") == "allow"
 
 
@@ -372,8 +372,6 @@ class Core:
             return node
         fields = self.about(about["schema"])
         others = fields.get("extra_behavior") or self.config.get("extra_fields_behavior") or "ignore"
-        if about["schema"]["type"] != "model-fields":
-            raise Unusual
         # With `repair=True`, it has to be known which names there are in the parts that pydantic reads.
         kinds = fields_of(self.kind)[0] if self.plan.mode == "careful" else {}
         members, places, defaults, made = [], [], {}, []
@@ -546,8 +544,8 @@ class Core:
             return self.scalar(schema, None, string=("uuid", sys.modules["uuid"].UUID, parts_of_uuid()))
         if what in ("literal", "enum"):
             pairs = [(one, one) for one in about["expected"]] if what == "literal" else [(one.value, one) for one in about["members"]]
-            if any(type(value) not in (str, int) for value, _ in pairs):
-                raise Unknown("the same value can be written in several ways")
+            if any(type(value) is not str and (type(value) is not int or abs(value) >= 2 ** 63) for value, _ in pairs):
+                raise Unknown("the same value can be written in several ways, or pydantic does not find it")
             tables = {"string": {}, "whole": {}}
             for value, result in pairs:
                 tables["string" if type(value) is str else "whole"].setdefault(value, result)

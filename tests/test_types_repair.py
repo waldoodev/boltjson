@@ -75,6 +75,22 @@ class Whole(int):
     """Somebody's own kind of number."""
 
 
+class Share(float):
+    """The same for floats."""
+
+
+@dataclasses.dataclass
+class Ring:
+    radius: float
+    width: float
+
+
+@dataclasses.dataclass
+class Whatever:
+    anything: typing.Any
+    size: int = 0
+
+
 ID = "12345678-1234-5678-1234-567812345678"
 WORKS = [
     # Numbers in quotes, and the other way round
@@ -82,6 +98,7 @@ WORKS = [
     ('"3.14"', float, 3.14), ('" 1e3"', float, 1000.0), ('".5"', float, 0.5), ("5", str, "5"), ("1.10", str, "1.10"), ("1e400", str, "1e400"),
     ("123456789012345678901234567890", str, "123456789012345678901234567890"), ("true", str, "true"), ('["a"]', str, "a"), ('" 1.10 "', decimal.Decimal, decimal.Decimal("1.10")),
     ('"1e400"', decimal.Decimal, decimal.Decimal("1e400")), ('"9007199254740992.0"', int, 2**53), ("-9007199254740992.0", int, -2**53), ('"5.0"', Whole, Whole(5)), ("5e0", Whole, Whole(5)),
+    ('"1.5"', Share, Share(1.5)), ('" 2"', Share, Share(2)),
     # Yes and no
     ("1", bool, True), ("0", bool, False), ("1.0", bool, True), ('"Yes"', bool, True), ('" no "', bool, False), ('"TRUE"', bool, True), ('"off"', bool, False), ('"1"', bool, True),
     ('"y"', bool, True), ('"T"', bool, True), ('"on"', bool, True), ('"n"', bool, False), ('"F"', bool, False), ('"0"', bool, False),
@@ -110,14 +127,15 @@ WORKS = [
     # One value where a list should be, and a list with one value
     ('"python"', list[str], ["python"]), ("5", list[int], [5]), ('"5"', list[int], [5]), ('"a"', set[str], {"a"}), ('"1"', tuple[int, ...], (1,)), ('"1"', collections.deque[int], collections.deque([1])),
     ('{"a": 1}', list[dict], [{"a": 1}]), ('[{"a": "1"}]', dict[str, int], {"a": 1}), ('{"x": 1}', list[Point], [Point(1)]), ('{"a": 5}', list[dict[str, int]], [{"a": 5}]),
-    ("5", list[int | None], [5]), ('"red"', list[Color], [Color.RED]), ('["1", 2.0]', Point, Point(1, 2)), ('["1", "2"]', tuple[int, str], (1, "2")), ("[[5]]", int, 5),
+    ("5", list[int | None], [5]), ('"red"', list[Color], [Color.RED]), ('["1", 2.0]', Point, Point(1, 2)), ('["1", "2"]', tuple[int, str], (1, "2")), ("[[5]]", int, 5), ("true", list[bool], [True]),
+    ('{"a": "1"}', dict[str, int] | list[dict[str, int]], {"a": 1}), ('{"a": "5"}', list[typing.OrderedDict[str, int]], [collections.OrderedDict(a=5)]),
     # Something around it that nobody has asked for
     ('{"numbers": [1, "2"]}', list[int], [1, 2]), ('{"r": [{"a": 1}]}', list[dict], [{"a": 1}]), ('{"item": {"Item Name": "x", "price": 2}}', Item, Item("x", 2.0)),
     ('{"items": [{"item_name": "x", "price": 2}, {"item_name": "y", "price": "3"}]}', list[Item], [Item("x", 2.0), Item("y", 3.0)]),
     ('{"result": {"order": {"item": {"item_name": "x", "price": 2}}}}', Item, Item("x", 2.0)), ('[{"item_name": "x", "price": 2}]', Item, Item("x", 2.0)),
     ('{"pet": {"kind": "cat", "lives": 9}}', Cat | Dog, Cat("cat", 9)),
     # JSON in strings
-    ('"[1, 2]"', list[int], [1, 2]), ('"{\\"a\\": 1}"', dict[str, int], {"a": 1}), ('"{\\"x\\": \\"1\\"}"', Point, Point(1)), ('"{x: 1,}"', Point, Point(1)), ('"[draft] text"', list[str], ["[draft] text"]),
+    ('"[1, 2]"', list[int], [1, 2]), ('"{\\"a\\": 1}"', dict[str, int], {"a": 1}), ('"{\\"x\\": \\"1\\"}"', Point, Point(1)), ('"{x: 1,}"', Point, Point(1)), ('"[draft] text"', list[str], ["[draft] text"]), ('"{draft} text"', list[str], ["{draft} text"]),
     ('"[5]"', str, "[5]"), ('{"numbers": "[1, 2]"}', list[int], [1, 2]), ('{"item": "{\\"item_name\\": \\"x\\", \\"price\\": 2}"}', Item, Item("x", 2.0)),
     # Names in another style, and members that are missing or null
     ('{"itemName": "x", "Price": 2, "count": null, "tags": "new"}', Item, Item("x", 2.0, 1, ["new"])), ('{"ITEM-NAME": "x", "price": "2.50", "tags": null}', Item, Item("x", 2.5)),
@@ -128,10 +146,11 @@ WORKS = [
     ('{"X": "1", "Y": null}', Point, Point(1)), ('{"x": 1, "kids": {"x": "2", "kids": null}}', Tree, Tree(1, [Tree(2, [])])), ('{"Inside": "5"}', Box[int], Box(5)),
     # Which class it is
     ('{"kind": "Dog", "age": "3"}', Cat | Dog, Dog("dog", 3)), ('{"Kind": "PUPPY", "age": 3}', Cat | Dog, Dog("puppy", 3)), ('{"age": 1, "friends": {"kind": "cat"}, "kind": "dog"}', Cat | Dog, Dog("dog", 1, [Cat("cat")])),
-    ('[{"kind": "Dog", "age": "3"}, {"kind": "cat", "lives": 9.0}]', list[Cat | Dog], [Dog("dog", 3), Cat("cat", 9)]), ('{"Radius": "1"}', Circle | Square, Circle(1.0)),
+    ('[{"kind": "Dog", "age": "3"}, {"kind": "cat", "lives": 9.0}]', list[Cat | Dog], [Dog("dog", 3), Cat("cat", 9)]), ('{"Radius": "1"}', Circle | Square, Circle(1.0)), ('{"Radius": "1"}', Ring | Circle, Circle(1.0)), ('{"Radius": "1", "width": 2}', Circle | Ring, Ring(1.0, 2.0)),
     ('{"side": "1", "Color": 5}', Circle | Square, Square(1.0, "5")), ('{"title": "Up", "year": "2009"}', Circle | Movie, {"title": "Up", "year": 2009}),
     ('{"radius": "wide"}', Circle | dict[str, str], {"radius": "wide"}), ('{"radius": "1"}', Circle | dict[str, int], Circle(1.0)),
     # More than one kind of value
+    ("1e400", float | str, "1e400"), ("[1e400, 1.5]", list[float | str], ["1e400", 1.5]), ("[1e400, 1]", list, ["1e400", 1]), ('{"a": 1e400}', dict[str, typing.Any], {"a": "1e400"}),
     ('"5"', int | list[int], 5), ("5.5", int | str, "5.5"), ('"5"', float | None, 5.0), ('"5.5"', int | float, 5.5), ('"yes"', bool | None, True), ("[1]", int | None, 1), ('"x"', int | list[str], ["x"]),
     # Broken JSON as well
     ('Sure! ```json\n{"orderId": "7", "items": {"itemName": "a", "price": 1,}, "isPaid": "yes", mood: "Not so good"}\n``` Anything else?', Order,
@@ -183,6 +202,9 @@ STAYS_WRONG = [
     ('{"order_id": 7, "items": [{"item_name": "a", "price": "cheap"}], "is_paid": 1}', Order, 'items[0].price should be a float, but this is "cheap"', ("items", 0, "price")),
     ('{"age": 3}', Cat | Dog, "kind is missing", ("kind",)), ('{"kind": "cow"}', Cat | Dog, 'kind should be one of "cat", "dog", "puppy", but this is "cow"', ("kind",)), ('{"age": 5}', Person, "first_name is missing", ("first_name",)),
     ('[["a", "b"], 5]', list[int], '[0][0] should be an int, but this is "a"', (0, 0)), ("[[1, 2], 5]", list[int], "[0] should be an int, but this is a list", (0,)),
+    *((f'"{text}"', decimal.Decimal, f'the document should be a number, but this is "{text}"', ()) for text in ["NaN", "Infinity", "1_000", "1,000"]),
+    # The names in a dict could be important, so nothing is taken out of it.
+    ('{"result": {"a": 1}}', dict[str, int], "result should be an int, but this is an object", ("result",)), ('{"Size": 5}', Whatever, "anything is missing", ("anything",)),
     ('{"note": "[draft]"}', list[str], "the document should be a list, but this is an object", ()), ('"[5]"', int, 'the document should be an int, but this is "[5]"', ()),
 ]
 
@@ -210,9 +232,29 @@ def test_there_is_no_json_at_all(text):
         with pytest.raises(boltjson.JSONDecodeError, match="there is no JSON in this text") as caught:
             boltjson.loads(text, type=kind, repair=True)
         assert type(caught.value) is boltjson.JSONDecodeError
-    for kind in (int, bool, Mood, datetime.date):
+    for kind in (int, bool, Mood, datetime.date, *([] if text.strip() else [str, str | None])):
         with pytest.raises(boltjson.JSONDecodeError):
             boltjson.loads(text, type=kind, repair=True)
+
+
+def test_other_errors_end_everything():
+    """If the code of a class fails in a way that is not about the value, then nothing else is tried."""
+    calls = []
+
+    @dataclasses.dataclass
+    class Odd:
+        a: int
+
+        def __post_init__(self):
+            calls.append(self.a)
+            raise [KeyError, MemoryError, ValueError][self.a]
+
+    for number, error in [(0, KeyError), (1, MemoryError), (2, boltjson.ValidationError)]:
+        for text in (f'{{"a": {number}}}', f'{{"A": "{number}"}}'):
+            calls.clear()
+            with pytest.raises(error):
+                boltjson.loads(text, type=Odd, repair=True)
+            assert calls == [number] or number == 2
 
 
 def test_values_that_fit_never_change():
@@ -266,8 +308,9 @@ def test_nothing_in_an_object_is_known(kind):
         ('{"invoice": {"number": "A1", "total": 5}}', make(number="A1", total=5.0)), ('{"invoice": {"Number": "A1", "total": "5"}}', make(number="A1", total=5.0)),
         ('{"result": {"invoice": {"total": 5}}}', make(total=5.0)), ('{"other": {"x": 5}}', make()), ('{"other": 5}', make()), ("{}", make()), ('{"number": 5}', make(number="5")), ('{"TOTAL": 5}', make(total=5.0)),
     ]:
-        first = boltjson.loads(text, type=kind, repair=True)
-        assert difference(first, right) is None, text
+        # Also after the first ones, when it is known what comes.
+        for _ in range(20):
+            assert difference(boltjson.loads(text, type=kind, repair=True), right) is None, text
         # Many of them in a row are read in a faster way.
         many = f'[{", ".join(["{}", *[text] * 9, *["{}"] * 3])}]'
         assert difference(boltjson.loads(many, type=list[kind], repair=True), [make(), *[right] * 9, *[make()] * 3]) is None, text
@@ -383,6 +426,7 @@ def test_names_that_are_nearly_the_same():
 
     # Nobody can tell which one of them is meant, so this is an unknown name.
     assert boltjson.loads('{"a_b": 1, "aB": 2, "a-b": 3, "C": "4"}', type=Both, repair=True) == Both(1, 2, 4)
+    assert boltjson.loads('{"a-b": 3, "c": 4}', type=Both, repair=True) == Both(c=4)
     # Only its style is another one, but the values fit. Without `repair=True`, this is an unknown name.
     assert boltjson.loads('{"C": 4}', type=Both, repair=True) == Both(c=4)
     assert boltjson.loads('{"C": 4}', type=Both) == Both()
@@ -417,6 +461,15 @@ def test_many_names_in_another_style():
 def test_names_that_are_only_signs():
     kind = typing.TypedDict("kind", {"_": int, "__": int, "a": int}, total=False)
     assert boltjson.loads('{"_": 1, "-": 2, "": 3, "A": "4"}', type=kind, repair=True) == {"_": 1, "a": 4}
+    kind = typing.TypedDict("kind", {"_": int, "a": int}, total=False)
+    assert boltjson.loads('{"-": 2, "": 3, "a": 4}', type=kind, repair=True) == {"a": 4}
+
+
+def test_no_object_is_used_twice():
+    """What always is the same is only made once, but not if it could be changed later."""
+    text = f'[{", ".join([json.dumps({"item_name": "x", "price": 1, "tags": json.dumps(["a"])})] * 100)}]'
+    items = boltjson.loads(text, type=list[Item], repair=True)
+    assert items == [Item("x", 1.0, 1, ["a"])] * 100 and len({id(item.tags) for item in items}) == 100
 
 
 def test_errors_in_strings_with_json():
@@ -424,6 +477,10 @@ def test_errors_in_strings_with_json():
     with pytest.raises(boltjson.ValidationError) as caught:
         boltjson.loads(text, type=Order, repair=True)
     assert caught.value.msg == 'items: [0].price should be a float, but this is "cheap"' and caught.value.path == ("items",)
+    # It is clear what this should be, so it doesn't become the only item of a list.
+    with pytest.raises(boltjson.ValidationError) as caught:
+        boltjson.loads('"[1, {}]"', type=list[str], repair=True)
+    assert caught.value.msg == "the document: [1] should be a str, but this is an object" and caught.value.path == ()
 
 
 def test_strings_in_strings():

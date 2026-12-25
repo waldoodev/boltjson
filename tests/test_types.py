@@ -103,6 +103,11 @@ FINE = [
     ('{"2026-12-24": 1}', dict[datetime.date, int], {datetime.date(2026, 12, 24): 1}), (f'{{"{ID}": 1}}', dict[uuid.UUID, int], {uuid.UUID(ID): 1}),
     ('{"a": 1}', typing.Mapping[str, float], {"a": 1.0}), ('{"b": 1, "a": 2}', typing.OrderedDict[str, int], collections.OrderedDict(b=1, a=2)),
     ('{"a": 1, "b": 2, "a": 3}', dict[str, int], {"a": 3, "b": 2}),
+    # There are many names for the same
+    ("[1, 2]", typing.Collection[int], [1, 2]), ("[1, 2]", typing.MutableSequence[int], [1, 2]), ("[1, 2]", typing.Reversible[int], [1, 2]), ("[1, 1]", typing.AbstractSet[int], {1}), ("[1, 1]", typing.MutableSet[int], {1}),
+    ('{"a": 1}', typing.MutableMapping[str, int], {"a": 1}), ('{"a": 1}', dict[typing.Any, int], {"a": 1}), ('{"a": 1}', dict[object, typing.Any], {"a": 1}),
+    ("[1, 2]", typing.Tuple, (1, 2)), ("[1, 2]", typing.List, [1, 2]), ("[1, 1]", typing.Set, {1}), ("[1, 1]", typing.FrozenSet, frozenset({1})), ('{"a": 1}', typing.Dict, {"a": 1}),
+    ("5", typing.Annotated[int, "how many"], 5), ("[5]", list[typing.Annotated[int, "how many"]], [5]),
     # What else can be written in JSON
     ('"2026-12-24T10:00:00Z"', datetime.datetime, datetime.datetime(2026, 12, 24, 10, tzinfo=UTC)),
     ('"2026-12-24 10:00:00.5"', datetime.datetime, datetime.datetime(2026, 12, 24, 10, 0, 0, 500_000)),
@@ -116,6 +121,7 @@ FINE = [
     ("[1]", int | list[int], [1]), ('"red"', Color | str, Color.RED), ('"red"', str | Color, Color.RED), ('"green"', Color | str, "green"),
     ('"2026-12-24"', str | datetime.date, datetime.date(2026, 12, 24)), ('"someday"', str | datetime.date, "someday"),
     ('"2026-12-24"', datetime.datetime | datetime.date, datetime.date(2026, 12, 24)), ("1.5", decimal.Decimal | int, decimal.Decimal("1.5")),
+    ("1e400", float | decimal.Decimal, decimal.Decimal("1e400")), ("[1e400, 1.5, 7]", list[float | decimal.Decimal], [decimal.Decimal("1e400"), decimal.Decimal("1.5"), decimal.Decimal(7)]),
     ("true", bool | int, True), ("1", bool | int, 1), ("5", typing.Any | None, 5), ("null", typing.Any | None, None),
     # Classes
     ('{"id": 1, "name": "Ann"}', User, User(1, "Ann")), ('{"name": "Ann", "tags": ["a"], "id": 1}', User, User(1, "Ann", ["a"])),
@@ -170,9 +176,14 @@ WRONG = [
     ('"10:00"', datetime.datetime, 'the document should be a date with a time, but this is "10:00"', (), 0),
     ('"x"', uuid.UUID, 'the document should be a UUID, but this is "x"', (), 0),
     ('"1.1.1"', decimal.Decimal, 'the document should be a number, but this is "1.1.1"', (), 0),
+    *((f'"{text}"', decimal.Decimal, f'the document should be a number, but this is "{text}"', (), 0) for text in ["5 ", " 5", "1.", ".5", "+5", "1e", "0x5", "05"]),
+    *((f'"2026-12-24T10:00:00{zone}"', datetime.datetime, f'the document should be a date with a time, but this is "2026-12-24T10:00:00{zone}"', (), 0) for zone in ["+24:00", "-24:00", "+99:00", "+05:60"]),
     ('"NaN"', decimal.Decimal, 'the document should be a number, but this is "NaN"', (), 0),
     ('"RED"', Color, 'the document should be one of "red", "blue", but this is "RED"', (), 0),
-    ("true", Level, "the document should be one of 1, 2, but this is true", (), 0),
+    ("true", Level, "the document should be one of 1, 2, but this is true", (), 0), ("true", typing.Literal[False], "the document should be false, but this is true", (), 0),
+    ("12", typing.Literal[tuple(range(12))], "the document should be one of 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, but this is 12", (), 0),
+    ("13", typing.Literal[tuple(range(13))], "the document should be one of 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ..., but this is 13", (), 0),
+    ('"5"', typing.Annotated[int, "how many"], 'the document should be an int, but this is "5"', (), 0), ('"5"', typing.Union[None, int], 'the document should be an int or null, but this is "5"', (), 0),
     ('"x"', typing.Literal["y"], 'the document should be "y", but this is "x"', (), 0),
     ("1.5", int | str | None, "the document should be an int or a str or null, but this is 1.5", (), 0),
     ('[{"id": 1, "name": "Ann"}, {"id": 2}]', list[User], "[1].name is missing", (1, "name"), 27),
@@ -194,6 +205,8 @@ WRONG = [
     ('{"radius": "1"}', Circle | Square, 'radius should be a float, but this is "1"', ("radius",), 11),
     ('{"color": "red"}', Circle | Square, "side is missing", ("side",), 0),
     ('[{"name": 1}]', list[Circle | Square], "[0] should be an object (Circle) or an object (Square), but its members are for none of them", (0,), 1),
+    ('{"name": "x", "color": "red"}', Square | User, "the document should be an object (Square) or an object (User), but its members are for none of them", (), 0),
+    ('{"name": "x", "color": "red", "tags": []}', Square | User, "id is missing", ("id",), 0),
     ("5", Circle | Square, "the document should be an object (Circle) or an object (Square), but this is 5", (), 0),
     (f'"{"é" * 100}"', int, 'the document should be an int, but this is "' + "é" * 59 + "...", (), 0),
     (f"[{'1, ' * 300}null, 1]", list[int], "[300] should be an int, but this is null", (300,), 901),
@@ -321,6 +334,70 @@ def test_generic_classes():
     assert boltjson.loads('{"x": [1]}', type=Typed[float]) == {"x": [1.0]}
     with pytest.raises(boltjson.ValidationError, match=re.escape("x[0] should be a str")):
         boltjson.loads('{"x": [1]}', type=Typed[str])
+
+
+def test_children_know_the_types_of_their_parents():
+    @dataclasses.dataclass
+    class Middle(Box[int]):
+        pass
+
+    @dataclasses.dataclass
+    class Child(Middle):
+        note: str = ""
+
+    class Plain(typing.Generic[T]):
+        def __init__(self, inside: T):
+            self.inside = inside
+
+    class PlainChild(Plain[int]):
+        pass
+
+    for kind in (Middle, Child, PlainChild):
+        assert boltjson.loads('{"inside": 5}', type=kind).inside == 5
+        with pytest.raises(boltjson.ValidationError, match='inside should be an int, but this is "5"'):
+            boltjson.loads('{"inside": "5"}', type=kind)
+
+
+def test_variables_that_nobody_has_set():
+    limited = typing.TypeVar("limited", int, str)
+
+    @dataclasses.dataclass
+    class Limited(typing.Generic[limited]):
+        inside: limited
+
+    class Some(newer.TypedDict, typing.Generic[T]):
+        one: newer.NotRequired[T]
+        more: newer.NotRequired[list[T]]
+
+    assert [boltjson.loads(f'{{"inside": {text}}}', type=Limited).inside for text in ("5", '"a"')] == [5, "a"]
+    with pytest.raises(boltjson.ValidationError, match="inside should be an int or a str, but this is a list"):
+        boltjson.loads('{"inside": [1]}', type=Limited)
+    assert difference(boltjson.loads('{"one": 1, "more": [2]}', type=Some[float]), {"one": 1.0, "more": [2.0]}) is None
+    assert boltjson.loads('{"one": [1]}', type=Some) == {"one": [1]} and boltjson.loads("{}", type=Some[int]) == {}
+
+
+def test_a_class_in_a_function_knows_itself():
+    @dataclasses.dataclass
+    class Node:
+        value: int
+        after: "typing.Annotated[Node, 'the next one'] | None" = None
+
+    class Own:
+        after: int  # The parameter is something else.
+
+        def __init__(self, value: int, after: "Own | None" = None):
+            self.value, self.after = value, after
+
+    assert boltjson.loads('{"value": 1, "after": {"value": 2}}', type=Node) == Node(1, Node(2))
+    result = boltjson.loads('{"value": 1, "after": {"value": 2}}', type=Own)
+    assert (result.value, type(result.after), result.after.value, result.after.after) == (1, Own, 2, None)
+
+
+@pytest.mark.parametrize("name", ["list", "dict", "set", "tuple", "Sequence", "Set", "Mapping", "deque", "OrderedDict", "date", "UUID", "Decimal"])
+def test_classes_with_the_name_of_something_else(name):
+    kind = dataclasses.make_dataclass(name, [("a", int)])
+    assert boltjson.loads('{"a": 1}', type=kind) == kind(1)
+    assert boltjson.loads('[{"a": "1"}]', type=list[kind], repair=True) == [kind(1)]
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="this is new in Python 3.12")
@@ -475,6 +552,20 @@ def test_code_of_the_user_runs(make):
             boltjson.loads(text, type=kind)
 
 
+def test_fields_that_are_no_parameters():
+    """Also if boltjson has to call the class with the name of each member."""
+    def new(cls, *args, **named):
+        return object.__new__(cls)
+
+    for how in ({}, {"__new__": new}):
+        kind = dataclasses.make_dataclass("Own", [
+            ("count", typing.ClassVar[int], 5), ("a", int), ("b", int, 3), ("c", list, dataclasses.field(init=False, default_factory=list))], namespace=how)
+        [one, other] = boltjson.loads('[{"a": 1, "c": [5], "count": 3}, {"b": 2, "a": 1}]', type=list[kind])
+        assert (one.a, one.b, one.c, one.count, other.b) == (1, 3, [], 5, 2) and one.c is not other.c
+        with pytest.raises(boltjson.ValidationError, match="^a is missing"):
+            boltjson.loads('{"b": 1}', type=kind)
+
+
 def test_parameters_that_are_no_fields():
     """If somebody has written the `__init__` of a dataclass, its parameters can have other names and types."""
     kind = typing.TypeVar("kind")
@@ -537,13 +628,19 @@ def test_frozen_classes():
     class Child(Watched):
         a: int = dataclasses.field()
 
-    for kind in (Plain, After, dataclasses.make_dataclass("Slots", [("a", int)], frozen=True, slots=True), Child):
+    @dataclasses.dataclass(frozen=True)
+    class Filled:
+        a: int
+        b: list = dataclasses.field(init=False, default_factory=list)
+
+    for kind in (Plain, After, dataclasses.make_dataclass("Slots", [("a", int)], frozen=True, slots=True), Child, Filled):
         for _ in range(5):
             result = boltjson.loads('[{"a": 1}, {"a": 1}, {"a": 2}]', type=list[kind])
             assert result == [kind(1), kind(1), kind(2)] and len({hash(one.a) for one in result}) == (1 if kind is Child else 2)
             with pytest.raises(dataclasses.FrozenInstanceError):
                 result[0].a = 5
-    assert len({id(one.b) for one in boltjson.loads('[{"a": 1}, {"a": 1}, {"a": 1}]', type=list[Plain])}) == 3
+    for kind in (Plain, Filled):
+        assert len({id(one.b) for one in boltjson.loads('[{"a": 1}, {"a": 1}, {"a": 1}]', type=list[kind])}) == 3
 
 
 def test_other_named_tuples():
@@ -579,7 +676,7 @@ def test_enums():
 
         @classmethod
         def _missing_(cls, value):
-            return cls.RED if str(value).lower() in ("red", "7") else None
+            return cls.RED if str(value).lower() in ("red", "7", "7.0", "true") else None
 
     class Rights(enum.IntFlag):
         READ = 1
@@ -593,7 +690,19 @@ def test_enums():
         E = True
         F = (1, 2)
 
-    assert boltjson.loads('["red", "Red", 7]', type=list[Shade]) == [Shade.RED] * 3
+    @dataclasses.dataclass
+    class First:
+        shade: Shade
+        x: int
+
+    @dataclasses.dataclass
+    class Second:
+        shade: typing.Literal["blue"]
+        y: int
+
+    assert boltjson.loads('["red", "Red", 7, 7.0, true]', type=list[Shade]) == [Shade.RED] * 5
+    # A class with such a member can be meant, also if nobody knows the value yet.
+    assert boltjson.loads('[{"shade": "Red", "x": 1}, {"shade": "blue", "y": 1}]', type=list[First | Second]) == [First(Shade.RED, 1), Second("blue", 1)]
     assert boltjson.loads("[1, 3]", type=list[Rights]) == [Rights.READ, Rights.READ | Rights.WRITE]
     with pytest.raises(boltjson.ValidationError) as caught:
         boltjson.loads('["red", "blue"]', type=list[Shade])
@@ -616,9 +725,16 @@ def test_own_kinds_of_values():
     class Share(float):
         pass
 
+    class Started(int):
+        def __init__(self, value):
+            self.twice = value * 2
+
     UserId = typing.NewType("UserId", int)
     bound = typing.TypeVar("bound", bound=int)
     one_of = typing.TypeVar("one_of", int, str)
+    some = typing.TypeVar("some", bound=typing.Union[Color, typing.Literal["green"]])
+    assert boltjson.loads("5", type=Started).twice == 10
+    assert boltjson.loads('["green", 5, "red"]', type=list[typing.Union[some, int]]) == ["green", 5, Color.RED]
     result = boltjson.loads('[5, "ann", 1, 6, "7", 8]', type=tuple[Id, Name, Share, UserId, one_of, bound])
     assert result == (5, "Ann", 1.0, 6, "7", 8) and [type(value) for value in result] == [Id, Name, Share, int, str, int]
     # Each one is an object of its own, because they could have attributes.
@@ -627,6 +743,23 @@ def test_own_kinds_of_values():
     with pytest.raises(boltjson.ValidationError) as caught:
         boltjson.loads('{"x": ""}', type=dict[str, Name])
     assert caught.value.msg == "x: a name cannot be empty" and type(caught.value.__cause__) is ValueError
+
+
+def test_a_class_that_says_itself_what_is_missing():
+    @dataclasses.dataclass
+    class Own:
+        a: int
+        b: int
+
+        def __new__(cls, **members):
+            if members.get("a") == 0:
+                raise ValueError("it needs more than nothing")
+            return super().__new__(cls)
+    assert boltjson.loads('{"a": 1, "b": 2}', type=Own) == Own(a=1, b=2)
+    for text, message in [('{"a": 1}', "b is missing"), ('{"a": 0}', "the document: it needs more than nothing"), ('{"b": 1}', "a is missing")]:
+        with pytest.raises(boltjson.ValidationError) as caught:
+            boltjson.loads(text, type=Own)
+        assert caught.value.msg == message
 
 
 class Odd(Exception):
@@ -666,6 +799,47 @@ def test_numbers_that_are_too_large():
             plain, typed = outcome(boltjson.loads, text), outcome(boltjson.loads, text, type=kind)
             assert "ValidationError" in str(typed) or typed == plain, (kind, text)
     assert boltjson.loads("[1e400, 5]", type=list[decimal.Decimal]) == [decimal.Decimal("1e400"), 5]
+    # This is too large for all of them, and infinity would be wrong.
+    for kind in (float, decimal.Decimal, float | decimal.Decimal, float | None):
+        with pytest.raises(boltjson.JSONDecodeError):
+            boltjson.loads("1e1000000000000000000", type=kind)
+
+
+def test_the_way_numbers_are_written_tells_classes_apart():
+    @dataclasses.dataclass
+    class First:
+        size: int
+
+    @dataclasses.dataclass
+    class Second:
+        size: float
+
+    for text, value in [("5", First(5)), ("5.5", Second(5.5)), ("5.0", Second(5.0)), ("1e2", Second(100.0)), ("1E2", Second(100.0)), ("-7", First(-7))]:
+        assert difference(boltjson.loads(f'{{"size": {text}}}', type=First | Second), value) is None
+
+
+def test_what_a_class_needs_tells_them_apart():
+    @dataclasses.dataclass
+    class First:
+        a: int
+        b: int = 0
+
+    @dataclasses.dataclass
+    class Second:
+        a: int
+        c: int
+
+    @dataclasses.dataclass
+    class Third:
+        kind: typing.Literal["a"]
+
+    @dataclasses.dataclass
+    class Fourth:
+        kind: int
+
+    for repair in (False, True):
+        assert boltjson.loads('[{"a": 1}, {"a": 1, "c": 2}, {"a": 1, "b": 2}]', type=list[First | Second], repair=repair) == [First(1), Second(1, 2), First(1, 2)]
+        assert boltjson.loads('[{"kind": 5}, {"kind": "a"}]', type=list[Third | Fourth], repair=repair) == [Fourth(5), Third("a")]
 
 
 def test_values_without_a_hash():
@@ -703,6 +877,25 @@ class Strange:
         pass
 
 
+class Half:
+    def __init__(self, a: int, b=5):
+        pass
+
+
+class Words(dict):
+    pass
+
+
+class Once(type):
+    def __call__(cls, *args):
+        return super().__call__(*args)
+
+
+class Single(metaclass=Once):
+    def __init__(self, a: int):
+        pass
+
+
 class Pairs(enum.Enum):
     A = (1, 2)
 
@@ -726,6 +919,8 @@ class NotSoOld(Old):
     (typing.Callable[[int], int], "boltjson cannot read the type typing.Callable[[int], int]"), (datetime.timedelta, "boltjson cannot read the type timedelta"),
     (Album, "Photo.data: boltjson cannot read the type bytes"), (list[Album] | None, "Photo.data: boltjson cannot read the type bytes"),
     (Strange, "boltjson cannot read the type Strange, because its __init__ does not say what `other` is"),
+    (Half, "boltjson cannot read the type Half, because its __init__ does not say what `b` is"), (Single, "boltjson cannot read the type Single"), (Words, "boltjson cannot read the type Words"),
+    (collections.Counter, "boltjson cannot read the type Counter"), (collections.defaultdict[str, int], "boltjson cannot read the type collections.defaultdict[str, int]"),
     (Pairs, "boltjson cannot read the type Pairs, because its values are no JSON"),
     (list[int] | set[int], "boltjson cannot read the type list[int] | set[int], because nobody can tell which kind of list is meant"),
     (dict[str, int] | dict[str, str], "boltjson cannot read the type dict[str, int] | dict[str, str], because nobody can tell which kind of dict is meant"),

@@ -108,7 +108,7 @@ class Plan(Models):
             return self.node(kind.__value__)
         if type(origin).__name__ == "TypeAliasType":
             return self.node(filled(origin.__value__, dict(zip(origin.__type_params__, args))))
-        if origin is typing.Annotated or args and name_of(origin) in ABOUT_MEMBER:
+        if origin is typing.Annotated or name_of(origin) in ABOUT_MEMBER:
             if self.inside is not self and says_more(getattr(kind, "__metadata__", ())):
                 return self.asked(kind)
             return self.node(args[0])
@@ -144,8 +144,7 @@ class Plan(Models):
             return Node("a list", list=("frozenset" if name == "frozenset" else "set", self.add(args[0] if args else typing.Any)))
         if name in DICTS:
             key, value = args or (str, typing.Any)
-            is_text = key is str or key is typing.Any or key is object
-            return Node("an object", object=("dict", self.add(value), None if is_text else self.add(key), None))
+            return Node("an object", object=("dict", self.add(value), None if key is str else self.add(key), None))
         if name == "tuple":
             if kind is tuple or kind is typing.Tuple:
                 args = (typing.Any, ...)
@@ -186,12 +185,9 @@ class Plan(Models):
         if parameters(function) and base.__new__ is object.__new__:
             # Any other class, if it says which types its parameters have.
             hints = types_of_parameters(base, args, function)
-            for name in parameters(function)[0]:
-                if hasattr(base, "__attrs_attrs__"):
-                    # These do not say it if there is a function that converts the value, so that can be anything.
-                    hints.setdefault(name, typing.Any)
-                elif name not in hints:
-                    raise unknown(kind, f", because its __init__ does not say what `{name}` is")
+            if hasattr(base, "__attrs_attrs__"):
+                # These do not say it if there is a function that converts the value, so that can be anything.
+                hints = {**dict.fromkeys(parameters(function)[0], typing.Any), **hints}
             return Node(says, object=self.object(base, function, hints))
         # Somebody's own kind of number or text.
         self.is_quiet = False
@@ -241,7 +237,7 @@ class Plan(Models):
             return ("named", kind, self.members(kind, members), needed)
         names, count, defaults = known
         for name in names:
-            if name not in members and name not in defaults:
+            if name not in members:
                 raise unknown(kind, f", because its __init__ does not say what `{name}` is")
         self.is_quiet = self.is_quiet and is_quiet(kind, function, names)
         # There can be something that only `__init__` knows how to make.
@@ -409,7 +405,7 @@ class Plan(Models):
         if object[0] == "class":
             needed = [name for name, _ in members if name not in object[5]]
         elif object[0] == "open":
-            needed = [names[0] for names, _ in object[3] if len(names) == 1]
+            needed = [names[0] for names in object[3] if len(names) == 1]
         elif object[0] == "raw":
             needed = []
         else:
