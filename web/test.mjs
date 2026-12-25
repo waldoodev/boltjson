@@ -5,7 +5,8 @@
 // The pictures go to FOLDER, by default to web/out/pictures. If Chrome or Edge is not where it usually is, the
 // variable BROWSER can say where.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -27,7 +28,7 @@ async function open() {
   mkdirSync(folder, { recursive: true });
   const profile = mkdtempSync(join(folder, "profile-"));
   const options = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
-    "--disable-gpu", "--disable-extensions", "about:blank"];
+    "--disable-gpu", "--disable-extensions", "--disable-breakpad", "--disable-crash-reporter", "about:blank"];
   if (process.env.CI) options.unshift("--no-sandbox");
   const browser = spawn(BROWSERS.find((path) => path && existsSync(path)), options, { stdio: "ignore" });
   const ended = new Promise((done) => browser.on("exit", done));
@@ -71,7 +72,8 @@ async function open() {
     async close() {
       send("Browser.close").catch(() => {});
       await Promise.race([ended, sleep(5000).then(() => browser.kill())]);
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      // Unlike `rmSync`, this can also delete files that are only for reading. The browser makes some of these.
+      await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     },
   };
 }
