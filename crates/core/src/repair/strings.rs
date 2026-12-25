@@ -99,7 +99,7 @@ impl Repair<'_, '_> {
                 }
                 b'{' | b'[' if seen.nested > 0 => seen.nested += 1,
                 // JSON with other quotes in it is not a problem.
-                b'{' | b'[' if text.nested_quote(at).is_some_and(|q| quote.ends_with(q)) => {
+                b'{' | b'[' if self.has_json(at, quote) => {
                     if let Some(found) = self.end_before_brackets(start, at, &seen) {
                         return found;
                     }
@@ -148,6 +148,13 @@ impl Repair<'_, '_> {
         let is_special =
             |byte: &u8| b"\"\\{[}]'`".contains(byte) || matches!(byte, 0xC2 | 0xE2 | 0xEF);
         rest.iter().position(is_special).map_or(bytes.len(), |len| at + len)
+    }
+
+    /// Is there JSON inside of this bracket that has the same quotes as the string around it?
+    fn has_json(&self, at: usize, quote: Quote) -> bool {
+        let Some((other, place)) = self.text.nested_quote(at) else { return false };
+        // A quote in a comment before it could be the end of the string.
+        quote.ends_with(other) && self.text.next_quote(at, quote) == Some(place)
     }
 
     /// `"""text"""`

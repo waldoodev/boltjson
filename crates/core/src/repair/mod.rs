@@ -14,17 +14,18 @@ mod find;
 mod fit;
 mod look;
 mod out;
+mod slashes;
 mod strings;
 mod words;
 
 use std::borrow::Cow;
 
 use build::{Repair, Start};
-pub use escapes::is_doubtful;
 pub use find::end_of_thoughts;
 use find::{Place, after_thinking, find_document, without_disguise};
 use look::{Effort, Text};
 use out::Out;
+pub use slashes::is_doubtful;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::read::check::is_json;
@@ -113,8 +114,11 @@ fn all_with(all: &str, [outside, inside]: [&Effort; 2]) -> Result<String> {
         from = from.max(place.at + text.width(place.at));
         count += 1;
     }
+    if count == 0 {
+        count = find::single_values(&around, &mut out);
+    }
     match count {
-        0 => find::single_value(all, &mut out)?,
+        0 => return Err(error(ErrorKind::NoJson)),
         1 => {}
         _ => out.add("]"),
     }

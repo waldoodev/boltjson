@@ -38,6 +38,15 @@ impl Quote {
             Back => matches!(other, Back | Single),
         }
     }
+
+    /// If this is one byte and not the quote of JSON, returns which one.
+    pub fn byte(self) -> Option<u8> {
+        match self {
+            Quote::Single => Some(b'\''),
+            Quote::Back => Some(b'`'),
+            _ => None,
+        }
+    }
 }
 
 /// The name of a member with a colon after it.
@@ -671,8 +680,8 @@ impl<'t> Text<'t> {
         self.nested_quote(at).is_some()
     }
 
-    /// The first quote in the JSON that is inside of this bracket, if it is JSON.
-    pub fn nested_quote(&self, mut at: usize) -> Option<Quote> {
+    /// The first quote in the JSON that is inside of this bracket, if it is JSON, and its place.
+    pub fn nested_quote(&self, mut at: usize) -> Option<(Quote, usize)> {
         for _ in 0..4 {
             let (kind, len) = self.opener(at)?;
             let next = self.skip(at + len);
@@ -682,12 +691,12 @@ impl<'t> Text<'t> {
                     Kind::Array => self.opens(next),
                     Kind::Round => false,
                 };
-                return is_json.then_some(quote);
+                return is_json.then_some((quote, next));
             }
             if kind == Kind::Object {
                 // `{a": 1}`
-                let is_quoted = self.name(next).is_some_and(|name| name.is_quoted);
-                return is_quoted.then_some(Quote::Double);
+                let name = self.name(next).filter(|name| name.is_quoted);
+                return name.map(|name| (Quote::Double, name.end));
             }
             at = next;
         }

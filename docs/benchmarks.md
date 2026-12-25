@@ -414,6 +414,24 @@ How often the original data comes back, for each kind of damage. The texts are m
 
 jsonrepair is made for a text that is JSON and nothing else, so some of these rows are not fair to it. json_repair cuts spaces at the end of texts, which counts as wrong here.
 
+### Real files
+
+Those texts are made up. So I also took real files, source code and other texts that came with programs on my PC, and put them into JSON as a model would: `{"path": ..., "content": ...}`, most of them in a code block with a sentence before and after it. This is how often the file comes out as it was:
+
+<!-- real files -->
+| | texts | boltjson | json_repair |
+|---|--:|--:|--:|
+| nothing is wrong, there are only words and a code block around it | 2,000 | **100.0 %** | **100.0 %** |
+| the answer stops somewhere in the file | 2,000 | **100.0 %** | 72.6 % |
+| single backslashes where JSON doesn't know them, like `\d` | 2,000 | **97.5 %** | 26.3 % |
+| single backslashes everywhere | 2,088 | **92.5 %** | 75.0 % |
+| single backslashes in the paths of the files | 2,000 | **98.2 %** | 24.2 % |
+<!-- /real files -->
+
+In the first two rows nobody has to guess, so everything below 100 % is a bug. In the others it can't always be known: `\new` can be a name or a line break and `ew`. For `single backslashes everywhere`, I took parts of files instead of whole ones, and no parts with a real `\n`, `\t` and so on in the code, because nobody can tell that from the end of a line or a tab. Spaces missing at the end don't count here, since json_repair cuts them on purpose.
+
+I didn't use any of these files while writing the rules. [The script](../tools/real_files.py) takes any folder, so you can try it with your own.
+
 ## Answers that are still coming in
 
 The time for looking at the value after every piece of about four characters, all pieces together:

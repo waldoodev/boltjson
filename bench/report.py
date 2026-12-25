@@ -335,6 +335,24 @@ def repair_table(kinds):
     return "\n".join([*lines, "| Time for one text | " + " | ".join(cells) + " |"])
 
 
+def real_files_table():
+    """How many texts of real files are still the same after an answer with them was repaired. Spaces at the end don't count."""
+    found, tools = results("real_files"), [OURS, "json_repair"]
+    kinds = {
+        "none": "nothing is wrong, there are only words and a code block around it",
+        "cut": "the answer stops somewhere in the file",
+        "single": "single backslashes where JSON doesn't know them, like `\\d`",
+        "raw": "single backslashes everywhere",
+        "paths": "single backslashes in the paths of the files",
+    }
+    lines = ["| | texts | " + " | ".join(tools) + " |", "|---" + "|--:" * (len(tools) + 1) + "|"]
+    for kind, says in kinds.items():
+        rows = [found[kind][tool] for tool in tools]
+        assert len({(row["texts"], row["bytes"]) for row in rows}) == 1, "they did not get the same texts"
+        lines.append(shares(f"{says} | {rows[0]['texts']:,}", [1 - (row["changed"] - row["only_spaces"]) / row["texts"] for row in rows]))
+    return "\n".join(lines)
+
+
 def duration(ms):
     """With two or three digits that count, whatever it takes."""
     if ms >= 1000:
@@ -382,6 +400,7 @@ def tables():
         "small writing": lambda: engine_table("write", True),
         "repair": lambda: repair_table(False),
         "repair kinds": lambda: repair_table(True),
+        "real files": real_files_table,
         "stream": stream_table,
     }
 

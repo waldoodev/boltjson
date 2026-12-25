@@ -138,6 +138,8 @@ All of the damage was made by a script, and I wrote both, the script and the lib
 
 To be fair to the others: jsonrepair is made for a text that is JSON and nothing else, not for finding it in an answer with words around it, and it keeps the look of the document while boltjson gives you data. json_repair has more options, like following a schema.
 
+My script can't think of everything that is in real code, so I also put 2,000 files that came with programs on my PC into answers, like a model does when it writes code. If the JSON is fine, or if the answer stops somewhere in the file, each of them comes out exactly as it was. If the backslashes are broken as well, that can't always be known, and [these are the numbers](docs/benchmarks.md#real-files).
+
 You can [try it in your browser](https://waldoodev.github.io/boltjson/) with your own text, or in a terminal:
 
 ```sh

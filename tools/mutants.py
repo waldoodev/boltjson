@@ -50,7 +50,7 @@ MISTAKES = [
      "            && (step.ends || self.reader.bytes(after, after + 1).is_some_and(|b| b[0] > b' '))\n", ""),
     (READ + "open.rs", "an object without a model has all values",
      "Some(other) => other.model.is_some() && other.same[i] == known.same[i],", "Some(other) => other.same[i] == known.same[i],"),
-    (READ + "open.rs", "objects can be learned that have a name twice", "            && self.maker.count(&object) == count\n", ""),
+    (READ + "open.rs", "objects can be learned that have a name twice", " && self.maker.count(&object) == used", ""),
     (READ + "open.rs", "names with escapes are learned as they are",
      "            if name.has_escapes() {\n                return None;\n            }\n", ""),
     (READ + "open.rs", "a value that has changed is still the same",
@@ -69,7 +69,40 @@ MISTAKES = [
      "if list.count > 0 && is_in_object && !is_item {", "if false && list.count > 0 && is_in_object && !is_item {"),
     (REPAIR + "build.rs", "the last object of a list never goes on",
      "if is_object && first != self.text.part(name.start, name.end) {", "if false && is_object && first != self.text.part(name.start, name.end) {"),
-    (REPAIR + "escapes.rs", "paths of Windows are not doubtful", "&& is_command() || is_path(bytes, at)", "&& is_command()"),
+    (REPAIR + "slashes.rs", "paths of Windows are not doubtful", "if is_command(text, at) || is_path() {", "if is_command(text, at) {"),
+    (REPAIR + "slashes.rs", "LaTeX is not doubtful", "if is_command(text, at) || is_path() {", "if is_path() {"),
+    (REPAIR + "slashes.rs", "nobody sees that a string is not valid", "                _ => slashes.is_raw = true,\n", "                _ => {}\n"),
+    (REPAIR + "slashes.rs", "a line in a path counts as a real one", "slashes.has_lines |= !is_word && !is_path", "slashes.has_lines |= !is_word"),
+    (REPAIR + "slashes.rs", "a tab in a path counts as a real one", "(!is_word || is_next) && !is_path", "(!is_word || is_next)"),
+    (REPAIR + "slashes.rs", "tabs after other escapes are not sure", "(!is_word || is_next) && !is_path", "!is_word && !is_path"),
+    (REPAIR + "slashes.rs", "commands of LaTeX are nothing special", "        slashes.is_raw |= slashes.is_latex;\n", ""),
+    (REPAIR + "slashes.rs", "ends of lines after a path belong to it", "&& !(has_others && at == self.path.line)", ""),
+    (REPAIR + "slashes.rs", "nu is always a command", "return !is_word && (!has_others || is_in_formula(self.text, at));", "return !is_word;"),
+    (REPAIR + "slashes.rs", "nu is no command if there are lines", "return !is_word && (!has_others || is_in_formula(self.text, at));", "return !is_word && !has_others;"),
+    (REPAIR + "slashes.rs", "e.g. at the start of a line is a command", "return !is_word && (!has_others || is_in_formula(self.text, at));", "return !has_others || is_in_formula(self.text, at);"),
+    (REPAIR + "slashes.rs", "files in a folder with other paths are not seen", "(self.has_drive || is_file) && is_name && !has_others", "self.has_drive && is_name && !has_others"),
+    (REPAIR + "slashes.rs", "bytes are characters", "                && (self.has_bytes || self.open_quote(at).is_some_and(|open| open.is_sure))\n", "                && self.open_quote(at).is_some_and(|open| open.is_sure)\n"),
+    (REPAIR + "slashes.rs", "characters in quotes of code are not code", "                && (self.has_bytes || self.open_quote(at).is_some_and(|open| open.is_sure))\n", "                && self.has_bytes\n"),
+    (REPAIR + "slashes.rs", "a folder that is shared has one backslash", "        if is_share && before", "        if false && before"),
+    (REPAIR + "slashes.rs", "two backslashes are always two", "        if self.is_doubled || before.ends_with(b\"\\\\\") {\n", "        if before.ends_with(b\"\\\\\") {\n"),
+    (REPAIR + "slashes.rs", "all underscores belong to Markdown", "&& (is_beside || is_between)", ""),
+    (REPAIR + "slashes.rs", "no command goes on in the next line", "(is_space(next) || next == Some(&b'-'))", "false"),
+    (REPAIR + "slashes.rs", "an apostrophe opens a string", "if byte == b'\"' || is_first() => {", "=> {"),
+    (REPAIR + "slashes.rs", "strings go on in the next line", "                (_, b'\\n') => open = None,\n", ""),
+    (REPAIR + "slashes.rs", "drives are nothing special", "let has_drive = has_drive.is_some();", "let has_drive = false;"),
+    (REPAIR + "slashes.rs", "lists are paths", "!is_first && matches!(drive,", "matches!(drive,"),
+    (REPAIR + "slashes.rs", "any drive can have a tab", "!is_first && matches!(drive, b'C'..=b'P' | b'R'..=b'Z' | b'c' | b'd')", "!is_first"),
+    (REPAIR + "slashes.rs", "a path does not end after a file", "is_over(last) || !is_last", "!is_last"),
+    (REPAIR + "slashes.rs", "folders with usual names are not known", "(is_same || is_folder(&name[1..]))", "is_same"),
+    (REPAIR + "slashes.rs", "the first folder is not known in the next line", "(is_same || is_folder(&name[1..]))", "is_folder(&name[1..])"),
+    (REPAIR + "slashes.rs", "short lines are a path", "if is_list || first_line != Some(end) {", "if false {"),
+    (REPAIR + "slashes.rs", "the last one of several short lines is a folder", "if is_list || first_line != Some(end) {", "if first_line != Some(end) {"),
+    (REPAIR + "slashes.rs", "short lines anywhere are a list", "last.is_list && len == near.len()", "last.is_list"),
+    (REPAIR + "slashes.rs", "one letter is a folder", "is_path |= has_drive || name.len() > 1;", "is_path = true;"),
+    (REPAIR + "slashes.rs", "program files have no space", "let more = more.into_iter().find(|name| rest.starts_with(name));", "let more = more.into_iter().find(|_| false);"),
+    (REPAIR + "slashes.rs", "a path has no backslash at its end", "is_path |= has_drive && is_end && end > slash;", "let _ = is_end;"),
+    (REPAIR + "slashes.rs", "a variable that is compared is a command", '!after[digits..].trim_ascii_start().starts_with(b"=")', "true"),
+    (REPAIR + "strings.rs", "comments hide the end of a string", "quote.ends_with(other) && self.text.next_quote(at, quote) == Some(place)", "quote.ends_with(other) && place > 0"),
     (REPAIR + "find.rs", "JSON in the thoughts of a model counts", "    if has_more { last } else { 0 }\n", "    let _ = has_more;\n    0\n"),
     (REPAIR + "find.rs", "a list in an object without quotes is the document",
      "let second = if is_weak { text.second_name(next) } else { None };", "let second = if false && is_weak { text.second_name(next) } else { None };"),
@@ -306,7 +339,7 @@ FREE = [
     (PY + "at_once.rs", "the numbers of a short list are from another moment than the rest",
      "let has_to_be_all = position == 0 && items.is_short();", "let has_to_be_all = false && items.is_short();"),
     (PY + "mod.rs", "deep lists are read piece by piece",
-     "if self.depth >= STEEP || self.direct.is_none() {", "if self.direct.is_none() {"),
+     "if self.is_steep() || self.direct.is_none() {", "if self.direct.is_none() {"),
     (PY + "sorted.rs", "nobody can change a dict in between",
      "if positions.len() != self.known", "if false && positions.len() != self.known"),
 ]
@@ -430,16 +463,18 @@ def main():
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--python", default="")
     args = parser.parse_args()
-    left, unnoticed = queue.Queue(), []
+    left, unnoticed, changed = queue.Queue(), [], 0
     for file, wrong, old, new in FREE if args.python.endswith("t") else OLD if args.python in ("3.10", "3.11") else MISTAKES:
         count = (ROOT / file).read_text(encoding="utf-8").count(old)
-        assert count == 1, f"{file} has changed, so this one has to change as well: {wrong} ({count})"
-        if not args.words or any(word in f"{file}: {wrong}" for word in args.words):
+        if count != 1:
+            print(f"{file} has changed, so this one has to change as well: {wrong} ({count})")
+            changed += 1
+        elif not args.words or any(word in f"{file}: {wrong}" for word in args.words):
             left.put((file, wrong, old, new))
             if args.list:
                 print(f"{file}: {wrong}")
-    if args.list:
-        return
+    if args.list or changed:
+        sys.exit(changed > 0)
     count = left.qsize()
     workers = [threading.Thread(target=work, args=(n, left, unnoticed, args.python)) for n in range(args.at_once)]
     for worker in workers:

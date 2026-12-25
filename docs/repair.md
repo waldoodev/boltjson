@@ -16,7 +16,7 @@ All examples in the tables are run by the tests.
 | `callback({"a": 1});` | `{"a": 1}` |
 | `{"a": 1} {"a": 2}` | `[{"a": 1}, {"a": 2}]` |
 
-If there is a code block, the JSON is taken from there. Its end can be missing. More than one document becomes a list of all of them, so JSON Lines work too.
+If there is a code block, the JSON is taken from there. Its end can be missing. It can also be only a word or a number, if that has the block for itself. More than one document becomes a list of all of them, so JSON Lines work too.
 
 ## Answers that stop in the middle
 
@@ -45,14 +45,20 @@ Line breaks and other control characters inside of a text are fine as well.
 
 ## Backslashes
 
+In JSON, each backslash of a text needs a second one. Models often forget it in code, in LaTeX and in the paths of Windows.
+
 | The text | What you get |
 |---|---|
-| `{"path": "C:\Users\me"}` | `{"path": "C:\\Users\\me"}` |
+| `{"path": "C:\Users\me\new.txt"}` | `{"path": "C:\\Users\\me\\new.txt"}` |
+| `{"code": "re.split('\s+', x)\nprint(x)"}` | `{"code": "re.split('\\s+', x)\nprint(x)"}` |
+| `{"math": "\nu = \alpha\nand so on"}` | `{"math": "\\nu = \\alpha\nand so on"}` |
 | `{"math": "\frac{1}{2}",}` | `{"math": "\\frac{1}{2}"}` |
 | `{\"a\": \"b\"}` | `{"a": "b"}` |
 | `{&quot;a&quot;: 1}` | `{"a": 1}` |
 
-`\f` is a real escape in JSON, a form feed. In a text that is broken anyway and where a command of LaTeX starts there, it is read as the command.
+JSON has no `\s`, so that can only be a backslash and an `s`. But it does have `\n`, `\t`, `\r`, `\b` and `\f`. In the first row, `\n` is the start of a name, in the second one the end of a line, and in the third one both. To tell them apart, the repair looks at what is around them, and at the other backslashes in the same text. That can go wrong, and [here is how often it does](benchmarks.md#real-files).
+
+Valid JSON is taken at its word: `{"path": "C:\temp"}` has a tab in it, as JSON says. There is one exception, because nobody writes that on purpose: if there are other words around the JSON, paths like this one and commands like `\frac` count as broken.
 
 ## Commas, colons and brackets
 

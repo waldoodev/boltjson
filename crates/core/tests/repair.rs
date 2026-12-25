@@ -110,9 +110,17 @@ fn the_look_stays_the_same() {
 
 #[test]
 fn nothing_to_repair() {
-    for text in
-        ["", " \n", "Sorry, I cannot do that.", "\"Yes\" is what I would say.", "```\n```", ":"]
-    {
+    for text in [
+        "",
+        " \n",
+        "Sorry, I cannot do that.",
+        "\"Yes\" is what I would say.",
+        "```\n```",
+        ":",
+        "Run this:\n```sh\n5\n```\nOK?",
+        "Run this:\n```\nmake all\n```\nOK?",
+        "It is ```5``` or so.",
+    ] {
         let error = boltjson::repair(text).unwrap_err();
         assert_eq!(error.kind, boltjson::ErrorKind::NoJson, "{text}");
     }
@@ -333,6 +341,13 @@ fn json_in_strings() {
         (
             r#"[",", ":", "{", "}", "[", "]", '"', "'"]"#,
             r#"[",", ":", "{", "}", "[", "]", "\"", "'"]"#,
+        ),
+        // There is a comment in the JSON, or something that only looks like one.
+        ("{\"a\": \"{ // one\n\"b\": 1}\", \"c\": 2}", r#"{"a": "{ // one\n\"b\": 1}", "c": 2}"#),
+        ("{\n  \"a\": \"{//{\\ }\",\n  \"b\": 1\n}", r#"{"a": "{//{\\ }", "b": 1}"#),
+        (
+            "{\n  \"a\": \"[ // {\\d}\",\n  \"b\": {\"c\": 1}\n}",
+            r#"{"a": "[ // {\\d}", "b": {"c": 1}}"#,
         ),
     ]);
 }
@@ -638,6 +653,134 @@ fn escapes() {
     ]);
 }
 
+/// Each case is what stands between the quotes of a string, and what it means. Without the second
+/// one, it means all that is there.
+fn check_strings(cases: &[(&str, Option<&str>)]) {
+    let mut wrong = 0;
+    for &(text, expected) in cases {
+        let expected = expected.unwrap_or(text);
+        let document = format!("Here you are:\n```json\n{{\"a\": \"{text}\", \"b\": 1}}\n```");
+        let found = repaired(&document);
+        if found != serde_json::json!({"a": expected, "b": 1}) {
+            println!("text      {text}\nexpected  {expected:?}\nfound     {found}\n");
+            wrong += 1;
+        }
+    }
+    assert_eq!(wrong, 0, "of {} cases", cases.len());
+}
+
+#[test]
+fn backslashes_in_paths() {
+    check_strings(&[
+        (r"C:\Users\bob\Lib\test\test_dtrace.py", None),
+        (r"Python312\Lib\test\test_dtrace.py", None),
+        (r"C:\Users\bob\Lib\site-packages\pip\_internal\cli.py", None),
+        (r"pip\_vendor\rich\_cell_widths.py", None),
+        (r"flask\__init__.py", None),
+        (r"a.io-1949cf8c6b5b557f\r-efi-7.2.0\src\lib.rs", None),
+        (r"Git\usr\share\vim\indent\r.vim", None),
+        (r"libc\src\new\netbsd\mod.rs", None),
+        (r"C:\Program Files\nodejs\npm.cmd", None),
+        (r"C:\Program Files (x86)\new\x.cmd", None),
+        (r"C:\temp\", None),
+        (r"C:\x86\x509.rs", None),
+        (r"\\server\share\new\file.txt", None),
+        (r"\\?\C:\new\file.txt", None),
+        (r"\\.\pipe\name \d", None),
+        // The end of a line can be directly after it, or directly before it.
+        (r"See src\type_traits.rs.\n\nNext, x\d", Some("See src\\type_traits.rs.\n\nNext, x\\d")),
+        (r"The files:\nsrc\app.py\nsrc\lib.py", Some("The files:\nsrc\\app.py\nsrc\\lib.py")),
+        (
+            r"zoneinfo\America\Toronto\nzoneinfo\America\New_York",
+            Some("zoneinfo\\America\\Toronto\nzoneinfo\\America\\New_York"),
+        ),
+        (r"one\ntwo\nsrc\main.rs", Some("one\ntwo\nsrc\\main.rs")),
+        (r"one\ntwo\nthree\nfour\dir\main.rs", Some("one\ntwo\nthree\nfour\\dir\\main.rs")),
+        (r"one\ntwo\nthree and four\new\dir", Some("one\ntwo\nthree and four\\new\\dir")),
+        (r"src\main.rs\tnew", Some("src\\main.rs\tnew")),
+        (r"cd C:\Users\bob\nthen run it.\nOK", Some("cd C:\\Users\\bob\nthen run it.\nOK")),
+        (r"C:\temp\nDone \d", Some("C:\\temp\nDone \\d")),
+        // These are no paths, but lists.
+        (r"a:\tfirst\nb:\tsecond \d", Some("a:\tfirst\nb:\tsecond \\d")),
+        (r"Capitals:\nA:\tParis\nC:\tRome \d", Some("Capitals:\nA:\tParis\nC:\tRome \\d")),
+        (r"Words:\nb:\tone\nc:\ttwo \d", Some("Words:\nb:\tone\nc:\ttwo \\d")),
+        (r"Q:\twhat? \d", Some("Q:\twhat? \\d")),
+        // What is in a path says nothing about the others.
+        (r"C:\x\n_a.json has (\alpha)\ne 5", None),
+        (r"C:\x\t_a.json has (\alpha)\to 5", None),
+    ]);
+}
+
+#[test]
+fn backslashes_in_code() {
+    check_strings(&[
+        (
+            r"import re\n\ni = 0\nm = re.match('\d+', x)\nu = 5\nnot x\nto = 3\n",
+            Some("import re\n\ni = 0\nm = re.match('\\d+', x)\nu = 5\nnot x\nto = 3\n"),
+        ),
+        (r"import re\ni = 0\ne = 5\nm = '\d'\n", Some("import re\ni = 0\ne = 5\nm = '\\d'\n")),
+        (
+            r"lo = 1\nmid = 2\n\tto = 3\n\ttan = 5\n\\d \w",
+            Some("lo = 1\nmid = 2\n\tto = 3\n\ttan = 5\n\\d \\w"),
+        ),
+        (r"a.\ne.g. \d", Some("a.\ne.g. \\d")),
+        (r"one\d\ntwo", Some("one\\d\ntwo")),
+        (r"if x:\n\to = 5 \d", Some("if x:\n\to = 5 \\d")),
+        (r"\\d+ \w", Some(r"\d+ \w")),
+        (r"^\\.\d+$", Some(r"^\.\d+$")),
+        // Which quote is open says if it needs a backslash.
+        (r"print('it\'s') \d", None),
+        (r"print('it\'s')", None),
+        (r"if x == '\'': pass", None),
+        (r"it\'s \d", Some(r"it's \d")),
+        (r"it\'s", Some("it's")),
+        (r"He said \'hi\'.", Some("He said 'hi'.")),
+        (r"it's about \'x\'", Some("it's about 'x'")),
+        (r"say 'x\nand \'y\'", Some("say 'x\nand 'y'")),
+        // These are two, because the other one has nobody doubled either.
+        (r"path.replace('\\', '/') \d", None),
+        (r"path.replace('\\', '/') \\d \w", Some(r"path.replace('\', '/') \d \w")),
+        (r"[^\\] \d", None),
+        (r"[^/\\]+\.py", None),
+        // Characters by their number.
+        (r"\x1b[31mred\x1b[0m", None),
+        (r"b'\xc3\xa9'", None),
+        (r"b'\x41'", None),
+        (r"The byte `\xff` is wrong.", None),
+        (r"\x3cb\x3e", Some("<b>")),
+        (r"caf\xe9", Some("café")),
+        // Markdown.
+        (r"snake\_case and \_\_init\_\_", Some("snake_case and __init__")),
+        (r"/\_.*/", None),
+        // The command of a shell goes on, but not the string of a program.
+        (r"docker run \\\n  -p 80", Some("docker run \\\n  -p 80")),
+        ("docker run \\\n  -p 80", None),
+        ("docker run \\\r\n  -p 80", None),
+        ("one\\\ntwo", Some("one\ntwo")),
+    ]);
+}
+
+#[test]
+fn backslashes_in_latex() {
+    check_strings(&[
+        (r"$\nu = \alpha$", None),
+        (r"E = h\nu and \alpha", None),
+        (r"\frac{h\nu}{2}", None),
+        (r"x \to \infty, \tan x", None),
+        (r"A^\top \neq B", None),
+        (r"\boxed{5}", None),
+        (r"\frac{1}{2}\ne\frac{1}{3}", None),
+        (r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}", None),
+        (
+            r"The frequency \nu is \alpha.\n\nNext line.",
+            Some("The frequency \\nu is \\alpha.\n\nNext line."),
+        ),
+        (r"p \nmid q \in X\nThe rest", Some("p \\nmid q \\in X\nThe rest")),
+        (r"a.\ne.g. \alpha", Some("a.\ne.g. \\alpha")),
+        (r"\alpha\nnot \beta", Some("\\alpha\nnot \\beta")),
+    ]);
+}
+
 #[test]
 fn json_in_a_longer_text() {
     check(&[
@@ -770,6 +913,13 @@ fn single_values() {
         ("\"a\", \"b", r#"["a", "b"]"#),
         (r#"\"text\""#, r#""text""#),
         ("&quot;text&quot;", r#""text""#),
+        // Models are asked for one word or number as well, and then they talk about it.
+        ("Here it is:\n```json\n\"text\"\n```\nAnything else?", r#""text""#),
+        ("Sure!\n\n```\nTrue\n```", "true"),
+        ("The answer:\n  ```json\n  42\n  ```\nIt is 6 * 7.", "42"),
+        ("```json\n5\n```\nand\n```json\n\"six\"\n```\n", r#"[5, "six"]"#),
+        ("Use\n```python\n5\n```\nand you get\n```json\n\"six\"\n```", r#""six""#),
+        ("```json\n5\n```\nor\n```json\n{\"a\": 1}\n```", r#"{"a": 1}"#),
     ]);
 }
 

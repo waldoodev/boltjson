@@ -1,17 +1,21 @@
 """Puts real files into JSON, writes something around it like language models do, and checks that nothing in them changes.
 
 Usage: python -X utf8 -I tools/real_files.py FOLDER_WITH_BOLTJSON FOLDER ... [--damage KIND] [--seconds N] [--show N]
+                                             [--count N] [--with json_repair] [--save FILE]
 
-FOLDER is any folder with source code or other texts. These are the kinds of damage:
+FOLDER is any folder with source code or other texts. `--with` is for a comparison: the first folder has to be the one of
+this library then. `--save` adds the result to a file for bench/report.py. These are the kinds of damage:
 
     none      There is nothing wrong with the JSON. That is the default.
     cut       It ends in the middle of the text, or right after it.
     single    Backslashes that JSON does not know stand alone, like in "\\d+". Models often do this with code.
-    latex     The same with all backslashes, but only parts of files with LaTeX in them.
-    paths     The same in sentences with the names of the files.
+    raw       No backslash of the text has a second one, but only parts of files where the text can be told from it.
+    latex     The same for parts of files with LaTeX in them.
+    paths     The same for sentences with the names of the files.
 """
 import argparse
 import collections
+import functools
 import json
 import os
 import random
@@ -29,6 +33,8 @@ AROUND = [
     "Sure! {}",
 ]
 LATEX = re.compile(r"\\(?:frac|alpha|beta|gamma|sigma|lambda|sum|int|sqrt|math[a-z]+|left|cdot|partial|leq?|geq?|infty|pi|mu|in)(?![a-zA-Z])")
+# Without a second backslash, nobody can tell these from the escapes of JSON.
+UNCLEAR = {"raw": re.compile(r'\\(?:[bfnrtu"/\\\t\r\n]|$)'), "latex": re.compile(r'\\(?:[bfnrtu](?![a-z]{2})|["/\r\n]|\\[a-zA-Z"]|$)')}
 SENTENCES = [
     "Open {} first, then look at {}.",
     "{}",
@@ -61,9 +67,18 @@ def texts_in(path, damage, rng):
             text = file.read(200_000)
     except (OSError, ValueError):
         return []
-    if damage == "latex":
-        return [part for part in re.split(r"\r?\n(?:[ \t]*\r?\n)+", text) if LATEX.search(part)]
+    if damage in ("latex", "raw"):
+        parts = [part for part in re.split(r"\r?\n(?:[ \t]*\r?\n)+", text) if "\\" in part and not UNCLEAR[damage].search(part)]
+        return [part for part in parts if bool(LATEX.search(part)) == (damage == "latex")]
     return [text] if text.strip() else []
+
+
+def is_valid(document):
+    try:
+        json.loads(document)
+        return True
+    except ValueError:
+        return False
 
 
 def cut(document, text, rng):
@@ -83,19 +98,28 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("boltjson")
     parser.add_argument("folders", nargs="+")
-    parser.add_argument("--damage", choices=["none", "cut", "single", "latex", "paths"], default="none")
+    parser.add_argument("--damage", choices=["none", "cut", "single", "raw", "latex", "paths"], default="none")
     parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--count", type=int, help="stop after so many texts")
     parser.add_argument("--show", type=int, default=20)
+    parser.add_argument("--with", dest="library", choices=["boltjson", "json_repair"], default="boltjson")
+    parser.add_argument("--save")
     parser.add_argument("--only", help="show only changes with this in the text around them")
     options = parser.parse_args()
     sys.path.insert(0, options.boltjson)
-    import boltjson
+    if options.library == "boltjson":
+        import boltjson
+
+        repair = functools.partial(boltjson.loads, repair=True)
+    else:
+        from json_repair import loads as repair
 
     rng, count, size, wrong, kinds = random.Random(5), 0, 0, [], collections.Counter()
+    needed = only_spaces = 0
     start = time.time()
 
     def test(path, text):
-        nonlocal count, size
+        nonlocal count, size, needed, only_spaces
         document = json.dumps({"path": os.path.basename(path), "content": text, "is_new": True}, ensure_ascii=rng.random() < 0.5, indent=rng.choice([None, 2]))
         whole = rng.choice(AROUND)
         if options.damage == "cut":
@@ -103,29 +127,47 @@ def main():
             whole = whole[: whole.index("{}") + 2]
         elif options.damage != "none":
             # Two of them next to each other can mean anything.
-            unknown = r'(?<!\\)\\\\(?!["\\/bfnrtu])' if options.damage == "single" else r'(?<!\\)\\\\(?!["\\/])'
-            document, found = re.subn(unknown, r"\\", document)
-            if not found:
+            if options.damage == "single":
+                document, found = re.subn(r'(?<!\\)\\\\(?!["\\/bfnrtu])', r"\\", document)
+            else:
+                document, found = re.subn(r"\\\\", r"\\", document)
+            if not found or is_valid(document):
                 return
         whole = whole.replace("{}", document)
-        count, size = count + 1, size + len(text)
+        count, size = count + 1, size + len(whole.encode())
+        begin = time.perf_counter()
         try:
-            got = boltjson.loads(whole, repair=True)["content"]
+            got = repair(whole)["content"]
         except Exception as error:
             wrong.append((path, f"{type(error).__name__}: {str(error)[:200]}"))
             return
-        if got != text:
+        finally:
+            needed += time.perf_counter() - begin
+        if not isinstance(got, str):
+            wrong.append((path, f"{str(got)[:60]!r} instead of a text"))
+        elif got != text:
+            only_spaces += got == text.rstrip()
             at = next((i for i, (a, b) in enumerate(zip(got, text)) if a != b), min(len(got), len(text)))
             slash = text.rfind("\\", 0, at + 2)
             kinds["\\" + text[slash + 1 : slash + 2] if slash > at - 3 else repr(text[at : at + 1])] += 1
             wrong.append((path, f"{got[max(0, at - 30):at + 30]!r} instead of {text[max(0, at - 30):at + 30]!r}"))
 
     for path in files_in(options.folders, rng):
-        if time.time() - start > options.seconds:
+        if time.time() - start > options.seconds or options.count is not None and count >= options.count:
             break
         for text in texts_in(path, options.damage, rng):
             test(path, text)
-    print(f"{count} texts with {size / 1e6:.1f} MB in {time.time() - start:.0f} s, {len(wrong)} of them changed")
+    print(f"{count} texts with {size / 1e6:.1f} MB in {needed:.1f} s, {len(wrong)} of them changed, {only_spaces} only at the end")
+    if options.save:
+        all_kinds = {}
+        if os.path.exists(options.save):
+            with open(options.save, encoding="utf-8") as file:
+                all_kinds = json.load(file)
+        found = {"texts": count, "bytes": size, "seconds": round(needed, 3), "changed": len(wrong), "only_spaces": only_spaces}
+        all_kinds.setdefault(options.damage, {})[options.library] = found
+        with open(options.save, "w", encoding="utf-8", newline="\n") as file:
+            json.dump(all_kinds, file, indent=2)
+            file.write("\n")
     print("  ".join(f"{kind} {many}" for kind, many in kinds.most_common(40)))
     for path, what in [pair for pair in wrong if options.only is None or options.only in pair[1]][: options.show]:
         print(f"  {path}\n      {what}")

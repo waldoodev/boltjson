@@ -32,7 +32,7 @@ CI runs the same checks and all tests, on Windows, macOS and Linux and on every 
 - No `unsafe` outside of `crates/peek`. The compiler refuses it there anyway. The rules for `peek` are at the top of its `lib.rs`, and a change that weakens one of them won't be merged, no matter how much faster it is.
 - What was remembered from other documents may only change the speed, never the result.
 - If a change is meant to make something faster, say what you measured, and with what. `bench/py_race.py` compares libraries.
-- The repair has two sets of documents. Look at failures in the first one as much as you want (`bench/repair/compare.py --show KIND`). The held-out ones are only for the totals. Otherwise the number in the README would mean nothing.
+- The repair has two sets of documents. Look at failures in the first one as much as you want (`bench/repair/compare.py --show KIND`). The held-out ones are only for the totals. Otherwise the number in the README would mean nothing. `tools/real_files.py` puts any files of yours into answers, breaks them, and shows what comes out in another way than it went in.
 - Comments say why, not what.
 - No new dependency without a good reason.
 

@@ -1,0 +1,82 @@
+{
+  "none": {
+    "boltjson": {
+      "texts": 2000,
+      "bytes": 19216423,
+      "seconds": 0.059,
+      "changed": 0,
+      "only_spaces": 0
+    },
+    "json_repair": {
+      "texts": 2000,
+      "bytes": 19216423,
+      "seconds": 0.064,
+      "changed": 0,
+      "only_spaces": 0
+    }
+  },
+  "cut": {
+    "boltjson": {
+      "texts": 2000,
+      "bytes": 11375671,
+      "seconds": 0.09,
+      "changed": 0,
+      "only_spaces": 0
+    },
+    "json_repair": {
+      "texts": 2000,
+      "bytes": 11375671,
+      "seconds": 21.539,
+      "changed": 979,
+      "only_spaces": 431
+    }
+  },
+  "paths": {
+    "boltjson": {
+      "texts": 2000,
+      "bytes": 491854,
+      "seconds": 0.008,
+      "changed": 37,
+      "only_spaces": 0
+    },
+    "json_repair": {
+      "texts": 2000,
+      "bytes": 491854,
+      "seconds": 0.16,
+      "changed": 1516,
+      "only_spaces": 0
+    }
+  },
+  "single": {
+    "boltjson": {
+      "texts": 2000,
+      "bytes": 69616428,
+      "seconds": 0.576,
+      "changed": 51,
+      "only_spaces": 0
+    },
+    "json_repair": {
+      "texts": 2000,
+      "bytes": 69616428,
+      "seconds": 131.655,
+      "changed": 1914,
+      "only_spaces": 440
+    }
+  },
+  "raw": {
+    "boltjson": {
+      "texts": 2088,
+      "bytes": 3907612,
+      "seconds": 0.043,
+      "changed": 157,
+      "only_spaces": 0
+    },
+    "json_repair": {
+      "texts": 2088,
+      "bytes": 3907612,
+      "seconds": 1.18,
+      "changed": 563,
+      "only_spaces": 41
+    }
+  }
+}

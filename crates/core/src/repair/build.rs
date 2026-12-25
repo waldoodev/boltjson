@@ -1,6 +1,7 @@
 //! Putting a document together again: members, items and values.
 
 use super::brackets::Open;
+use super::escapes::About;
 use super::fit::Fit;
 use super::look::{Kind, Quote, Text};
 use super::out::Out;
@@ -279,7 +280,9 @@ impl<'a, 't> Repair<'a, 't> {
         }
         self.begin(at);
         self.out.add("\"");
-        self.out.contents(text.part(start, end), true, false);
+        let quote = text.quote(at).and_then(|(quote, _)| quote.byte());
+        let about = About { is_name: true, quote, ..About::default() };
+        self.out.contents(text.part(start, end), about);
         self.out.add("\":");
         if let Some(open) = self.open.last_mut() {
             open.is_bare = text.quote(at).is_none();
@@ -536,7 +539,7 @@ impl<'a, 't> Repair<'a, 't> {
     /// Writes the text between these two places as a string.
     fn contents(&mut self, start: usize, end: usize, after: usize) {
         self.out.add("\"");
-        self.out.contents(self.text.part(start, end), false, false);
+        self.out.contents(self.text.part(start, end), About::default());
         self.out.add("\"");
         self.at = after;
     }
@@ -568,8 +571,10 @@ impl<'a, 't> Repair<'a, 't> {
     fn string(&mut self, at: usize, quote: Quote, len: usize, is_escaped: bool) {
         self.out.add("\"");
         let mut found = self.find_string(at, quote, len, is_escaped);
+        let mut kind = quote;
         loop {
-            self.out.contents(self.text.part(found.start, found.end), false, found.is_cut);
+            let about = About { is_cut: found.is_cut, quote: kind.byte(), ..About::default() };
+            self.out.contents(self.text.part(found.start, found.end), about);
             self.at = found.after;
             // `"a" + "b"`
             let mut next = self.text.skip_after(self.at);
@@ -581,6 +586,7 @@ impl<'a, 't> Repair<'a, 't> {
             }
             let Some((quote, len)) = self.text.quote(next) else { break };
             found = self.find_string(next, quote, len, false);
+            kind = quote;
         }
         self.out.add("\"");
     }
@@ -604,7 +610,7 @@ impl<'a, 't> Repair<'a, 't> {
             return self.out.add(&number);
         }
         self.out.add("\"");
-        self.out.contents(content, false, false);
+        self.out.contents(content, About::default());
         self.out.add("\"");
     }
 

@@ -1,11 +1,10 @@
 //! Finding the JSON in a longer text.
 
 use super::build::Start;
-use super::escapes::{unescaped, without_entities};
+use super::escapes::{About, unescaped, without_entities};
 use super::look::{Effort, Kind, Text};
 use super::out::Out;
 use super::words;
-use crate::error::{Error, ErrorKind, Result};
 
 /// Where a document is.
 #[derive(Clone, Copy, Debug)]
@@ -228,9 +227,10 @@ fn start_of_block(text: &Text<'_>, at: usize, name: &str) -> Option<Start> {
     is_start.then_some(Start::Bracket)
 }
 
-/// There are no brackets in the text. If it is nothing but one value, that is fine as well.
-pub(super) fn single_value(all: &str, out: &mut Out) -> Result<()> {
-    let mut content = all.trim().trim_end_matches(',').trim_end();
+/// There is no list and no object in the text. If it is nothing but one value, that is fine as well,
+/// and so are values that have a block of code for themselves. Returns how many there are.
+pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> usize {
+    let mut content = text.all.trim().trim_end_matches(',').trim_end();
     if let Some(rest) = content.strip_prefix("```") {
         let rest = rest.trim_end_matches('`').trim();
         // The first word can be the name of the language.
@@ -239,30 +239,54 @@ pub(super) fn single_value(all: &str, out: &mut Out) -> Result<()> {
             _ => rest,
         };
     }
+    if single_value(content, "", out).is_some() {
+        return 1;
+    }
+    let (mut count, mut at) = (0, 0);
+    while let Some(fence) = text.find(at, "```") {
+        let (name, inside) = text.fence(fence);
+        let end = text.end_of_block(inside);
+        let is_json = name.is_empty() || name.to_ascii_lowercase().starts_with("json");
+        if is_json && text.column(fence).is_some() {
+            let before = if count > 0 { ", " } else { "" };
+            count +=
+                usize::from(single_value(text.part(inside, end).trim(), before, out).is_some());
+        }
+        at = end.max(inside) + 3;
+    }
+    count
+}
+
+/// Adds the only value that is in a text, with something before it. There is nothing if it is something
+/// else.
+fn single_value(content: &str, before: &str, out: &mut Out) -> Option<()> {
     if let Some(word) = words::known(content) {
+        out.add(before);
         out.add(word);
-        return Ok(());
+        return Some(());
     }
     if let Some(number) = words::number(content) {
+        out.add(before);
         out.add(&number);
-        return Ok(());
+        return Some(());
     }
     let effort = Effort::new(content);
     let text = Text::new(content, &effort);
-    let nothing = Error { kind: ErrorKind::NoJson, position: 0 };
-    let (quote, len) = text.quote(0).ok_or(nothing)?;
+    let (quote, len) = text.quote(0)?;
     let last = content.char_indices().next_back().map_or(0, |(at, _)| at);
     let is_end = text.quote(last).is_some_and(|(other, _)| quote.ends_with(other));
     let end = match last >= len && is_end {
         true => last,
         // The last quote is missing, but this is only sure if there are no others.
         false if text.next_quote(len, quote).is_none() => content.len(),
-        false => return Err(nothing),
+        false => return None,
     };
+    out.add(before);
     out.add("\"");
-    out.contents(text.part(len, end), false, end == content.len());
+    let about = About { is_cut: end == content.len(), quote: quote.byte(), ..About::default() };
+    out.contents(text.part(len, end), about);
     out.add("\"");
-    Ok(())
+    Some(())
 }
 
 /// If all quotes of a document have a backslash, or are written in the way of web pages, then
