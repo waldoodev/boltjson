@@ -27,7 +27,7 @@ from test_collector import LARGE, is_locked, leave_it_as_it_was  # noqa: F401
 from test_leaks import nothing_stays
 from test_types import MOMENTS, nearly
 from test_types_repair import Mood, scramble
-from things import ROUNDS, SEED, difference, newer
+from things import PATIENCE, ROUNDS, SEED, difference, newer
 
 pydantic = pytest.importorskip("pydantic", minversion="2.10")
 from pydantic import (  # noqa: E402
@@ -3877,7 +3877,7 @@ def test_unions_of_models_at_each_of_many_levels():
         start = time.perf_counter()
         for kind in (NamedLevel | SizedLevel, SizedLevel | NamedLevel):
             assert difference(boltjson.loads(text, type=kind, repair=True), value) is None, depth
-        assert time.perf_counter() - start < 20
+        assert time.perf_counter() - start < 20 * PATIENCE
 
 
 def test_the_members_that_a_model_keeps():

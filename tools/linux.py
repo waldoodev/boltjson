@@ -1,6 +1,6 @@
 """Runs all tests on Linux, on a PC that only has Windows: with a processor from Intel, and with one from ARM.
 
-Usage: python -I tools/linux.py [x86_64 aarch64] [--python 3.14 3.15t ...] [--engine] [--rounds N] [--seed N] [-k WHAT]
+Usage: python -I tools/linux.py [x86_64 aarch64] [--python 3.14 3.15t ...] [--engine] [--rounds N] [--seed N] [-k WHAT] [--parts 0 1 ...]
 
 Without --python, only the engine is tested, and --engine tests both. For Python, WHAT is what pytest takes, and for the
 engine it is a part of the name of a file with tests. QEMU does the work of the processor, so nothing here says how fast
@@ -227,7 +227,8 @@ def pack(arch, args, version, jobs, engine=(), package=None):
     for program in engine:
         files.add(f"engine/{program}", engine[program].read_bytes())
     if package:
-        for name in ("README.md", "CONTRIBUTING.md", "LICENSE-MIT", "LICENSE-APACHE", "crates", "docs", "tests", "bench/data"):
+        for name in ("README.md", "CONTRIBUTING.md", "LICENSE-MIT", "LICENSE-APACHE", "crates", "docs", "tests", "python/boltjson/__main__.py",
+                     "bench/data"):
             for file in [ROOT / name] if (ROOT / name).is_file() else sorted((ROOT / name).rglob("*")):
                 if file.is_file() and "__pycache__" not in file.parts:
                     files.add("boltjson/" + file.relative_to(ROOT).as_posix(), file.read_bytes())
@@ -274,6 +275,7 @@ def main():
     parser.add_argument("--at-once", type=int, default=4)
     parser.add_argument("--lines", type=int, default=60)
     parser.add_argument("-k", default="")
+    parser.add_argument("--parts", type=int, nargs="*", default=range(PARTS), help="only these parts of the Python tests")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     get_programs()
@@ -288,8 +290,8 @@ def main():
             else:
                 engine, package = {}, build_package(arch, version)
                 command = f"/python/bin/python3 -m pytest -p part tests -q -p no:cacheprovider -k '{args.k}'"
-                jobs = [f"PART={number}/{PARTS} {command}" for number in range(PARTS)]
-                names = [f"part {number}" for number in range(PARTS)]
+                jobs = [f"PART={number}/{PARTS} {command}" for number in args.parts]
+                names = [f"part {number}" for number in args.parts]
             files = pack(arch, args, version, jobs, engine, package)
             with ThreadPoolExecutor(args.at_once) as pool:
                 found = list(pool.map(lambda i: start(arch, files, i + 1, f"{arch} {version} {names[i]}"), range(len(jobs))))

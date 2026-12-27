@@ -36,6 +36,8 @@ needs_orjson = pytest.mark.skipif(orjson is None, reason="there is no orjson for
 
 ROUNDS = int(os.environ.get("BOLTJSON_ROUNDS", "1"))
 SEED = int(os.environ.get("BOLTJSON_SEED", "1"))
+# Everything can take so many times as long, for computers that are not real.
+PATIENCE = int(os.environ.get("BOLTJSON_PATIENCE", "1"))
 HAS_LOCK = getattr(sys, "_is_gil_enabled", lambda: True)()
 calls = itertools.count()
 

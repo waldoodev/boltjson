@@ -23,7 +23,7 @@ import weakref
 import pytest
 
 import boltjson
-from things import difference, newer, outcome
+from things import PATIENCE, difference, newer, outcome
 
 T, K = typing.TypeVar("T"), typing.TypeVar("K")
 
@@ -2236,7 +2236,7 @@ def test_unions_at_each_level_take_no_time():
     text = f"[{', '.join([text] * 20)}]"
     start = time.perf_counter()
     assert len(boltjson.loads(text, type=list[Leaf | Branch])) == 20
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 5 * PATIENCE
 
 
 @dataclasses.dataclass
@@ -2263,7 +2263,7 @@ def test_trying_all_classes_takes_no_time():
                 assert caught.value.path == ("more",) * (depth - 1) + ("at",)
             else:
                 assert type(boltjson.loads(text, type=WithDate | WithId)) is WithDate
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 5 * PATIENCE
 
 
 @dataclasses.dataclass
@@ -2293,7 +2293,7 @@ def test_what_takes_too_long():
                     boltjson.loads(text, type=WithNumbers | WithWords, repair=repair)
                 assert caught.value.msg.endswith('.of[0] should be an int, but this is "y", and trying all other classes takes too long')
                 assert caught.value.path[-2:] == ("of", 0) and caught.value.doc[caught.value.pos:].startswith('"y"]}')
-            assert time.perf_counter() - start < 5
+            assert time.perf_counter() - start < 5 * PATIENCE
     # But the number of classes makes no difference.
     def check(self):
         if self.number != int(type(self).__name__[4:]):
@@ -2321,7 +2321,7 @@ def test_choosing_again_takes_no_time():
             assert result == WithWords(None, ["x"]) or depth >= 32
     text = f'{{"more": {{"of": [{", ".join(["5"] * 10_000)}, "x"]}}}}'
     assert boltjson.loads(f"[{', '.join([text] * 20)}]", type=list[WithNumbers | WithWords])[-1].more.of[-1] == "x"
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 5 * PATIENCE
 
 
 def test_a_better_class_at_each_of_many_levels():
@@ -2339,7 +2339,7 @@ def test_a_better_class_at_each_of_many_levels():
             for repair in (False, True):
                 start = time.perf_counter()
                 result, classes = boltjson.loads(text, type=First | Better, repair=repair), []
-                assert time.perf_counter() - start < 20
+                assert time.perf_counter() - start < 20 * PATIENCE
                 for i in reversed(range(depth)):
                     assert result.of == (middle(i, "x") if type(result) is better else small(i))
                     classes.append(type(result))

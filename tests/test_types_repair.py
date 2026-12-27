@@ -19,7 +19,7 @@ import pytest
 import boltjson
 import test_types
 from test_types import FINE, WRONG, Box, Cat, Circle, Color, Dog, Leaf, Level, Movie, Picky, Point, Rate, Relaxed, Square, User, WithDate, WithId, a_class
-from things import ROUNDS, SEED, difference, newer
+from things import PATIENCE, ROUNDS, SEED, difference, newer
 
 
 class Mood(enum.Enum):
@@ -1642,7 +1642,7 @@ def test_comparing_classes_takes_no_time():
                     with pytest.raises(boltjson.ValidationError) as caught:
                         boltjson.loads(document, type=WithDate | WithId, repair=True)
                     assert caught.value.path == ("more",) * (depth - 1) + ("at",)
-    assert time.perf_counter() - start < 10
+    assert time.perf_counter() - start < 10 * PATIENCE
 
 
 @dataclasses.dataclass
@@ -1704,7 +1704,7 @@ def test_other_kinds_of_the_same_member_take_no_time():
                 assert type(result) is AsItIs and result.items == [5]
                 assert difference(result.child, json.loads(inside)) is None
             inside = text
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 5 * PATIENCE
 
 
 def test_many_names_in_another_style_take_no_time():
@@ -1721,7 +1721,7 @@ def test_many_names_in_another_style_take_no_time():
     assert boltjson.loads("{" + ", ".join(f'"nextNode": {{"nodeId": {i}}}' for i in range(count)) + "}", type=Node, repair=True) == Node(0, Node(count - 1))
     result = boltjson.loads('{"x": "' + "y" * 1000 + '", "nextNode": ' + ('{"nextNode": ' * 900 + "null" + ', "nodeId": 5}' * 900) + "}", type=Node, repair=True)
     assert result.next_node.next_node.node_id == 5
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 5 * PATIENCE
 
 
 @pytest.mark.parametrize("before", [3, 5, 12, 30, 80])
