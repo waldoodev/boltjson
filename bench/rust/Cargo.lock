@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "boltjson"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bumpalo",
  "fearless_simd",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "boltjson-derive"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",

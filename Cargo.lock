@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "boltjson"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "boltjson-derive",
  "bumpalo",
@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "boltjson-derive"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "boltjson-peek"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "boltjson",
  "pyo3",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "boltjson-python"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "boltjson",
  "boltjson-peek",
