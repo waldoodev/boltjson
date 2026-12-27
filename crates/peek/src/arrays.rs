@@ -1,8 +1,8 @@
 //! Arrays of numpy.
 //!
 //! An array knows where its numbers are, how many there are, and what kind of numbers. Numpy tells
-//! all of this to other programs as well, but only one by one and in new objects, which takes longer
-//! than writing a short array. So this looks at the array itself.
+//! all of this to other programs as well, but only one by one and in new objects, which takes
+//! longer than writing a short array. So this looks at the array itself.
 //!
 //! As with everything in `places`, nothing here takes a layout for granted. All places are found
 //! with some arrays whose contents are known, and if there is any doubt, there are no `Arrays`.
@@ -53,9 +53,9 @@ macro_rules! plain {
             unsafe fn copy(from: *const u8, to: &mut [Self]) {
                 // SAFETY: the caller promises that they are there. Any bytes are a number.
                 //
-                // Another thread can be changing them right now, because numpy lets others run while
-                // it calculates. Then there are some old and some new ones, as with all programs that
-                // read arrays. After this, nobody else can change what was copied.
+                // Another thread can be changing them right now, because numpy lets others run
+                // while it calculates. Then there are some old and some new ones, as with all
+                // programs that read arrays. After this, nobody else can change what was copied.
                 unsafe { ptr::copy_nonoverlapping(from, to.as_mut_ptr().cast(), size_of_val(to)) }
             }
         }
@@ -172,8 +172,8 @@ impl Arrays {
             return None;
         }
         let array = array.as_ptr().cast::<u8>().cast_const();
-        // SAFETY: all arrays have these at the same places. The dtype is another object that belongs
-        // to the array, and there is a length for each dimension.
+        // SAFETY: all arrays have these at the same places. The dtype is another object that
+        // belongs to the array, and there is a length for each dimension.
         unsafe {
             let dtype = array.add(self.dtype).cast::<*const u8>().read();
             let flags = array.add(self.flags).cast::<c_int>().read();
@@ -205,8 +205,8 @@ impl Arrays {
         Some(Array { lens: all, count: lens.len(), element })
     }
 
-    /// Copies the elements from number `start` on. Returns `false` if they are not there, or if they
-    /// are something else.
+    /// Copies the elements from number `start` on. Returns `false` if they are not there, or if
+    /// they are something else.
     #[inline(always)]
     pub fn copy<T: Plain>(&self, array: &Bound<'_, PyAny>, start: usize, to: &mut [T]) -> bool {
         // SAFETY: nothing else happens until this function returns.

@@ -19,8 +19,9 @@
 //!   difference, or if this is another Python, there is no `Direct`, and with that no way to call
 //!   any of this. Then everything goes through the functions of Python.
 //!
-//! There are also classes whose objects always have the same thing at the same place, like the numbers
-//! of numpy. That place is not written down but found, with objects whose contents are known.
+//! There are also classes whose objects always have the same thing at the same place, like the
+//! numbers of numpy. That place is not written down but found, with objects whose contents are
+//! known.
 //!
 //! It is only there for writing. No text from outside ever gets here: reading, repairing and all
 //! that does not use this crate.
@@ -204,8 +205,8 @@ pub struct Spot {
     pub depth: usize,
 }
 
-/// How far a list has been written, or a dict without members that are expected, or one in the order
-/// of its names. For that, the position is the number of the next turn.
+/// How far a list has been written, or a dict without members that are expected, or one in the
+/// order of its names. For that, the position is the number of the next turn.
 #[derive(Clone, Copy)]
 pub struct Line {
     pub position: usize,

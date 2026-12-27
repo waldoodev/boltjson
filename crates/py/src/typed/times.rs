@@ -103,8 +103,8 @@ pub(crate) fn date_time<'py>(py: Python<'py>, text: &str) -> Option<Bound<'py, P
     Some(new.into_any())
 }
 
-/// The same, but only if it is written in the way that is most usual: `2026-12-24T18:30:00.5+01:00`. The
-/// zones are those of somebody else.
+/// The same, but only if it is written in the way that is most usual:
+/// `2026-12-24T18:30:00.5+01:00`. The zones are those of somebody else.
 pub(crate) fn moment<'py>(
     text: &str,
     zones: &Bound<'py, PyDict>,
@@ -161,7 +161,8 @@ pub(crate) fn time<'py>(py: Python<'py>, text: &str) -> Option<Bound<'py, PyAny>
     Some(PyTime::new(py, hour, minute, second, micros, zone.as_ref()).ok()?.into_any())
 }
 
-/// The number of a UUID like `12345678-1234-5678-1234-567812345678`, or of the same without the hyphens.
+/// The number of a UUID like `12345678-1234-5678-1234-567812345678`, or of the same without the
+/// hyphens.
 pub(crate) fn uuid(text: &str) -> Option<u128> {
     let has_hyphens = text.len() == 36;
     if !has_hyphens && text.len() != 32 {

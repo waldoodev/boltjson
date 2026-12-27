@@ -10,8 +10,10 @@ import types
 import typing
 
 from ..boltjson import dumps, loads  # type: ignore
-from .hints import filled, owner_of, parts_of_uuid, variables_of
-from .nodes import call, chained, FLOAT, itself, KEEP, members_in, Node, table, then, Unknown, unknown
+from .hints import about_member, filled, names_there, owner_of, parts_of_uuid, variables_of, Within
+from .nodes import (
+    call, chained, FLOAT, itself, KEEP, left_to, members_in, Node, other_names, table, then, Unknown, unknown,
+)
 from .values import plain
 
 # What `Field` can say in `Annotated` that is only for people.
@@ -44,20 +46,156 @@ def is_model(kind):
     return hasattr(typing.get_origin(kind) or kind, "__pydantic_validator__")
 
 
-def adapter_for(kind):
-    """What pydantic takes to read any other type."""
-    return sys.modules["pydantic"].TypeAdapter(kind).validate_json
+def config_of(kind):
+    """What a class says about all values in it. If this is None, then the config of the model around it counts for them."""
+    kind = typing.get_origin(kind) or kind
+    if hasattr(kind, "model_validate_json"):
+        return kind.model_config
+    if hasattr(kind, "__required_keys__"):
+        try:
+            kind = as_class(kind, {})
+        except TypeError:
+            return None  # No class can have these bases in this order, so pydantic refuses this type anyway.
+    return getattr(kind, "__pydantic_config__", None)
 
 
-def reader_for(kind):
-    """The same, but it is only worked out when there is something to read."""
+def as_class(kind, made):
+    """A TypedDict forgets what it was made from, but for pydantic, the config of those still counts. So this is a normal class
+    with the same bases, which inherits it. But pydantic does not find the config of something like `Base[int]`."""
+    if kind not in made:
+        bases = vars(kind).get("__orig_bases__", ())
+        config = {name: value for name, value in vars(kind).items() if name == "__pydantic_config__"}
+        made[kind] = type(kind.__name__, tuple(as_class(base, made) for base in bases if hasattr(base, "__required_keys__")), config)
+    return made[kind]
+
+
+class Around(typing.NamedTuple):
+    """What the models around a value say about it: the config that counts for it, and if it `is_called`.
+
+    If somebody has written the `__init__` of a model, pydantic calls that with objects of Python instead of JSON. Then it is
+    the same for everything inside of them, and that makes a difference if it chooses between several types."""
+    config: dict
+    is_called: bool
+
+
+ALONE = Around({}, False)
+
+
+def around_in(kind, around=ALONE):
+    """The same for what is inside of this class, if there is something around it already."""
+    config, is_called = config_of(kind), getattr(typing.get_origin(kind) or kind, "__pydantic_custom_init__", False)
+    return Around(around.config if config is None else config, around.is_called or bool(is_called))
+
+
+def adapter_for(kind, around=ALONE):
+    """What pydantic takes to read any other type, also if this is inside of a model."""
+    pydantic = sys.modules["pydantic"]
+    try:
+        adapter = pydantic.TypeAdapter(kind, config=around.config or None)
+    except pydantic.PydanticUserError:
+        if not around.config:
+            raise
+        # A class could have a config of its own, so this is not allowed for nothing but a class.
+        adapter = pydantic.TypeAdapter(typing.Optional[kind], config=around.config)
+    if not adapter.pydantic_complete:
+        # There is a name in it that nobody knows. If it is not here either, then the error says which one it is.
+        adapter.rebuild(raise_errors=True, _types_namespace=names_there())
+    return adapter
+
+
+def read_by(adapter, around=ALONE):
+    """The function that reads the JSON."""
+    if not around.is_called:
+        return adapter.validate_json
+    from_json = sys.modules["pydantic_core"].from_json
+    return lambda text: adapter.validate_python(from_json(text))
+
+
+def reader_for(kind, around=ALONE):
+    """Reads such a type. How to do that is only worked out when there is something to read."""
     read = None
 
     def ask(text):
         nonlocal read
-        read = read or adapter_for(kind)
+        read = read or read_by(adapter_for(kind, around), around)
         return read(text)
     return ask
+
+
+def read_as(read, kind, around=ALONE, is_clear=True):
+    """The function reads a union. If that does not work, or if it becomes something else, then the error is only about this one
+    of its classes. If its type does not make it clear what a dict was read as, then this returns `NotImplemented` for one that
+    is something else."""
+    alone, right = reader_for(kind, around), type_of(kind)
+
+    def ask(text):
+        try:
+            value = read(text)
+        except Exception:
+            alone(text)
+            raise
+        if right is not None and type(value) is not right:
+            alone(text)
+        elif right is dict and not is_clear and not alike(alone(text), value):
+            return NotImplemented
+        return value
+    return ask
+
+
+def alike(one, other):
+    """Two values were made of the same text. Was it also the same type that has made them? Something in them can be different
+    each time, and NaN is never equal to anything. So this only looks at the names and at the classes of all values."""
+    left, seen = [(one, other)], set()
+    while left:
+        one, other = left.pop()
+        if type(one) is not type(other):
+            return False
+        if not isinstance(one, (dict, list, tuple)) or id(one) in seen:
+            continue
+        seen.add(id(one))
+        if isinstance(one, dict):
+            names = [[name if type(name) is str else type(name) for name in value] for value in (one, other)]
+            if names[0] != names[1]:
+                return False
+            one, other = one.values(), other.values()
+        if len(one) != len(other):
+            return False
+        left += zip(one, other)
+    return True
+
+
+def own_kind(kind):
+    """The type itself, also if it is inside of a model."""
+    return kind.kind if type(kind) is Within else kind
+
+
+def type_of(kind):
+    """The class of what pydantic makes for this type, or None if that is not clear."""
+    origin = typing.get_origin(kind)
+    if origin is typing.Annotated:
+        return type_of(kind.__origin__)
+    if hasattr(kind, "__supertype__"):
+        return type_of(kind.__supertype__)
+    if isinstance(kind, typing.TypeVar):
+        return type_of(kind.__bound__)
+    if type(kind).__name__ == "TypeAliasType":
+        return type_of(kind.__value__)
+    if type(origin).__name__ == "TypeAliasType":
+        return type_of(filled(origin.__value__, dict(zip(origin.__type_params__, typing.get_args(kind)))))
+    kind = origin or kind
+    if not isinstance(kind, type):
+        return None
+    is_dict = kind.__module__ == "collections.abc" or issubclass(kind, dict) and hasattr(kind, "__required_keys__")
+    return dict if is_dict else kind
+
+
+def object_of(kind):
+    """The same, but if this is a root model, then it is about what is in it."""
+    made, seen = type_of(kind), []
+    while getattr(made, "__pydantic_root_model__", False) and made not in seen:
+        seen.append(made)
+        made = type_of(made.__pydantic_fields__["root"].annotation)
+    return made
 
 
 def has_own_reader(kind):
@@ -89,10 +227,7 @@ def complete(kind):
     """There can be types in a model that were not there yet when it was made. Pydantic looks for them where the model is used
     first, so this looks there as well. If it does not find them, its error says what to do."""
     if not getattr(kind, "__pydantic_complete__", True):
-        frame = sys._getframe()
-        while frame.f_back and frame.f_globals.get("__package__") == __package__:
-            frame = frame.f_back
-        names = {"raise_errors": False, "_types_namespace": dict(frame.f_locals)}
+        names = {"raise_errors": False, "_types_namespace": names_there()}
         if hasattr(kind, "model_rebuild"):
             kind.model_rebuild(**names)
         else:
@@ -102,14 +237,14 @@ def complete(kind):
 
 def fields_of(kind):
     """The members of a model of pydantic with their types. Then for each one that has to be there: the names that it can
-    have. The last thing is if the model also keeps all other members.
+    have. Then if the model also `keeps_others`, and which names are only other ones for the same member. The last
+    thing is what the members are called in the model, if they have another name in the JSON.
 
     Returns None if only the model itself knows what it does with them."""
     # For models, `Page[int]` is a class of its own, but not for dataclasses.
     kind, args = typing.get_origin(kind) or kind, typing.get_args(kind)
     values = variables_of(kind, args) if args else None
-    config = getattr(kind, "model_config", None) or getattr(kind, "__pydantic_config__", None) or {}
-    known, early = kind.__pydantic_decorators__, ("before", "wrap", "plain")
+    config, known, early = config_of(kind), kind.__pydantic_decorators__, ("before", "wrap", "plain")
     own_schema = getattr(kind, "__get_pydantic_core_schema__", None)
     if any(one.info.mode in early for one in (*known.model_validators.values(), *known.root_validators.values())) or (
             own_schema and own_schema.__module__ != "pydantic.main"):
@@ -117,25 +252,63 @@ def fields_of(kind):
     # Some have functions that get a value as it is.
     own = {name for one in (*known.field_validators.values(), *known.validators.values()) if one.info.mode in early
            for name in one.info.fields}
-    members, groups = {}, []
+    members, paths, needed = {}, {}, []
     for name, field in kind.__pydantic_fields__.items():
-        alias, names = field.validation_alias, []
-        for one in getattr(alias, "choices", [alias]) if config.get("validate_by_alias", True) else []:
-            if isinstance(one, str):
-                names.append(one)
-            elif one is not None:
-                members.setdefault(one.path[0], typing.Any)  # It is somewhere inside of this one.
-        if not names or config.get("populate_by_name") or config.get("validate_by_name"):
-            names.append(name)
-        # Those that are only different in their style are the same.
-        names = [one for i, one in enumerate(names) if plain(one) not in map(plain, names[:i])]
         is_own = name in own or "*" in own or comes_first(field.metadata)
         hint = filled(field.annotation, values.get(owner_of(kind, name), {})) if values else field.annotation
+        members[name], alias = typing.Any if is_own else hint, field.validation_alias
+        paths[name] = [getattr(one, "path", [one]) for one in getattr(alias, "choices", [alias]) if one is not None]
+        if field.is_required():
+            needed.append(name)
+    members, groups, *others = in_text(members, needed, paths, config, typing.Any)
+    return members, groups, keeps_others(config), *others
+
+
+def in_text(kinds, needed, paths, config, anything):
+    """What the members are called in the JSON, if this is where pydantic looks for them. Returns the same as `fields_of`, but
+    not if there can be others."""
+    members, groups, same, called = {}, [], {}, {}
+    for name, kind in kinds.items():
+        names = []
+        for path in paths.get(name, ()) if config.get("validate_by_alias", True) else ():
+            if len(path) == 1:
+                names.append(path[0])
+            else:
+                members.setdefault(path[0], anything)  # It is somewhere inside of this one.
+        if not names or config.get("populate_by_name") or config.get("validate_by_name"):
+            names.append(name)
+        names = list(dict.fromkeys(names))
+        same.update(dict.fromkeys(names[1:], names[0]))
+        called.update((one, name) for one in names if one != name)
         for one in names:
-            members.setdefault(one, typing.Any if is_own else hint)
-        if field.is_required() and not hasattr(alias, "path"):
-            groups.append(names)
-    return members, groups, config.get("extra") == "allow"
+            members.setdefault(one, kind)
+        if name in needed and all(len(path) == 1 for path in paths.get(name, ())):
+            groups.append(names)  # If it could also be inside of another member, nobody here knows if it is missing.
+    return members, groups, same, called
+
+
+def paths_inside(kind, hints, around):
+    """The same as `paths_of` for each member of a TypedDict, a NamedTuple or an ordinary dataclass inside of a model. The model
+    can make other names for all of them."""
+    defaults = [field.default for field in getattr(kind, "__dataclass_fields__", {}).values()]
+    about = [one for hint in hints for one in getattr(about_member(hint)[1], "__metadata__", ())]
+    if not around.config.get("alias_generator") and all(getattr(one, "validation_alias", None) is None for one in defaults + about):
+        return {}
+    try:
+        schema, known = adapter_for(typing.Optional[kind], around).core_schema, {}
+        while schema["type"] not in ("typed-dict", "dataclass-args", "arguments"):
+            known.update((one["ref"], one) for one in schema.get("definitions", ()))
+            schema = known[schema["schema_ref"]] if schema["type"] == "definition-ref" else schema.get("schema") or schema["arguments_schema"]
+    except Exception:
+        return {}  # Then there is something in it that only the outer model knows.
+    fields = schema["arguments_schema"] if schema["type"] == "arguments" else schema["fields"]
+    fields = fields.items() if isinstance(fields, dict) else [(field["name"], field) for field in fields]
+    return {name: paths_of(field) for name, field in fields}
+
+
+def keeps_others(config):
+    """Does a class with this config keep the members that it does not know? This is None if it refuses an object that has some."""
+    return {"allow": True, "forbid": None}.get(config.get("extra"), False)
 
 
 class Models:
@@ -174,7 +347,7 @@ class Models:
                 if node.list:
                     node.list = ("raw", read, [])
                 else:
-                    node.object = ("raw", read, [], None)
+                    node.object = left_to(read)
         return node
 
     def model(self, kind, says):
@@ -203,37 +376,39 @@ class Models:
         if is_usual(kind):
             read = kind.__pydantic_validator__.validate_json
         else:
-            read = kind.model_validate_json if hasattr(kind, "model_validate_json") else adapter_for(kind)
+            read = kind.model_validate_json if hasattr(kind, "model_validate_json") else adapter_for(kind).validate_json
         fields, whole = None if self.mode == "strict" else fields_of(kind), None if has_own_reader(kind) else kind
         if getattr(kind, "__pydantic_root_model__", False):
-            return self.root(read, 0 if fields is None else self.within().add(fields[0]["root"]), whole)
-        node = Node(says, object=("raw", read, [], None))
+            return self.root(read, 0 if fields is None else self.within(around_in(kind)).add(fields[0]["root"]), whole)
+        node = Node(says, object=left_to(read))
         node.of_pydantic = whole
         if fields is not None:
             members, *others = fields
-            members = self.within().members(kind, members)
-            node.object = ("raw", read, members, None) if self.mode == "careful" else ("open", members, read, *others)
+            members = self.within(around_in(kind)).members(kind, members)
+            is_careful = self.mode == "careful"
+            node.object = left_to(read, members, *others[1:]) if is_careful else ("open", members, read, *others)
         if takes_anything(kind):
             node.is_asked, node.list = True, ("raw", read, [])
             for name in Node.SCALARS:
                 setattr(node, name, ("json", read, True))
         return node
 
-    def asked(self, kind):
-        """Something else that only pydantic knows how to read."""
+    def asked(self, kind, around=ALONE):
+        """Something else that only pydantic knows how to read. It can be inside of a model."""
         self.is_ordered = True
         try:
             import pydantic  # type: ignore
-            adapter = pydantic.TypeAdapter(kind)
+            adapter = adapter_for(kind, around)
         except ImportError:
             raise unknown(kind, ", because that needs pydantic, and it is not installed") from None
-        except pydantic.PydanticUserError as error:
+        except (pydantic.PydanticUserError, pydantic.PydanticUndefinedAnnotation) as error:
             raise unknown(kind, f", because pydantic does not know all of it: {error.message}") from error
-        node = self.made(lambda: Core(self, adapter.core_schema).outer(kind))
+        # Much of what a config can say changes what becomes of a value, and the schema does not tell what it is.
+        node = self.made(lambda: Core(self, adapter.core_schema).outer(kind)) if around == ALONE else None
         if node:
             return node
         self.is_quiet = False
-        return self.root(adapter.validate_json, 0 if self.mode == "strict" else self.within().add(kind), kind)
+        return self.root(read_by(adapter, around), 0 if self.mode == "strict" else self.within(around).add(kind), kind)
 
     def root(self, read, number, whole=None):
         """A model that has no members. It is only another name for the value of this node, or for any value."""
@@ -244,26 +419,83 @@ class Models:
             node = self.anything(("json", read, True))
             items = old.list[1] if number and old.list else []
             node.list = ("raw", read, items if isinstance(items, list) else [items])
-            node.object = ("raw", read, *self.names_of([old.object] if number and old.object else []))
+            node.object = left_to(read, inside=[number] if number else [])
         node.is_asked, node.of_pydantic = True, whole
         return node
 
-    def names_of(self, objects):
-        """All members that somebody else can know who reads an object for one of these. If any other name is fine as well, then
-        this also returns the node for the members with such a name."""
-        members, other = {}, None
-        for object in objects:
+    def hides_names(self):
+        """What is inside of an object can tell which one of several classes it is for. Is there something in this plan that only
+        pydantic knows the names of?"""
+        objects = [node.object for node in self.nodes if node.object]
+        return any(how == "several" and len(rest[0]) > 1 for how, *rest in objects) and any(how == "raw" for how, *_ in objects)
+
+    def only_names(self):
+        """In the end, somebody else reads most of these nodes. But nobody else would notice a name in another style, or that the
+        right object is inside of another one, or that it was taken for a class that knows less of it. So what is known about
+        names is put together here, when all nodes are there."""
+        hows = [node.object or (None,) for node in self.nodes]
+        # These need no member at all, so any object would be fine for them.
+        easy = {at for at, (how, *rest) in enumerate(hows) if how == "open" and not rest[2]}
+        easy |= {at for at, (how, *rest) in enumerate(hows) if how == "several" and easy.intersection(rest[0])}
+
+        def classes_of(numbers):
+            """If an object can be for several classes, returns all of them, what kind of object each of them makes, and what is always
+            in there."""
+            numbers, classes = list(numbers), []
+            for number in numbers:
+                how, *rest = hows[number]
+                if how == "several":
+                    numbers += [at for at in (*rest[0], rest[1]) if at is not None and at not in numbers]
+                else:
+                    called, needed = (rest[5], rest[2]) if how == "open" else ({}, [])
+                    needed = [called.get(names[0], names[0]) for names in needed]
+                    classes.append((number, object_of(own_kind(self.kinds[number])), needed))
+            return classes if len(classes) > 1 else []
+
+        for number, (node, kind) in enumerate(zip(self.nodes, self.kinds)):
+            how, *rest = node.object or (None,)
+            if how == "raw" and rest[5]:
+                *names, keeps = self.names_of(rest[5])
+                node.object = (how, rest[0], *names, classes_of(rest[5]), keeps)
+            elif how in ("open", "several") and type(kind) is Within:
+                members, other, *names, keeps = self.names_of([number])
+                is_easy = number in easy and other is None
+                node.object = ("names", is_easy, members, other, *names, classes_of([number]), keeps)
+
+    def names_of(self, numbers):
+        """All members that somebody else can know who reads an object for one of these nodes. If any other name is fine as well,
+        then this also returns the node for the members with such a name. Then there is which names are for the same member, and
+        what the members are called in Python. That only makes sense for a single class. The last thing is if one of them keeps
+        members that it does not know."""
+        members, others, same, called, numbers, keeps = {}, set(), {}, {}, list(numbers), False
+        for number in numbers:
+            object = self.nodes[number].object or (None,)
             how, *rest = object
-            names, more = members_in(object), None
             if how == "several":
-                options = rest[0] if rest[1] is None else [*rest[0], rest[1]]
-                names, more = self.names_of([self.nodes[at].object for at in options])
-            elif how in ("dict", "raw"):
-                more = rest[0] if how == "dict" else rest[2]
-            other = more if other is None else other
-            for name, at in names:
-                members[name] = at if members.get(name, at) == at else 0
-        return list(members.items()), other
+                inside = [*rest[0], rest[1]]
+            else:
+                inside = rest[5] if how == "raw" else []
+            numbers += [at for at in inside if at is not None and at not in numbers]
+            if how == "dict" or how == "open" and rest[3]:
+                others.add(rest[0] if how == "dict" else 0)
+            elif how in ("raw", "names") and rest[2] is not None:
+                others.add(rest[2])
+            keeps = keeps or bool(others) or how in ("raw", "names") and rest[6]
+            called.update(rest[4] if how in ("raw", "names") else rest[5] if how == "open" else {})
+            for name, at in members_in(object):
+                members.setdefault(name, set()).add(at)
+            for name, first in other_names(object).items():
+                first = same.get(first, first)
+                if name != first:
+                    same[name] = first
+        members = [(name, self.any_of(found)) for name, found in members.items()]
+        return members, self.any_of(others) if others else None, same, called, keeps
+
+    def any_of(self, numbers):
+        """The node of a member of these nodes. Classes can have members with the same name, but of another type. Then there is no
+        node for it: what the classes make of it is looked at for each of them."""
+        found = {number for number in numbers if self.nodes[number].list or self.nodes[number].object} - {0}
+        return min(found or numbers) if len(found) < 2 else 0
 
     def ended(self, old, read):
         """The same as a node inside of a model, but in the end, the JSON of all of it goes to `read`."""
@@ -282,7 +514,13 @@ class Models:
         elif how == "open":
             new.object = (how, rest[0], read, *rest[2:])
         elif how == "several":
-            new.object = (how, [self.put(self.ended(self.nodes[at], read), read) for at in rest[0]], rest[1])
+            numbers, places = [], [*rest[0], *(at for at in rest[1:] if at is not None)]
+            kinds = [own_kind(self.kinds[at]) for at in places]
+            # A TypedDict makes a dict as well. If there are both, then pydantic is asked about each of them in the end.
+            is_clear = len(places) == len(rest[0]) or list(map(type_of, kinds)).count(dict) == 1
+            for at, kind in zip(places, kinds):
+                numbers.append(self.put(self.ended(self.nodes[at], read_as(read, kind, is_clear=is_clear)), kind))
+            new.object = (how, numbers[:len(rest[0])], *(numbers[len(rest[0]):] or [None]))
         return new
 
 
@@ -426,13 +664,21 @@ class Core:
         """Returns the class of a model if this is all that is said about it here. There could be more, or the class could be
         another one than it was when pydantic has worked out the outer model."""
         model, after = self.unwrapped(schema)
-        if model["type"] != "model" or not is_usual(model["cls"]):
+        if model["type"] != "model":
             return None
-        own = core_of(self.plan, model["cls"])
+        try:
+            complete(model["cls"])
+        except Exception:
+            return None  # The outer model knows more about it than anybody can find out here.
+        return model["cls"] if is_usual(model["cls"]) and self.is_still(model, after) else None
+
+    def is_still(self, schema, after=None):
+        """Is a class still what it was when pydantic has worked out the outer model?"""
+        own = core_of(self.plan, schema["cls"])
         itself, own_after = own.unwrapped(own.schema)
         # They can also have the same names for definitions that are not the same.
         pairs = [(definition, own.definitions[name]) for name, definition in self.definitions.items() if name in own.definitions]
-        return model["cls"] if all(same(*pair) for pair in [(model, itself), (after, own_after), *pairs]) else None
+        return all(same(*pair) for pair in [(schema, itself), (own_after if after is None else after, own_after), *pairs])
 
     def function(self, function):
         if function["type"] != "no-info":
@@ -471,7 +717,8 @@ class Core:
             return self.place(schema)
         except Unknown:
             self.plan.is_quiet = False
-            return self.plan.put(self.plan.root(self.reader(schema), self.plan.within().add(kind)), None)
+            inside = self.plan.within(around_in(self.kind))
+            return self.plan.put(self.plan.root(self.reader(schema), inside.add(kind)), None)
 
     def place(self, schema):
         kind = self.class_of(schema)
@@ -481,7 +728,7 @@ class Core:
 
     def nested(self, schema, kind):
         if self.unwrapped(schema)[0].get("root_model"):
-            self.check(schema, set())
+            self.check(schema)
         return self.plan.nested(kind)
 
     def value(self, schema):
@@ -663,14 +910,15 @@ class Core:
 
     def reader(self, schema, is_rare=False):
         """What pydantic makes of the text of a value. If this `is_rare`, it is only worked out when there is one."""
-        self.check(schema, set())
+        self.check(schema)
         definitions = list(self.definitions.values())
         whole = {"type": "definitions", "schema": schema, "definitions": definitions} if definitions else schema
         config, read = self.config, None
 
         def make():
-            # It must not take the models as they are now, but as they were.
-            return sys.modules["pydantic_core"].SchemaValidator(whole, config, _use_prebuilt=False).validate_json
+            # For the classes in it that have their own validator, this takes that one. So does pydantic, and it matters: a
+            # type that is there more than once goes by the config of the outermost class of its validator.
+            return sys.modules["pydantic_core"].SchemaValidator(whole, config, _use_prebuilt=True).validate_json
 
         def ask(text):
             nonlocal read
@@ -678,27 +926,52 @@ class Core:
             return read(text)
         return ask if is_rare else make()
 
-    def check(self, schema, seen):
-        """Some functions also get the other members of the model. Only pydantic can call them, when it makes all of it."""
+    def check(self, schema):
+        """Some functions also get the other members of the model. Only pydantic can call them, when it makes all of it. The same
+        is true if somebody has changed a class since then. For the outer model, that one stays what it was."""
+        classes = set()
+        self.look_at(schema, False, classes, set())
+        self.plan.checked |= classes
+
+    def look_at(self, schema, is_inside, classes, names):
+        """Does this for all parts of a schema. In the end, `classes` has the classes that are fine, and `names` the
+        definitions."""
         if isinstance(schema, dict):
-            if schema.get("type") == "with-info" or schema.get("default_factory_takes_data"):
+            what, name = schema.get("type"), (schema.get("schema_ref"), is_inside)
+            if not is_inside and (what == "with-info" or schema.get("default_factory_takes_data")):
                 raise Unusual
-            if schema.get("type") == "definition-ref" and schema["schema_ref"] not in seen:
-                seen.add(schema["schema_ref"])
-                self.check(self.definitions[schema["schema_ref"]], seen)
-            # In a model inside of this one, they get the members of that one. But a root model has none.
-            if schema.get("type") != "model" or schema.get("root_model"):
-                for name, value in schema.items():
-                    if name not in ("metadata", "serialization", "default", "expected", "members"):
-                        self.check(value, seen)
+            if what == "definition-ref" and name not in names:
+                names.add(name)
+                self.look_at(self.definitions[name[0]], is_inside, classes, names)
+            if what in ("model", "dataclass"):
+                # In a model inside of this one, these functions get the members of that one. But a root model has none.
+                is_inside = is_inside or what == "model" and not schema.get("root_model")
+                # The class of a generic dataclass is the one that it was made of.
+                if vars(schema["cls"]).get("__pydantic_complete__") and (what == "model" or "generic_origin" not in schema):
+                    if not self.is_still(schema):
+                        raise Unusual
+                    # So this is what the class itself says, and it is enough to look at that once. There can be a lot of copies:
+                    # one for each way that leads to the class.
+                    one = id(schema["cls"]), is_inside
+                    if one not in classes and one not in self.plan.checked:
+                        classes.add(one)
+                        own = core_of(self.plan, schema["cls"])
+                        own.look_inside(own.unwrapped(own.schema)[0], is_inside, classes, set())
+                    return
+            self.look_inside(schema, is_inside, classes, names)
         elif isinstance(schema, (list, tuple)):
             for value in schema:
-                self.check(value, seen)
+                self.look_at(value, is_inside, classes, names)
+
+    def look_inside(self, schema, *others):
+        for name, value in schema.items():
+            if name not in ("metadata", "serialization", "default", "expected", "members"):
+                self.look_at(value, *others)
 
 
 def paths_of(field):
     """Where the value of a member can be, if it has other names in the JSON. Mostly, such a path only has one step."""
-    alias = field.get("validation_alias")
+    alias = field.get("validation_alias", field.get("alias"))
     if alias is None or isinstance(alias, str):
         return [] if alias is None else [[alias]]
     return alias if isinstance(alias[0], list) else [alias]
@@ -802,20 +1075,43 @@ def sized(about):
     return check
 
 
+def is_missing(error):
+    return error["type"].startswith("missing") and not error["type"].startswith("missing_sentinel")
+
+
+def closest(errors, at):
+    """All of these are about the same value, which could be for several types, and the next step says for which one. Returns those
+    about the type that comes closest: one that takes this kind of value, and then the one with the fewest members missing. A dict
+    knows no members, so it is only the closest one if nothing else takes this kind."""
+    types = {}
+    for error in errors:
+        types.setdefault(str(error["loc"][at]), []).append(error)
+
+    def distance(name):
+        is_other_kind = any(len(error["loc"]) == at + 1 and error["type"].endswith("_type") for error in types[name])
+        return is_other_kind, name.startswith("dict["), sum(map(is_missing, types[name])), len(types[name])
+    return types[min(types, key=distance)]
+
+
 def explain(text, error):
     """What pydantic does not like: the way to it in this text, and why. The way comes as two lists, the names in it and the
     numbers in it. If a member is missing, no reason is needed."""
-    first, value, way = error.errors(include_url=False)[0], loads(text), []
-    is_missing = first["type"].startswith("missing") and not first["type"].startswith("missing_sentinel")
-    for step in first["loc"][:-1] if is_missing else first["loc"]:
+    errors, value, way, at = error.errors(include_url=False), loads(text), [], 0
+    while at < len(errors[0]["loc"]) - is_missing(errors[0]):
+        step = errors[0]["loc"][at]
         if isinstance(value, dict):
             names = [step] if step in value else [name for name in value if plain(name) == plain(str(step))]
         else:
             names = [step] if isinstance(value, list) and step in range(len(value)) else []
-        # Some of them are only there to say which one of several types this is about.
         if len(names) == 1:
             way, value = [*way, names[0]], value[names[0]]
-    if is_missing:
+            errors = [error for error in errors if error["loc"][at:at + 1] == (step,)]
+        else:
+            # This step is only there to say which one of several types it is about.
+            errors = closest([error for error in errors if len(error["loc"]) > at], at)
+        at += 1
+    first = errors[0]
+    if is_missing(first):
         way.append(first["loc"][-1])
     numbers = [step if isinstance(step, int) else None for step in way]
-    return [str(step) for step in way], numbers, "" if is_missing else first["msg"]
+    return [str(step) for step in way], numbers, "" if is_missing(first) else first["msg"]

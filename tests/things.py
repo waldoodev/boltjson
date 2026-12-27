@@ -21,10 +21,15 @@ try:
 except ImportError:
     orjson = None
 
-if sys.version_info >= (3, 11):
+# Before 3.12, pydantic only takes the `TypedDict` of `typing_extensions`, and this always comes with it. The `typing` of 3.10 has no
+# `Self`, no `NotRequired` and no generic named tuples yet.
+if sys.version_info >= (3, 12):
     import typing as newer
 else:
-    import typing_extensions as newer  # Self, NotRequired and generic named tuples are not in its typing yet.
+    try:
+        import typing_extensions as newer
+    except ImportError:
+        import typing as newer
 
 # There are versions of Python that it does not support, like those without the global lock.
 needs_orjson = pytest.mark.skipif(orjson is None, reason="there is no orjson for this Python")

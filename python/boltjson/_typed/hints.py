@@ -7,13 +7,47 @@ import typing
 VARARGS, VARKEYWORDS = 4, 8
 
 
+# These only say something about a member. What it is comes after them.
+ABOUT_MEMBER = ("Required", "NotRequired", "ReadOnly", "Final")
+
+
+def says_others(kind):
+    """Does a TypedDict say what the members with all other names are? That is new in Python 3.15. If it is made from another one,
+    then it is enough if that one says it."""
+    others = getattr(kind, "__extra_items__", None)
+    is_there = others is not None and repr(others).rpartition(".")[2] not in ("NoExtraItems", "Never")
+    return is_there or any(says_others(typing.get_origin(base) or base) for base in getattr(kind, "__orig_bases__", ()))
+
+
+def about_member(hint):
+    """What a hint says about a member, like `NotRequired`, and then its type."""
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if name_of(origin) in ABOUT_MEMBER:
+        said, kind = about_member(args[0])
+        return {name_of(origin), *said}, kind
+    if origin is typing.Annotated:
+        said, kind = about_member(args[0])
+        return said, typing.Annotated[(kind, *args[1:])] if said else hint
+    return set(), hint
+
+
+def names_there():
+    """The names in the function that has called boltjson. If somebody writes a class inside of a function, then this is the only
+    place where the others can be found by their names."""
+    frame = sys._getframe()
+    while frame.f_back and frame.f_globals.get("__package__") == __package__:
+        frame = frame.f_back
+    return dict(frame.f_locals)
+
+
 def hints_of(kind, function=None):
     """The types of all members of a class, or of all parameters of a function in it."""
     try:
         return typing.get_type_hints(function or kind, include_extras=True)
     except NameError:
-        # A class inside of a function does not find itself by its name.
-        return typing.get_type_hints(function or kind, None, {**vars(kind), kind.__name__: kind}, include_extras=True)
+        # A class inside of a function does not even find itself by its name.
+        names = {**names_there(), **vars(kind), kind.__name__: kind}
+        return typing.get_type_hints(function or kind, None, names, include_extras=True)
 
 
 def filled(hint, values):
@@ -120,8 +154,30 @@ def ordered(kind):
     return (kind, *map(ordered, args)) if args else kind
 
 
+def has_order(kind):
+    """Could somebody write the same type in another order? Not if there is only a union inside of a class, that one never changes."""
+    args = typing.get_args(kind)
+    is_union = typing.get_origin(kind) in (typing.Union, types.UnionType)
+    return is_union and len(args) - (type(None) in args) > 1 or any(map(has_order, args))
+
+
+class Within:
+    """Stands for a type inside of a model of pydantic. What the models around it say also counts there, see `Around`."""
+
+    def __init__(self, kind, around):
+        self.kind, self.key, self.around = kind, ordered(kind), around
+
+    def __eq__(self, other):
+        return type(other) is Within and self.key == other.key and self.around == other.around
+
+    def __hash__(self):
+        return hash((Within, self.key))
+
+
 def name_of(hint):
-    return getattr(hint, "_name", None) or getattr(hint, "__name__", None)
+    """The name of something in `typing`, like `Literal`. Somebody's own class could be called the same."""
+    is_there = getattr(hint, "__module__", None) in ("typing", "typing_extensions")
+    return getattr(hint, "_name", None) or getattr(hint, "__name__", None) if is_there else None
 
 
 @functools.cache

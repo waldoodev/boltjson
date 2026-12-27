@@ -610,8 +610,8 @@ fn is_in_formula(text: &[u8], slash: usize) -> bool {
     }
 }
 
-/// `\x..` is at the start of this text. Is it something that is only in code? That is a character that
-/// nobody can see, or the first byte of a longer one.
+/// `\x..` is at the start of this text. Is it something that is only in code? That is a character
+/// that nobody can see, or the first byte of a longer one.
 fn is_byte(text: &[u8]) -> bool {
     let byte = |text: &[u8]| hex(text.strip_prefix(b"\\x")?, 2);
     let is_more = || matches!(text.get(4..).and_then(byte), Some(0x80..0xC0));

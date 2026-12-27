@@ -1,8 +1,8 @@
 //! Keeps other threads away from an object while it is being read.
 //!
-//! With the global lock, there is nothing to do, because no other thread can run anyway. Without it,
-//! each object has a small lock of its own, and Python only changes a list or a dict while it holds
-//! that one. So whoever has it can read them in peace.
+//! With the global lock, there is nothing to do, because no other thread can run anyway. Without
+//! it, each object has a small lock of its own, and Python only changes a list or a dict while it
+//! holds that one. So whoever has it can read them in peace.
 
 #[cfg(Py_GIL_DISABLED)]
 pub(crate) use each::{Lock, Section, are_known};
@@ -71,14 +71,14 @@ mod each {
 
     /// No other thread can change the object as long as this is there.
     ///
-    /// Meanwhile, nothing must be done that could wait for something or run any Python code: the one
-    /// that it waits for could need this object. So only looking at objects is fine, taking new
+    /// Meanwhile, nothing must be done that could wait for something or run any Python code: the
+    /// one that it waits for could need this object. So only looking at objects is fine, taking new
     /// references to them, and `Lock::now`.
     ///
-    /// Above all, no reference must be dropped, even if it is not the last one. The object can belong
-    /// to another thread, and then Python puts it into the queue of that one. For that, it needs
-    /// another lock, and sometimes it even empties the queue right away. This runs the code of
-    /// objects that have nothing to do with the document.
+    /// Above all, no reference must be dropped, even if it is not the last one. The object can
+    /// belong to another thread, and then Python puts it into the queue of that one. For that, it
+    /// needs another lock, and sometimes it even empties the queue right away. This runs the code
+    /// of objects that have nothing to do with the document.
     pub(crate) struct Lock<'a> {
         object: NonNull<ffi::PyObject>,
         /// This is only there if Python had to wait. Then nobody can move it until the end of this.
@@ -157,8 +157,8 @@ mod each {
         #[inline(always)]
         pub fn now(object: Seen<'a, '_>) -> Option<Self> {
             let object = object.object();
-            // If it could not be taken, there must not even be a `Lock` for a moment, because dropping
-            // that would give back the lock of somebody else.
+            // If it could not be taken, there must not even be a `Lock` for a moment, because
+            // dropping that would give back the lock of somebody else.
             if take(object) { Some(Lock { object, section: None }) } else { None }
         }
     }

@@ -1,6 +1,7 @@
 //! Reading JSON into Rust types.
 
 pub(crate) mod arena;
+pub(crate) mod arrays;
 pub(crate) mod check;
 pub(crate) mod eight;
 mod escapes;

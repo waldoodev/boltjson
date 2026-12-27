@@ -3,6 +3,7 @@
 What the repair does with all kinds of mistakes is tested in Rust, see crates/core/tests. This is about what Python
 adds to it.
 """
+import gc
 import json
 import random
 import sys
@@ -178,8 +179,11 @@ def test_large_documents():
 def test_memory_is_given_back():
     text = '{"a": "żółw", \'b\': ["\ud83d", 1.5, ' * 3
     objects = [None, True, "a", 1, 1.5]
+    # Otherwise, what other tests have left behind could be collected in between.
+    gc.collect()
     before = [sys.getrefcount(thing) for thing in objects]
     for _ in range(2000):
         repaired(text)
         boltjson.repair(text)
+    gc.collect()
     assert all(abs(sys.getrefcount(thing) - count) < 50 for thing, count in zip(objects, before))

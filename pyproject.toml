@@ -44,3 +44,6 @@ Issues = "https://github.com/waldoodev/boltjson/issues"
 manifest-path = "crates/py/Cargo.toml"
 python-source = "python"
 module-name = "boltjson.boltjson"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

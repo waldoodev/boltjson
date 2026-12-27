@@ -2,6 +2,7 @@
 import dataclasses
 import datetime
 import doctest
+import importlib.util
 import json
 import re
 import sys
@@ -92,7 +93,12 @@ def test_other_python_code():
     count = 0
     for page in PAGES:
         for block in code_blocks(page, "python"):
-            if ">>>" not in block:
+            if "import numpy" in block:
+                if importlib.util.find_spec("numpy"):
+                    around = {"__name__": __name__}
+                    exec(compile(block, page.name, "exec"), around)
+                    assert (around["first"].index, around["first"].embedding.tolist()) == (0, [0.25, -1.5])
+            elif ">>>" not in block:
                 shown = []
                 around = {"boltjson": boltjson, "answer": '{"items": [{"a": 1}, {"a": 2}, {"a": 3}],}', "show": shown.append}
                 if "boltjson.Stream()" in block:

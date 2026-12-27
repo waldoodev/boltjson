@@ -54,8 +54,8 @@ pub fn repair(text: &str) -> Result<Cow<'_, str>> {
 
 /// How long the text is without line breaks at its end, and without the space after them.
 ///
-/// Files end with one, and so does what `echo` writes. If the document was cut off, this break would
-/// look like a part of its last text, or like the end of its last word.
+/// Files end with one, and so does what `echo` writes. If the document was cut off, this break
+/// would look like a part of its last text, or like the end of its last word.
 pub fn without_last_breaks(text: &[u8]) -> usize {
     let end = text.trim_ascii_end().len();
     let space = &text[end..];

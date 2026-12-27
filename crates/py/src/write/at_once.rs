@@ -1,8 +1,8 @@
 //! The fast way through dicts and lists for Python without the global lock.
 //!
-//! There, other threads can change a dict at any time. So `peek` takes everything out of it at once.
-//! What is simple is written right away, and all the rest waits in `Later` until it is written here.
-//! By then, it does not matter any more what happens to the dict.
+//! There, other threads can change a dict at any time. So `peek` takes everything out of it at
+//! once. What is simple is written right away, and all the rest waits in `Later` until it is
+//! written here. By then, it does not matter any more what happens to the dict.
 
 use std::convert::Infallible;
 use std::ops::Range;
@@ -129,9 +129,9 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         Some(at)
     }
 
-    /// Writes a dict in the order of its names. If that is not known, this returns `Some(None)`, and
-    /// somebody else has to do it. Even then, what has been written before can be at another place,
-    /// so `at` can change.
+    /// Writes a dict in the order of its names. If that is not known, this returns `Some(None)`,
+    /// and somebody else has to do it. Even then, what has been written before can be at another
+    /// place, so `at` can change.
     #[inline(always)]
     pub(super) fn sorted_at_once(
         &mut self,
@@ -174,8 +174,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
         Some(Some(self.close(*b"{}", line.position == 0, end)))
     }
 
-    /// Writes all that is left of a sorted dict since this mark. Nothing of the dict has been written
-    /// so far if this `is_first`.
+    /// Writes all that is left of a sorted dict since this mark. Nothing of the dict has been
+    /// written so far if this `is_first`.
     #[inline(never)]
     fn rest_in_order(
         &mut self,
@@ -341,8 +341,9 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
 
     /// Writes the items from this position on as long as they are numbers, or rows with some of
     /// them. `first` is the one at this position, and the byte before it is there already, but not
-    /// counted in `at`. Returns where the text ends, how many items that were, and how many numbers.
-    /// If it is not worth it, or if a short list has other items as well, this returns `None`.
+    /// counted in `at`. Returns where the text ends, how many items that were, and how many
+    /// numbers. If it is not worth it, or if a short list has other items as well, this returns
+    /// `None`.
     #[inline(never)]
     fn many_numbers(
         &mut self,

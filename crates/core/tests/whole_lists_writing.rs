@@ -1,8 +1,8 @@
-//! Long lists of whole numbers, and of `true` and `false`. They have a faster way of their own to be
-//! written, and there every value must look like it does alone.
+//! Long lists of whole numbers, and of `true` and `false`. They have a faster way of their own to
+//! be written, and there every value must look like it does alone.
 //!
-//! `BOLTJSON_ROUNDS=100 cargo test --release` looks a lot longer than usual, and `BOLTJSON_SEED` starts
-//! somewhere else.
+//! `BOLTJSON_ROUNDS=100 cargo test --release` looks a lot longer than usual, and `BOLTJSON_SEED`
+//! starts somewhere else.
 
 use boltjson::lab::{Level, to_vec_with, write_with};
 use boltjson::{Buffer, ToJson};

@@ -1,8 +1,8 @@
 //! Reading a whole dict or list in one go, for Python without the global lock.
 //!
-//! These use the same loops as always. But where a loop has to stop, the others can go on only after
-//! somebody has written the value that it has stopped at, and by then another thread could have
-//! changed the dict. So here, everything after such a value goes to `Later` right away.
+//! These use the same loops as always. But where a loop has to stop, the others can go on only
+//! after somebody has written the value that it has stopped at, and by then another thread could
+//! have changed the dict. So here, everything after such a value goes to `Later` right away.
 #![allow(clippy::too_many_arguments, reason = "a struct for them would only make it slower")]
 
 use std::mem;
@@ -115,10 +115,10 @@ fn close<const PRETTY: bool>(
 }
 
 impl Direct {
-    /// Writes a dict, a list or a tuple that is inside of another one, all of it or nothing. This does
-    /// not work if there is something in it that takes longer, or if somebody else has its lock. It
-    /// is at this `place` of the document, and its text starts at this place in the room. There are
-    /// `depth` others around it. Returns where the text ends.
+    /// Writes a dict, a list or a tuple that is inside of another one, all of it or nothing. This
+    /// does not work if there is something in it that takes longer, or if somebody else has its
+    /// lock. It is at this `place` of the document, and its text starts at this place in the room.
+    /// There are `depth` others around it. Returns where the text ends.
     ///
     /// The one around it has to be locked, so this must never wait for anything.
     #[inline(never)]
@@ -389,8 +389,8 @@ impl Direct {
     }
 
     /// The same as `dict_at_once` for a dict that has to be in the order of its names. The line has
-    /// to be at the start of the dict. If the order is not known, this returns `None`, and nothing of
-    /// the dict is of any use.
+    /// to be at the start of the dict. If the order is not known, this returns `None`, and nothing
+    /// of the dict is of any use.
     #[inline(always)]
     pub fn ordered_at_once<'py, S: Simd, const PRETTY: bool>(
         &self,
@@ -730,8 +730,8 @@ fn number_of(value: Seen<'_, '_>) -> Option<(f64, bool)> {
     (size <= LARGEST_WHOLE).then_some((number, true))
 }
 
-/// Fills all of this with the numbers of a list or a tuple. Returns `false` if there are not just as
-/// many, or if somebody else is using the list right now.
+/// Fills all of this with the numbers of a list or a tuple. Returns `false` if there are not just
+/// as many, or if somebody else is using the list right now.
 #[inline(always)]
 fn numbers_of(value: Seen<'_, '_>, numbers: &mut [(f64, bool)]) -> bool {
     let lock;

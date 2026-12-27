@@ -153,6 +153,9 @@ def classes_with_code(work):
             typing.TypedDict("wrapped", {"id": Missing}), Plain, Plain | dict[str, str]]
 
 
+SMALL_KINDS = [enum.Enum("Simple", {"A": "a"}), dataclasses.make_dataclass("Row", [("a", int)]), typing.NamedTuple("Pair", [("a", int)]), typing.TypedDict("Told", {"a": int})]
+
+
 def test_code_of_the_user_can_do_what_it_wants_with_it():
     """It is on as always when code of the user runs, and what this code does with it stays like that."""
     seen = []
@@ -160,6 +163,11 @@ def test_code_of_the_user_can_do_what_it_wants_with_it():
         seen.clear()
         boltjson.loads(LARGE, type=list[kind])
         assert seen == [True] * 20_000, kind
+        # What comes after it has no code of the user. That changes nothing.
+        for simple in SMALL_KINDS:
+            seen.clear()
+            boltjson.loads(b'[%s, []]' % LARGE, type=tuple[list[kind], list[simple]])
+            assert seen == [True] * 20_000, (kind, simple)
     for kind in classes_with_code(lambda: gc.disable()):
         boltjson.loads(LARGE, type=list[kind])
         assert not gc.isenabled(), kind

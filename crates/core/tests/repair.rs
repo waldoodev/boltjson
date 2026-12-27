@@ -35,8 +35,8 @@ fn valid_text_stays_as_it_is() {
     }
 }
 
-/// Texts from real files. Most of them have something in them that looks like JSON, like LaTeX or like a
-/// path of Windows, but is not.
+/// Texts from real files. Most of them have something in them that looks like JSON, like LaTeX or
+/// like a path of Windows, but is not.
 const REAL_TEXTS: [&str; 34] = [
     "package main\n\nfunc main() {\n\text := filepath.Ext(name)\n\trace := newRace()\n\tif ext == \"\" {\n\t\treturn\n\t}\n}\n",
     "all:\n\techo hi\n\trm -rf build\n",

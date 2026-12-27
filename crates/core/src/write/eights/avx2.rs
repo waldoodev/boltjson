@@ -27,7 +27,8 @@ fearless_simd::kernel!(
 );
 
 fearless_simd::kernel!(
-    /// How many of the digits are zero before the first other one. If all are, this is more than 15.
+    /// How many of the digits are zero before the first other one. If all are, this is more than
+    /// 15.
     #[inline(always)]
     pub(super) fn zeros(token: Avx2, digits: __m128i) -> usize {
         let _ = token;

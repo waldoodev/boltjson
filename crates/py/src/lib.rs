@@ -30,7 +30,7 @@ mod boltjson {
     #[pymodule_export]
     use super::stream::Stream;
     #[pymodule_export]
-    use super::typed::{ValidationError, read_loosely};
+    use super::typed::{ValidationError, read_alone, read_loosely};
     #[cfg(feature = "lab")]
     #[pymodule_export]
     use super::write::written;

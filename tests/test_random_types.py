@@ -68,10 +68,13 @@ class Style:
     def name(self, name):
         """The name of a member in the style of this document. It rarely changes."""
         if name not in self.names or self.rng.random() < 0.02:
-            first, *others = name.split("_") if name.strip("_") else [name]
-            ways = [name, name.capitalize(), name.replace("_", "-"), name.replace("_", " ").title(), first + "".join(map(str.capitalize, others))]
-            self.names[name] = self.rng.choice(ways) if self.is_loose() else name
+            self.names[name] = self.rng.choice(in_all_styles(name)) if self.is_loose() else name
         return self.names[name]
+
+
+def in_all_styles(name):
+    first, *others = name.split("_") if name.strip("_") else [name]
+    return [name, name.capitalize(), name.replace("_", "-"), name.replace("_", " ").title(), first + "".join(map(str.capitalize, others))]
 
 
 class Wrong:
@@ -499,7 +502,7 @@ class Class(Kind):
         def part(member, is_there):
             if isinstance(member, str):
                 return self.member(style, member, Anything().write(style)[0])
-            name = style.name(member.name)
+            name = member.name if member is sure else style.name(member.name)
             if is_there is None:
                 return self.member(style, name, "null")
             if style.rng.random() < 0.02:
@@ -518,7 +521,13 @@ class Class(Kind):
 
         members = [(one, self.is_there(one, values) if isinstance(one, Member) and style.is_loose() else True) for one in self.members_for(style)]
         members = [(one, is_there) for one, is_there in members if is_there is not False]
-        self.known = sum(isinstance(one, Member) for one, _ in members)
+        self.known, sure = sum(isinstance(one, Member) for one, _ in members), None
+        if self.known and style.rng.random() < 0.05:
+            # The same name again, but in another style. As long as the right one is there as well, nobody knows this one.
+            sure = style.rng.choice([one for one, _ in members if isinstance(one, Member)])
+            others = [name for name in in_all_styles(sure.name) if name != sure.name]
+            if others:
+                members.insert(style.rng.randrange(len(members) + 1), (style.rng.choice(others), True))
         text = style.inside("{}", [lambda pair=pair: part(*pair) for pair in members])
         return text, self.make(values)
 
@@ -547,16 +556,26 @@ class Class(Kind):
 
 class Choice(Kind):
     """One of several classes. Each of them has a member that no other one has, or one that says which class it is."""
+    TAGS = [["x 0", "x 1", "x 2", "x 3"], ["a", "ab", "abc", "b"], [1, 10, 100, 101], [-1, -10, 1, 0]]
 
     def __init__(self, rng, depth):
-        self.options, self.has_tag = [], rng.random() < 0.5
+        self.options, self.has_tag, tags = [], rng.random() < 0.5, rng.choice(self.TAGS)
         for i in range(rng.randrange(2, 5)):
             options = random_class(rng, rng.choice(["plain", "slots", "frozen", "typed dict"]), rng.choice([0, 1, 2, 4]), depth)
-            own = Member("kind", Simple(typing.Literal[f"x {i}"], f'"x {i}"', one_of((f'"x {i}"', f"x {i}")), (), lambda text, value: (text.upper(), text.replace(" ", "-"))))
+            tag, text = tags[i], json.dumps(tags[i])
+            loosely = (text.upper(), text.replace(" ", "-")) if isinstance(tag, str) else (f'"{text}"', f"{text}.0")
+            own = Member("kind", Simple(typing.Literal[tag], text, one_of((text, tag)), (), lambda text, value, loosely=loosely: loosely))
             if not self.has_tag:
                 own = Member(f"only_{i}", rng.choice(SIMPLE))
             own.is_own = True
             self.options.append(Class([own, *options.members], options.how))
+        # The same goes for any other member that all of them have, if it can only have a few values. If it is null, this is
+        # not the way to ask for the default.
+        for name in set.intersection(*({member.name for member in option.members} for option in self.options)):
+            same = [member for option in self.options for member in option.members if member.name == name]
+            if all(typing.get_origin(member.kind.hint) is typing.Literal or member.kind.hint in (Color, Level) for member in same):
+                for member in same:
+                    member.is_own = True
         self.hint = typing.Union[tuple(option.hint for option in self.options)]
         self.says = " or ".join(option.says for option in self.options)
 
@@ -581,6 +600,53 @@ class Choice(Kind):
         return text == "{}"
 
 
+class Only(Kind):
+    """A list with values that are right for this type, and for none of the others that could be here."""
+    says = "a list"
+    ALL = [(bool, "true", True), (int, "5", 5), (float, "5.0", 5.0), (str, '"5"', "5"), (datetime.date, '"2026-12-24"', datetime.date(2026, 12, 24)), (None, "null", None), (list[int], "[1]", [1]),
+           (list[str], '["1"]', ["1"]), (Level, "1", Level.LOW), (dict[str, int], '{"a": 1}', {"a": 1})]
+
+    def __init__(self, hint, text, value):
+        self.hint, self.text, self.value = list[hint], text, value
+
+    def write(self, style):
+        count = style.rng.choice([1, 1, 2, 5])
+        return style.inside("[]", [lambda: self.text] * count), [self.value] * count
+
+    def takes(self, text):
+        return text[0] == "["
+
+
+class Alike(Kind):
+    """One of several classes with the same members. Only what is inside of one of them tells which one it is."""
+
+    def __init__(self, rng, depth):
+        members = random_class(rng, "plain", rng.choice([0, 1, 2, 4]), depth).members
+        members = [member for member in members if member.default is not None or member.is_needed]
+        some, self.options = rng.sample(Only.ALL, 3), []
+        if {int, Level} <= {hint for hint, *_ in some}:
+            some = some[:1]  # This number would be right for both.
+        for hint, text, value in some:
+            own = Member("inside", Only(hint, text, value))
+            own.is_own = True
+            self.options.append(Class([own, *members], rng.choice(["plain", "slots", "frozen", "typed dict"])))
+        self.hint = typing.Union[tuple(option.hint for option in self.options)]
+        self.says = " or ".join(option.says for option in self.options)
+
+    def write(self, style):
+        # If something in here had to be repaired, it could be any of them. But this must stay what it is, whatever is around it.
+        loose, names, style.loose, style.names = style.loose, style.names, 0, {}
+        text, value = style.rng.choice(self.options).write(style)
+        style.loose, style.names = loose, names
+        return text, value
+
+    def is_clear_alone(self, text, value):
+        return True
+
+    def takes(self, text):
+        return text == "{}"
+
+
 STYLES = ["plain", "plain", "slots", "frozen", "both", "by name", "typed dict", "named tuple"]
 
 
@@ -588,7 +654,7 @@ def random_kind(rng, depth=0, has_hash=False):
     """Any type. The items of a set need a hash."""
     if rng.random() < (0.35 if depth else 0.05) or depth >= 4:
         return rng.choice(SIMPLE) if has_hash or rng.random() < 0.9 else Anything()
-    how = rng.choice(["many", "class", "class", "map", "row", "maybe", "choice"] if not has_hash else ["row", "maybe"])
+    how = rng.choice(["many", "class", "class", "map", "row", "maybe", "choice", "alike"] if not has_hash else ["row", "maybe"])
     if how == "many":
         kind = rng.choice(["list", "list", "typing", "sequence", "tuple", "set", "frozenset", "deque"])
         return Many(random_kind(rng, depth + 1, kind.endswith("set")), kind)
@@ -596,8 +662,8 @@ def random_kind(rng, depth=0, has_hash=False):
         return Map(random_kind(rng, depth + 1), rng.random() < 0.3)
     if how == "row":
         return Row([random_kind(rng, depth + 1, has_hash) for _ in range(rng.randrange(4))])
-    if how == "choice":
-        return Choice(rng, depth + 1)
+    if how in ("choice", "alike"):
+        return (Choice if how == "choice" else Alike)(rng, depth + 1)
     if how == "maybe":
         kind = random_kind(rng, depth + 1, has_hash)
         return kind if isinstance(kind, (Anything, Maybe)) or kind.hint is None else Maybe(kind)

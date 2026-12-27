@@ -7,8 +7,8 @@
 //! what Python says.
 //!
 //! Without the global lock, other threads can run at any time. A `str`, a number and a tuple never
-//! change, apart from the few things in them that are read with `now` here. A list or a dict does not
-//! change either as long as there is a `Lock` for it.
+//! change, apart from the few things in them that are read with `now` here. A list or a dict does
+//! not change either as long as there is a `Lock` for it.
 
 use std::marker::PhantomData;
 use std::ptr::{self, NonNull};
@@ -133,7 +133,8 @@ pub(crate) struct Text<'a, 'py>(Seen<'a, 'py>);
 /// character. Two bits before them say something about names, and other threads can change that. So
 /// without the global lock, there is a byte of its own for it, and `state` does not have it.
 pub(crate) const KIND: u32 = if cfg!(Py_GIL_DISABLED) { 0 } else { 2 };
-/// After them comes one bit for each of these: the characters come right after the object in memory.
+/// After them comes one bit for each of these: the characters come right after the object in
+/// memory.
 const COMPACT: u32 = 1 << (KIND + 3);
 /// All of them are ASCII.
 const ASCII: u32 = 1 << (KIND + 4);
@@ -517,8 +518,8 @@ impl<'a, 'py> Dict<'a, 'py> {
         unsafe { now(&raw const (*self.head()).ma_used) as usize }
     }
 
-    /// The member at this position or after it, whatever kind of dict this is, because Python itself
-    /// looks for it. The position moves on to the one after it.
+    /// The member at this position or after it, whatever kind of dict this is, because Python
+    /// itself looks for it. The position moves on to the one after it.
     #[inline(always)]
     pub fn next(self, position: &mut usize) -> Option<(Seen<'a, 'py>, Seen<'a, 'py>)> {
         let (mut name, mut value) = (ptr::null_mut(), ptr::null_mut());
@@ -563,8 +564,8 @@ impl<'a, 'py> Dict<'a, 'py> {
 
     /// # Safety
     ///
-    /// This must be how the entries look, and no other dict can have the same table, unless there is
-    /// a global lock.
+    /// This must be how the entries look, and no other dict can have the same table, unless there
+    /// is a global lock.
     #[inline(always)]
     unsafe fn entries<E>(self) -> &'a [E] {
         // SAFETY: that is where the entries are, and so many there are.

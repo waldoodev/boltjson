@@ -27,8 +27,8 @@ fn text_of<'a>(name: &'a Bound<'_, PyAny>) -> PyResult<&'a str> {
     name.cast::<PyString>()?.to_str()
 }
 
-/// The first eight bytes of a text. The numbers of two texts are in the same order as the texts, but
-/// they can be the same.
+/// The first eight bytes of a text. The numbers of two texts are in the same order as the texts,
+/// but they can be the same.
 fn start_of(text: &str) -> u64 {
     let mut start = [0; 8];
     let len = text.len().min(8);

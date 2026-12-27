@@ -1,10 +1,10 @@
 //! What is left of a dict or a list after everything simple in it has been read.
 //!
-//! Without the global lock, other threads can change a dict at any time, except while somebody holds
-//! its lock. But nothing that takes long can be done during that time, and nothing that could wait
-//! for another thread. So a dict is read in one go: the text of all simple members is made right
-//! away, and there are new references to all other values. After that, nobody has to look at the dict
-//! again, and it is written just as it was at that moment.
+//! Without the global lock, other threads can change a dict at any time, except while somebody
+//! holds its lock. But nothing that takes long can be done during that time, and nothing that could
+//! wait for another thread. So a dict is read in one go: the text of all simple members is made
+//! right away, and there are new references to all other values. After that, nobody has to look at
+//! the dict again, and it is written just as it was at that moment.
 //!
 //! All of this is one after the other in one place, and what is inside of a value comes after it.
 
@@ -145,8 +145,8 @@ impl Later {
 }
 
 /// These are called while there is a lock, all but the first one. So none of them must ever drop a
-/// reference, not even if there is no memory. That is why the room for a value is there before there
-/// is a reference to it.
+/// reference, not even if there is no memory. That is why the room for a value is there before
+/// there is a reference to it.
 #[cfg(direct)]
 impl Later {
     /// Makes sure that there is room for one more part. This has to be called before the lock is

@@ -193,8 +193,8 @@ impl Known {
         let modules = modules.cast_into::<PyDict>()?;
         // If there is an object of a class, its module must have been imported by somebody.
         let find = |module: &str, name: &str| -> Option<Bound<'_, PyAny>> {
-            // Python remembers each string that it was asked for, but only by its address. So it has
-            // to be the same one every time.
+            // Python remembers each string that it was asked for, but only by its address. So it
+            // has to be the same one every time.
             let name = PyString::intern(py, name);
             modules.get_item(module).ok()??.getattr(name).ok()
         };
@@ -312,8 +312,8 @@ impl Known {
     }
 }
 
-/// Some tools for tests put classes of their own into the module `datetime` for a while. So this does
-/// not ask the module but Python itself.
+/// Some tools for tests put classes of their own into the module `datetime` for a while. So this
+/// does not ask the module but Python itself.
 fn kind_of_time(value: &Bound<'_, PyAny>, modules: &Bound<'_, PyDict>) -> PyResult<Option<Kind>> {
     // If nobody has imported it, there is no need to do that now.
     if !modules.contains(intern!(value.py(), "datetime"))? {
@@ -348,7 +348,8 @@ pub(super) fn is_hidden(name: &Bound<'_, PyString>) -> bool {
 
 /// Has this class itself something with this name, and not only one that it is made from?
 fn has_own(class: &Bound<'_, PyAny>, name: &Bound<'_, PyString>) -> PyResult<bool> {
-    // Asking for the attribute is slow if it is not there, because then Python makes an error first.
+    // Asking for the attribute is slow if it is not there, because then Python makes an error
+    // first.
     class.getattr(intern!(class.py(), "__dict__"))?.contains(name)
 }
 

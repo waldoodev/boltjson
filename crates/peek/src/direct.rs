@@ -47,8 +47,8 @@ pub struct Direct {
 }
 
 /// The same as a `Stop`, but there is no reference to the value yet. So nothing happens if this is
-/// not needed after all. That matters as long as there is a `Lock`, because then no reference must be
-/// dropped.
+/// not needed after all. That matters as long as there is a `Lock`, because then no reference must
+/// be dropped.
 #[derive(Clone, Copy)]
 pub(crate) enum Halt<'a, 'py> {
     End,
@@ -158,7 +158,8 @@ impl Direct {
         Direct { is_sorted, ..self }
     }
 
-    /// The characters of a `str`. If it is of a class that was made from `str`, there can be `None`.
+    /// The characters of a `str`. If it is of a class that was made from `str`, there can be
+    /// `None`.
     #[inline(always)]
     pub fn characters<'a>(&self, text: &'a Bound<'_, PyString>) -> Option<Characters<'a>> {
         // SAFETY: the characters of a str never change, and they are there as long as it is. It

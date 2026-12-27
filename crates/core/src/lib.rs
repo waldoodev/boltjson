@@ -80,6 +80,14 @@ pub use read::{FromJson, FromKey, from_slice, from_slice_in, from_str, from_str_
 pub use repair::repair;
 pub use write::{Buffer, ToJson, ToKey, to_string, to_vec};
 
+// These tests also run in here, because the tables of the reader are very small then.
+#[cfg(test)]
+#[path = "../tests/open.rs"]
+mod crowded_documents;
+#[cfg(test)]
+#[path = "../tests/wants.rs"]
+mod crowded_types;
+
 /// The code in the README has to work.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
@@ -90,6 +98,7 @@ struct Readme;
 #[doc(hidden)]
 pub mod __open {
     pub use crate::live::{Builder, Live, Plain};
+    pub use crate::read::arrays::{Numbers, Pack};
     pub use crate::read::check::mistake;
     pub use crate::read::open::{Ahead, Document, Maker, Memory, Spaces, hash, read};
     pub use crate::read::path::{Found, Step, follow, path};

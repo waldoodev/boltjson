@@ -12,8 +12,8 @@ use crate::{Characters, kind};
 
 /// Is everything where it should be?
 ///
-/// All objects that are looked at in here are new ones, or they never change. So no other thread can
-/// be using them, and nothing in here needs a `Lock`.
+/// All objects that are looked at in here are new ones, or they never change. So no other thread
+/// can be using them, and nothing in here needs a `Lock`.
 #[cold]
 #[inline(never)]
 pub(crate) fn is_all_known(py: Python<'_>) -> PyResult<bool> {
@@ -193,8 +193,8 @@ fn is_dict_known(object: &Bound<'_, PyDict>, kind: u8, count: usize) -> bool {
     let table = unsafe { &*dict.table() };
     let log2_size = u32::from(table.log2_size);
     let is_right = if count == 0 {
-        // This one is the same for all dicts that have always been empty. It has eight bytes for the
-        // index, but before 3.12 it does not say so.
+        // This one is the same for all dicts that have always been empty. It has eight bytes for
+        // the index, but before 3.12 it does not say so.
         let is_right = |log2_bytes| log2_bytes == 3 || log2_bytes == 0 && !cfg!(Py_3_12);
         log2_size == 0 && is_right(table.log2_index_bytes) && table.free == 0
     } else {

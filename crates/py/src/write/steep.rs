@@ -60,8 +60,8 @@ impl<'py, S: Simd, O: Out<Full = Infallible>, const PRETTY: bool> Writer<'_, 'py
     /// Writes a list or something with members that has this in it, or leaves that to the call of
     /// `steep` that this comes from.
     ///
-    /// Python code can change a list or a dict as soon as anything else happens, so all of it goes on
-    /// the pile at once.
+    /// Python code can change a list or a dict as soon as anything else happens, so all of it goes
+    /// on the pile at once.
     #[cold]
     #[inline(never)]
     pub(super) fn later(

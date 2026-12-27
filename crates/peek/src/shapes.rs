@@ -21,7 +21,8 @@ pub const NONE: u16 = 0;
 pub const ROOT: u16 = 0;
 /// The place of the objects of all classes that did not get their own.
 const CLASSES: u16 = 1;
-/// The place of all other values that did not get their own. What is inside of them is there as well.
+/// The place of all other values that did not get their own. What is inside of them is there as
+/// well.
 const OTHERS: u16 = 2;
 
 /// How many members are remembered at most.
@@ -267,8 +268,8 @@ impl Shapes {
         Some(place.first)
     }
 
-    /// Are the dicts at this place small, or else the lists? That means that there was nothing in the
-    /// last one that takes longer to write, and that its text was not long.
+    /// Are the dicts at this place small, or else the lists? That means that there was nothing in
+    /// the last one that takes longer to write, and that its text was not long.
     #[cfg(Py_GIL_DISABLED)]
     #[inline(always)]
     pub fn are_small(&self, place: u16, is_dict: bool) -> bool {
@@ -367,9 +368,9 @@ impl Shapes {
         self.places[place as usize].own
     }
 
-    /// Adds an order for a dict at this place that has gaps, because some members have been deleted.
-    /// Without the gaps, it would be `order`. These are the positions of all members that are left,
-    /// and there have to be just as many of them.
+    /// Adds an order for a dict at this place that has gaps, because some members have been
+    /// deleted. Without the gaps, it would be `order`. These are the positions of all members that
+    /// are left, and there have to be just as many of them.
     ///
     /// The one that the place has had before is gone after this. So nobody must be in the middle of
     /// it: a dict can be at the same place as another one that is around it.

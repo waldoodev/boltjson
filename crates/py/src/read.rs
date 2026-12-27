@@ -175,8 +175,8 @@ impl<'py> Maker for Objects<'py> {
     }
 
     fn model(&mut self, object: Self::Object, _: &[(&Py<PyString>, ())], _: ()) -> Py<PyDict> {
-        // Without the global lock, a table that others use as well has a lock of its own. That takes
-        // longer than what sharing it saves.
+        // Without the global lock, a table that others use as well has a lock of its own. That
+        // takes longer than what sharing it saves.
         if !HAS_LOCK {
             return object.unbind();
         }

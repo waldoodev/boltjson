@@ -119,27 +119,51 @@ def word(text):
     return SIGNS.sub(r"\1\2\3\4", BETWEEN.sub("-", text))
 
 
+def number_of(value):
+    """The number with all of its digits. Returns None if this is none."""
+    from decimal import Decimal, InvalidOperation
+    text = str(value).strip()
+    try:
+        return Decimal(text) if NUMBER.fullmatch(text) else None
+    except InvalidOperation:
+        return None  # Its exponent is larger than anything.
+
+
+def text_of(value):
+    """How one of a few values is written in a message."""
+    if isinstance(value, str):
+        return f'"{value}"'
+    return "null" if value is None else str(value).lower() if isinstance(value, bool) else str(value)
+
+
 def by_text(*groups):
-    """Finds one of a few values if it is written in another way. The first group has the best names for them."""
+    """Finds one of a few values if it is written in another way. The first group has the best names for them.
+
+    Numbers are the same if all of their digits are, so `5.0` is 5. But this never compares a text with a text like that: `3.1`
+    is not `3.10` if they are versions, and `7` is not `007`."""
     known = None
 
-    def key(text):
-        return float(text) if NUMBER.fullmatch(text.strip()) else word(text)
+    def keys(value, is_wanted):
+        if type(value) in (int, float):
+            return [("number", number_of(value))] + ([] if is_wanted else [("text like", number_of(value))])
+        number, text = number_of(value), ("text", word(str(value)))
+        return [text] if number is None else [("text like" if is_wanted else "number", number), text]
 
     def all():
         found = {}
         for options in reversed(groups):
             new = {}
-            for text, result in options:
-                if new.setdefault(key(text), result) is not result:
-                    new[key(text)] = NotImplemented  # Nobody can tell which one is meant.
+            for option, result in options:
+                for key in keys(option, True):
+                    if new.setdefault(key, result) is not result:
+                        new[key] = NotImplemented  # Nobody can tell which one is meant.
             found.update(new)
-        found.pop("", None)
+        found.pop(("text", ""), None)
         return found
 
     def find(value):
         nonlocal known
         # Nobody needs this without `repair=True`.
         known = all() if known is None else known
-        return known.get(key(str(value)), NotImplemented)
+        return next((known[key] for key in keys(value, False) if key in known), NotImplemented)
     return find

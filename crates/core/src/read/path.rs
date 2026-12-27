@@ -4,6 +4,7 @@
 //! any depth, so it never calls itself.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::ops::Range;
 
 use crate::read::scan::ends_scalar;
@@ -54,15 +55,34 @@ pub fn path(text: &str, place: usize) -> Option<Found<'_>> {
     find(text, |part, _| part.start == place || part.end == place)
 }
 
-/// Finds the value at the end of this way, or only the bracket at its start. If there are several
-/// members with the same name, this is about the first one.
+/// Finds the value at the end of this way. If something on the way is missing, this is the value
+/// where it should be. If there are several members with the same name, the last one counts. The
+/// text has to be valid JSON.
 pub fn follow(text: &str, way: &[Step<'_>]) -> Option<Range<usize>> {
-    let is_it = |open: &[(usize, Open)]| {
-        let mut steps = open.iter().zip(way);
-        open.len() == way.len()
-            && steps.all(|((_, open), step)| open.step(text).as_ref() == Some(step))
-    };
-    find(text, |_, open| is_it(open)).map(|found| found.part)
+    // Everything on the way that is there, from the outside to the inside.
+    let found = RefCell::new(Vec::<Range<usize>>::new());
+    find(text, |part, open| {
+        let mut found = found.borrow_mut();
+        let is_on_way = open.last().is_none_or(|(start, inner)| {
+            let before = open.len() - 1;
+            found.get(before).is_some_and(|around| around.start == *start)
+                && inner.step(text).is_some_and(|step| way.get(before) == Some(&step))
+        });
+        if is_on_way {
+            // Lists and objects come a second time when they end, and then all in them is still
+            // right.
+            if found.get(open.len()).is_none_or(|known| known.start != part.start) {
+                found.truncate(open.len());
+            }
+            match found.get_mut(open.len()) {
+                Some(known) => *known = part.clone(),
+                None => found.push(part.clone()),
+            }
+        }
+        // There could be another one with the same name.
+        false
+    });
+    found.into_inner().pop()
 }
 
 /// Goes through all values, and stops at the first one that is right. Lists and objects come twice:
@@ -173,17 +193,40 @@ mod tests {
     #[test]
     fn each_way_leads_back() {
         let text = r#" {"a": [1, {"b\"\u00e9": null}, []], "c": {"a": 5}, "a": 1} "#;
+        let a = Step::Name("a".into());
         for place in 0..text.len() {
             let Some(found) = path(text, place) else { continue };
             let part = follow(text, &found.way).unwrap();
-            // For lists and objects, it can be the other bracket. And the second `a` is another one.
-            let is_second = text[found.part.clone()] == *"1" && found.way.len() == 1;
-            assert!(is_second || part.start == found.part.start, "{place}: {found:?}, {part:?}");
+            // The second `a` is what counts, and it has nothing inside of it.
+            let is_first = found.way.first() == Some(&a) && found.part.start < 40;
+            assert_eq!(is_first, part.start != found.part.start, "{place}: {found:?}, {part:?}");
+            assert!(!is_first || &text[part] == "1");
         }
-        assert_eq!(follow(text, &[]), Some(1..2));
-        assert_eq!(follow(text, &[Step::Name("c".into()), Step::Name("b".into())]), None);
-        assert_eq!(follow(text, &[Step::Item(0)]), None);
-        assert_eq!(follow(text, &[Step::Name("a".into()), Step::Item(3)]), None);
+        let b = Step::Name("b".into());
+        let whole = text.trim();
+        for (way, right) in [
+            (vec![], whole),
+            (vec![a.clone()], "1"),
+            (vec![Step::Name("c".into()), a.clone()], "5"),
+            // These are not there, so it is about the value where they should be.
+            (vec![a.clone(), Step::Item(2)], "1"),
+            (vec![Step::Name("c".into()), b.clone()], r#"{"a": 5}"#),
+            (vec![Step::Name("c".into()), b.clone(), a.clone()], r#"{"a": 5}"#),
+            (vec![Step::Name("c".into()), Step::Item(0)], r#"{"a": 5}"#),
+            (vec![Step::Item(0)], whole),
+            (vec![b, a], whole),
+        ] {
+            assert_eq!(follow(text, &way).map(|part| &text[part]), Some(right), "{way:?}");
+        }
+        let text = "[[1, 2], [], [3, [4, 5]]]";
+        let at = |way: &[usize]| {
+            let way: Vec<_> = way.iter().map(|&at| Step::Item(at)).collect();
+            follow(text, &way).map(|part| &text[part])
+        };
+        assert_eq!([at(&[0, 1]), at(&[2, 0]), at(&[2, 1, 1])], [Some("2"), Some("3"), Some("5")]);
+        assert_eq!([at(&[0, 2]), at(&[1, 0]), at(&[3])], [Some("[1, 2]"), Some("[]"), Some(text)]);
+        assert_eq!([at(&[2, 1, 2]), at(&[2, 0, 0])], [Some("[4, 5]"), Some("3")]);
+        assert_eq!(follow(" ", &[]), None);
     }
 
     #[test]

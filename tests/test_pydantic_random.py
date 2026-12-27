@@ -7,6 +7,7 @@ import datetime
 import decimal
 import enum
 import ipaddress
+import json
 import pathlib
 import random
 import re
@@ -221,7 +222,8 @@ def collection(rng, depth):
     return rng.choice([
         lambda: (list[kind], in_list), lambda: (list[kind], in_list), lambda: (list, in_list), lambda: (set[kind], in_list), lambda: (frozenset[kind], in_list),
         lambda: (tuple[kind, ...], in_list), lambda: (tuple[kind, other], lambda rng, deep: f"[{make(rng, deep)}, {make_other(rng, deep)}]"), lambda: (tuple[()], texts("[]")),
-        lambda: (collections.abc.Sequence[kind], in_list), lambda: (collections.deque[kind], in_list), lambda: (dict[str, kind], in_dict), lambda: (dict[str, kind], in_dict), lambda: (dict, in_dict),
+        # In some unions, pydantic calls a function for the items of a deque once more, with its own result (2.13).
+        lambda: (collections.abc.Sequence[kind], in_list), lambda: ((list if "double" in str(kind) else collections.deque)[kind], in_list), lambda: (dict[str, kind], in_dict), lambda: (dict[str, kind], in_dict), lambda: (dict, in_dict),
         lambda: (dict[int, kind], in_dict), lambda: (dict[Color, kind], in_dict), lambda: (collections.abc.Mapping[str, kind], in_dict), lambda: (collections.OrderedDict[str, kind], in_dict),
         lambda: (Annotated[list[kind], Field(**limits)], in_list), lambda: (Annotated[dict[str, kind], Field(**limits)], in_dict), lambda: (Annotated[set[kind], Field(**limits)], in_list),
         lambda: (Annotated[list[kind], AfterValidator(double)], in_list), lambda: (Annotated[dict[str, kind], AfterValidator(refuse)], in_dict), lambda: (Annotated[list[kind], AfterValidator(look)], in_list),
@@ -351,6 +353,12 @@ def text_of(rng, members, deep):
             parts.append((name, make(rng, deep) if rng.random() < 0.95 else rng.choice(ALL)))
     if rng.random() < 0.3:
         rng.shuffle(parts)
+    if parts and rng.is_tidy and rng.random() < 0.1:
+        # A name in another style. The right one is there as well, so nobody knows this one.
+        name = rng.choice(parts)[0]
+        others = {name.upper(), name.title(), name.replace("_", "-"), to_camel(name)} - {name}
+        if others:
+            parts.insert(rng.randint(0, len(parts)), (rng.choice(sorted(others)), rng.choice(ALL)))
     while rng.random() < 0.1 and not rng.is_tidy:
         name = rng.choice(["nobody", "", "é", *(name for names, _ in members for name in names)])
         parts.insert(rng.randint(0, len(parts)), (name, rng.choice(ALL)))
@@ -392,8 +400,8 @@ def tagged(rng, depth):
     """A member says which one of several models it is."""
     makes, kinds, is_told, was_calm = [], [], rng.random() < 0.6, rng.is_calm
     rng.is_calm = was_calm or not is_told
-    for tag in rng.sample(["a", "b", "c", "żółw"], rng.choice([2, 3])):
-        kind, make = model(rng, depth - 1, (Literal[tag], texts(f'"{tag}"')))
+    for tag in rng.sample(rng.choice([["a", "b", "c", "żółw"], ["a", "ab", "a "], [1, 10, 100], [-1, -10, 1], [1, "1", "a"]]), rng.choice([2, 3])):
+        kind, make = model(rng, depth - 1, (Literal[tag], texts(json.dumps(tag, ensure_ascii=False))))
         kinds.append(kind)
         makes.append(make)
     kind, rng.is_calm = Union[tuple(kinds)], was_calm
@@ -458,6 +466,12 @@ def outcome(function, *args, **named):
         return function(*args, **named)
     except Exception as error:
         return error
+
+
+def is_slip(error):
+    """If a `Decimal` is wanted and there is a list of three numbers, Pydantic stumbles over an error of Python. In a union, this is the end,
+    even if the object is for another one of the models."""
+    return type(error) is ValueError and str(error) == "coefficient must be a tuple of digits"
 
 
 def errors_of(error):
@@ -547,7 +561,8 @@ def test_random_models(part):
         made_here += is_made_here(kind)
         for _ in range(16):
             text = make(rng, 3)
-            right = outcome(validate, text)
+            # Twice, because a `Flag` remembers all numbers that it has seen: `-0.0` is only fine after `0`.
+            right = [outcome(validate, text) for _ in range(2)][1]
             result = outcome(boltjson.loads, text if rng.random() < 0.5 else text.encode(), type=kind)
             about = kind, text, unlike(result, right)
             if not isinstance(right, Exception):
@@ -561,8 +576,8 @@ def test_random_models(part):
                     assert is_same, (kind, text, unlike(repaired, right))
                 continue
             wrong += 1
-            assert isinstance(result, Exception), about
-            if typing.get_origin(kind) in (list, dict, tuple, Union):
+            assert isinstance(result, Exception) or is_slip(right), about
+            if typing.get_origin(kind) in (list, dict, tuple, Union) or is_slip(right):
                 continue  # Pydantic reads all of them, but this ends with the first model that is wrong.
             # A function of the user can raise anything. If that can be about the value, the path to it is there as well.
             is_about_value = isinstance(right, (ValueError, TypeError, ArithmeticError))

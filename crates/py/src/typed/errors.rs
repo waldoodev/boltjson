@@ -32,7 +32,11 @@ pub(crate) fn finish_class(py: Python<'_>) -> PyResult<()> {
 #[inline(never)]
 pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failure) -> PyErr {
     let (problem, place) = failure.expect("there always is a reason");
-    let problem = match *problem {
+    let (problem, has_time) = match *problem {
+        Problem::NoTime(problem) => (*problem, false),
+        problem => (problem, true),
+    };
+    let problem = match problem {
         Problem::Json(error) => return read::as_error(py, text, read::Problem::Json(error)),
         Problem::Python(error) => return read::as_error(py, text, read::Problem::Python(error)),
         Problem::User(error) if !is_about_value(py, &error) => return error,
@@ -45,10 +49,21 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
     let text = str::from_utf8(text).unwrap_or_default();
     let Found { mut way, mut part, around } = path(text, place).unwrap_or_default();
     let mut cause = None;
-    let message = match problem {
-        Problem::Unfit(want) => {
+    let mut message = match problem {
+        Problem::Unfit(want) | Problem::Worse(want) | Problem::Beaten(want) => {
             let is = Short(&text[part.clone()]);
             format!("{} should be {}, but this is {is}", Place(&way), plan.node(want).says)
+        }
+        Problem::Refused(want) => {
+            let says = &plan.node(want).says;
+            format!("{} looks like {says}, but pydantic takes it for something else", Place(&way))
+        }
+        Problem::Unasked(want) => {
+            let says = &plan.node(want).says;
+            format!(
+                "{} looks like {says}, but asking pydantic about it takes too long",
+                Place(&way)
+            )
         }
         Problem::Missing(name) => {
             way.push(Step::Name(name.to_string().into()));
@@ -116,8 +131,11 @@ pub(crate) fn as_error(py: Python<'_>, text: &[u8], plan: &Plan, failure: Failur
             cause = Some(error);
             message
         }
-        Problem::Json(_) | Problem::Python(_) => unreachable!("they are gone"),
+        Problem::Json(_) | Problem::Python(_) | Problem::NoTime(_) => unreachable!("they are gone"),
     };
+    if !has_time {
+        message += ", and trying all other classes takes too long";
+    }
     let place = text[..part.start].chars().count();
     let new = ValidationError::new_err((message, text.to_owned(), place));
     let add_way = || new.value(py).setattr(intern!(py, "path"), way_of(py, &way)?);

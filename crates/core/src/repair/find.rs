@@ -227,8 +227,8 @@ fn start_of_block(text: &Text<'_>, at: usize, name: &str) -> Option<Start> {
     is_start.then_some(Start::Bracket)
 }
 
-/// There is no list and no object in the text. If it is nothing but one value, that is fine as well,
-/// and so are values that have a block of code for themselves. Returns how many there are.
+/// There is no list and no object in the text. If it is nothing but one value, that is fine as
+/// well, and so are values that have a block of code for themselves. Returns how many there are.
 pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> usize {
     let mut content = text.all.trim().trim_end_matches(',').trim_end();
     if let Some(rest) = content.strip_prefix("```") {
@@ -257,8 +257,8 @@ pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> usize {
     count
 }
 
-/// Adds the only value that is in a text, with something before it. There is nothing if it is something
-/// else.
+/// Adds the only value that is in a text, with something before it. There is nothing if it is
+/// something else.
 fn single_value(content: &str, before: &str, out: &mut Out) -> Option<()> {
     if let Some(word) = words::known(content) {
         out.add(before);
