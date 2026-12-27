@@ -265,6 +265,7 @@ There are three exceptions:
 ## What it doesn't do
 
 - It has no limits or patterns of its own, like "from 1 to 5". Write that into `__post_init__`, or take Pydantic for it.
+- If a name is there twice in an object, the last value counts. Except for models of Pydantic, the others have to fit as well.
 - Members can't have another name in JSON than in your class, unless it's a model of Pydantic with an alias. Only `repair=True` finds `createdAt` for `created_at`.
 - `bytes` and `timedelta` aren't there yet, and neither is a `TypedDict` with `extra_items`, unless they are in a model of Pydantic. The error says which member has a type that can't be read.
 - `Stream` knows no types.

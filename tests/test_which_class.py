@@ -377,10 +377,25 @@ def read_one_of(kind, value):
     return read(best if best and (known[id(best)].names or not value or not others) else others[0], value)
 
 
+def with_last_names(value):
+    """Without the members whose name comes again in the same object."""
+    if type(value) is Pairs:
+        return Pairs((name, with_last_names(member)) for name, member in dict(value).items())
+    return [with_last_names(item) for item in value] if type(value) is list else value
+
+
+def is_undecided(kind, value, right):
+    """If a name is there twice, the last value counts, but the first one can still be wrong for a class. boltjson only finds that out
+    when it reads the object for this class. Until then, the class can make others look better that take anything there. So if the
+    first values make a difference, any class that fits is fine."""
+    KNOWN.clear()
+    return difference(read(kind, with_last_names(value)), right) is not None
+
+
 @pytest.mark.parametrize("part", range(PARTS))
 def test_which_class_it_is(part):
     rng = random.Random(SEED * PARTS + part)
-    fits = classes = same = 0
+    fits = classes = same = undecided = 0
     for number in range(40 * ROUNDS):
         maker = Maker(rng, is_odd=number % 2 == 1)
         kinds = maker.classes(3, rng.choice([2, 2, 3]))
@@ -397,7 +412,11 @@ def test_which_class_it_is(part):
                 with pytest.raises(boltjson.ValidationError):
                     boltjson.loads(text, type=kind.hint)
                 continue
-            assert difference(boltjson.loads(text, type=kind.hint), value) is None, (text, kind.hint)
+            found = boltjson.loads(text, type=kind.hint)
+            if difference(found, value) is not None and is_undecided(kind, document, value):
+                undecided += 1
+                continue
+            assert difference(found, value) is None, (text, kind.hint)
             if not maker.is_odd and "X" not in maker.objects and not is_around(kind, document) and not (LESS and loses(value, json.loads(text))):
                 assert difference(boltjson.loads(text, type=kind.hint, repair=True), value) is None, (text, kind.hint)
                 [found, _] = boltjson.loads(f'[{text}, "5"]', type=tuple[kind.hint, int], repair=True)
@@ -412,7 +431,7 @@ def test_which_class_it_is(part):
             many = rng.choices(range(len(values)), k=60) if values else []
             result = boltjson.loads(f"[{', '.join(documents[i] for i in many)}]", type=list[kind.hint])
             assert difference(result, [values[i] for i in many]) is None, ([documents[i] for i in many], kind.hint)
-    assert classes > 200 * ROUNDS and same > 100 * ROUNDS
+    assert classes > 200 * ROUNDS and same > 100 * ROUNDS and undecided < 5 * ROUNDS
 
 
 def outcome(text, kind, repair):

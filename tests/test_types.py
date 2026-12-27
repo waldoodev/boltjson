@@ -567,6 +567,16 @@ def test_what_is_inside_tells_which_class_it_is(first, second, cases):
                 assert boltjson.loads(f"[{', '.join(documents[::-1] * 12)}]", type=list[kind], repair=repair) == values[::-1] * 12
 
 
+def test_all_values_of_a_name_have_to_fit():
+    One = dataclasses.make_dataclass("One", [("a", int)])
+    for kind, right in (One, One(2)), (dict[str, int], {"a": 2}):
+        for repair in False, True:
+            assert boltjson.loads('{"a": 1, "a": 2}', type=kind, repair=repair) == right
+            for text in '{"a": "x", "a": 2}', '{"a": 2, "a": "x"}', '{"a": [1, 2], "a": 2}':
+                with pytest.raises(boltjson.ValidationError):
+                    boltjson.loads(text, type=kind, repair=repair)
+
+
 def test_a_name_is_there_twice_inside():
     """For a class, only the last one counts. A dict takes any name, so what is inside of each of them counts there."""
     @dataclasses.dataclass
