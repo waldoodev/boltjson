@@ -3,7 +3,7 @@
 Usage: python bench/report.py            (or --check: only says if something is out of date)
 
 All numbers come from bench/results, which race.py and py_race.py write with --save, and from_log.py from the logs of
-other computers. A table goes between `<!-- NAME -->` and `<!-- /NAME -->`.
+other computers. A table goes between `<!-- NAME -->` and `<!-- /NAME -->`, and so do the numbers inside of a sentence.
 """
 import json
 import re
@@ -184,6 +184,13 @@ def computers_table():
     return table(["µs", *FEW], rows)
 
 
+def against_orjson(job):
+    """How many times as fast as orjson this is on all of these computers, from the smallest difference to the largest one."""
+    rows = [results(f"python_{job}")[f"{job} twitter"], *(results("computers")[processor]["tables"][f"{job} twitter"] for processor in COMPUTERS)]
+    found = sorted(times(row)["orjson"] / times(row)[OURS] for row in rows)
+    return f"{found[0]:.1f} to {found[-1]:.1f}"
+
+
 def computer_table(job, processor):
     return python_table(job, FEW, results("computers")[processor]["tables"])
 
@@ -300,6 +307,46 @@ def classes_table(file, style, shown):
     return table(["µs", *shown.values()], rows)
 
 
+# What bench/py_unions.py reads.
+UNIONS = {"one call": "a call of one of 12 tools", "calls": "240 of these calls", "filter 1": "a filter with nothing inside",
+          "filter 2": "a filter with 2 levels", "filter 4": "a filter with 4 levels", "filter 8": "a filter with 8 levels", "answer": "an answer or a question, without a tag"}
+IN_UNIONS = {"dataclasses": "boltjson, dataclasses", "structs": "msgspec, its own classes", "models": "boltjson, models",
+             "pydantic": "Pydantic", "pydantic+tag": "Pydantic, `discriminator`"}
+
+
+def unions_table():
+    """Objects that can be for one of several classes."""
+    found, rows = results("python_unions"), []
+    for case, what in UNIONS.items():
+        row = times(found[case])
+        rows.append((f"{what}, {found[case][0]['bytes']:,} bytes", [row.get(who) for who in IN_UNIONS]))
+    return table(["µs", *IN_UNIONS.values()], rows)
+
+
+def in_unions(*shown):
+    """What it takes to read a single call of one of 12 tools."""
+    found = times(results("python_unions")["one call"])
+    return " instead of ".join(f"{found[who]:.2f}" for who in shown)
+
+
+# What bench/py_arrays.py reads.
+ARRAYS = {"embeddings": "an answer with 100 embeddings, `float32`", "matrix": "a matrix of 100 × 1,536, `float32`", "points": "20,000 points with 3 numbers, `float64`",
+          "tokens": "100,000 ids of tokens, `int64`", "tokens32": "the same as `int32`"}
+
+
+def arrays_table():
+    """Numbers that become arrays of numpy."""
+    found = results("python_arrays")
+    names = [row["who"] for row in found["embeddings"]]
+    return table(["µs", *names], [(what, [times(found[case]).get(who) for who in names]) for case, what in ARRAYS.items()])
+
+
+def arrays_factor(other):
+    """How many times as fast it is, from the worst case to the best."""
+    factors = [row[other] / row[OURS] for row in map(times, results("python_arrays").values())]
+    return f"{int(min(factors))} to {int(max(factors))}"
+
+
 def tiny_table(job):
     rows = [(what.removeprefix(f"{job} ") + f", {row['bytes']:,} bytes", [row["ns"].get(who) for who in FEW])
             for what, row in results("python_small").items() if what.startswith(f"{job} ")]
@@ -389,6 +436,8 @@ def tables():
             **{who: who for who in (OURS, "fastsimdjson", "ssrjson", "msgspec")}, "msgspec-struct": "msgspec, its own classes", "pydantic": "Pydantic"}),
         "models": lambda: classes_table("python_models", "model", {
             OURS: OURS, "pydantic": "Pydantic", "orjson+pydantic": "orjson, then Pydantic"}),
+        "unions": unions_table,
+        "arrays": arrays_table,
         "tiny loads": lambda: tiny_table("loads"),
         "tiny dumps": lambda: tiny_table("dumps"),
         "free loads": lambda: free_table("loads"),
@@ -402,6 +451,18 @@ def tables():
         "repair kinds": lambda: repair_table(True),
         "real files": real_files_table,
         "stream": stream_table,
+    }
+
+
+def words():
+    """The same for numbers inside of a sentence."""
+    return {
+        "reading": lambda: against_orjson("loads"),
+        "writing": lambda: against_orjson("dumps"),
+        "tools": lambda: in_unions("models", "pydantic"),
+        "tagged": lambda: in_unions("pydantic+tag"),
+        "arrays-orjson": lambda: arrays_factor("orjson"),
+        "arrays-pysimdjson": lambda: arrays_factor("pysimdjson"),
     }
 
 
@@ -419,6 +480,9 @@ def main():
             if place.search(text):
                 new = make()
                 text = place.sub(lambda found: found[1] + new + "\n" + found[2], text)
+        for name, make in words().items():
+            place = re.compile(rf"(<!-- {name} -->)[^\n]*?(<!-- /{name} -->)")
+            text = place.sub(lambda found: found[1] + make() + found[2], text)
         files[path] = text
     old = [path for path, text in files.items() if not path.exists() or path.read_text(encoding="utf-8") != text]
     for path in old:

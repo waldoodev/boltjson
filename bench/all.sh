@@ -28,6 +28,8 @@ in_style() {
 }
 run bench/py_typed.py $(in_style plain) --rounds 7 --save bench/results/python_classes.json
 run bench/py_typed.py $(in_style model) --rounds 7 --save bench/results/python_models.json
+run bench/py_unions.py --rounds 7 --save bench/results/python_unions.json
+run bench/py_arrays.py --rounds 7 --save bench/results/python_arrays.json
 run bench/py_small.py --rounds 7 --save bench/results/python_small.json
 run bench/stream/compare.py --save bench/results/stream.json
 run bench/repair/compare.py --held-out --rounds 20 --save bench/results/repair.json

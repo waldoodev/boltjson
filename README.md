@@ -1,7 +1,7 @@
 <h1 align="center">boltjson</h1>
 
 <p align="center">
-  <b>JSON for Python, about twice as fast as orjson, and it can read what AI models write.</b><br>
+  <b>JSON for Python that is faster than orjson and can read what AI models write.</b><br>
   Same functions as orjson. Repairs broken JSON, reads answers while they are still coming in, and fills your dataclasses and Pydantic models. Written in Rust.
 </p>
 
@@ -19,6 +19,10 @@
 </p>
 
 I wanted one JSON library that does three things: be the fastest one, never be the reason that a program dies, and read what language models really send back. So far that took orjson, something like json_repair, and something else again for streaming. This is all of it in one.
+
+```sh
+pip install boltjson
+```
 
 ````python
 >>> import boltjson
@@ -61,7 +65,9 @@ b'{"name":"Ann","tags":["a","b"],"score":0.5}'
 
 ## How fast it is
 
-Times for one whole document, in microseconds. Less is better.
+How much faster depends on the document and on your computer. On the four that I measured, boltjson reads twitter.json <!-- reading -->1.2 to 1.8<!-- /reading --> times as fast as orjson, and writes it <!-- writing -->1.6 to 2.5<!-- /writing --> times as fast.
+
+These are the times for one whole document, in microseconds. Less is better.
 
 Reading:
 
@@ -195,6 +201,10 @@ It works with dataclasses, `TypedDict`, `NamedTuple`, classes of attrs and model
 | a user, 62 bytes | **0.49** | 0.76 | 0.90 |
 <!-- /models -->
 
+The difference is larger if an object can be for one of many models, like the tools of an agent. Pydantic tries all of them, and boltjson looks first which one it is. So a call of one of 12 tools takes <!-- tools -->0.88 instead of 15.57<!-- /tools --> µs. If you tell Pydantic which member to look at, with `discriminator`, it needs <!-- tagged -->0.73<!-- /tagged --> µs.
+
+Embeddings and other long lists of numbers can go right into an array of numpy, with `NDArray[numpy.float32]` as the type. Python never sees the single numbers then, so it's <!-- arrays-orjson -->9 to 18<!-- /arrays-orjson --> times as fast as orjson and `numpy.array`, and <!-- arrays-pysimdjson -->4 to 5<!-- /arrays-pysimdjson --> times as fast as pysimdjson. [How to do that](docs/types.md#arrays-of-numpy), and [all numbers](docs/benchmarks.md#python-arrays-of-numpy).
+
 And with dataclasses:
 
 <!-- classes -->
@@ -248,7 +258,7 @@ result = stream.close()      # the same as loads(the whole text)
 
 ## What safe means here
 
-- Reading, repairing and streaming have no `unsafe` code of mine, and the compiler enforces that. The libraries underneath do have some: PyO3 for talking to Python, fearless_simd for the vector instructions and simdutf8 for checking UTF-8.
+- Reading, repairing and streaming have no `unsafe` code of mine, and the compiler enforces that. The libraries underneath do have some: PyO3 for talking to Python, fearless_simd for the vector instructions, simdutf8 for checking UTF-8, and in Rust also bumpalo for the memory of borrowed texts.
 - Writing has one part with `unsafe` code: it reads Python's own dicts, lists, texts and numbers and the arrays of numpy right from memory, like Python itself does. It only reads, it checks at the start that this Python looks as expected, and it never sees text from outside. If you don't want that, set the environment variable `BOLTJSON_SAFE=1`. Then it asks Python for everything. Reading stays as fast as it is, and writing takes about twice as long for most documents. That's [still as fast as orjson, or faster](docs/benchmarks.md#with-the-unsafe-part-switched-off).
 - About 190 million random documents went through the reader, the writer, the repair and the stream on my PC without a crash or a wrong result, and the checks on GitHub go on with that.
 - If there is not enough memory, you get a `MemoryError`. Nesting is limited to 1,024 levels.

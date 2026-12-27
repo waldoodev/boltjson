@@ -273,6 +273,38 @@ The same with models of Pydantic:
 
 "Pydantic" is `validate_json` of a `TypeAdapter`. The last column reads the text with orjson and lets Pydantic check the dicts.
 
+If an object can be for one of several classes, somebody has to find out which one it is. These are the calls that an agent makes with 12 tools, and a filter with `and`, `or` and `not`, which has more filters inside:
+
+<!-- unions -->
+| µs | boltjson, dataclasses | msgspec, its own classes | boltjson, models | Pydantic | Pydantic, `discriminator` |
+|---|--:|--:|--:|--:|--:|
+| a call of one of 12 tools, 69 bytes | 0.55 | **0.14** | 0.88 | 15.57 | 0.73 |
+| 240 of these calls, 19,281 bytes | 71.6 | **30.7** | 127.0 | 3,378.0 | 159.8 |
+| a filter with nothing inside, 38 bytes | 0.46 | **0.13** | 0.71 | 2.74 | 0.81 |
+| a filter with 2 levels, 101 bytes | 0.92 | **0.30** | 1.84 | 13.83 | 2.12 |
+| a filter with 4 levels, 186 bytes | 1.41 | **0.51** | 3.07 | 48.46 | 4.03 |
+| a filter with 8 levels, 399 bytes | 2.68 | **1.10** | 5.71 | 528.05 | 8.49 |
+| an answer or a question, without a tag, 118 bytes | **0.74** | - | 2.00 | 1.61 | - |
+<!-- /unions -->
+
+Here, one of the members says which class it is, like `tool: Literal["search"]`. Only the last row has nothing like that. msgspec needs such a tag, and it only takes its own classes then. Pydantic tries all of the models one after the other, so its time doubles with each level of the filter. The last column is Pydantic with `Field(discriminator="tool")`, which you have to add yourself. boltjson finds it without that.
+
+## Python: arrays of numpy
+
+With `type=NDArray[numpy.float32]`, the numbers go right into the array:
+
+<!-- arrays -->
+| µs | boltjson | pysimdjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| an answer with 100 embeddings, `float32` | **671** | 2,996 | 5,748 | 5,763 | 6,329 | 6,643 | 16,267 |
+| a matrix of 100 × 1,536, `float32` | **571** | 3,009 | 5,604 | 5,607 | 6,014 | 6,488 | 16,012 |
+| 20,000 points with 3 numbers, `float64` | **258** | 1,453 | 4,205 | 4,093 | 4,679 | 4,850 | 8,166 |
+| 100,000 ids of tokens, `int64` | **286** | 1,416 | 3,200 | 3,151 | 3,142 | 3,628 | 5,606 |
+| the same as `int32` | **271** | 1,413 | 3,125 | 3,112 | 3,111 | 3,359 | 5,538 |
+<!-- /arrays -->
+
+pysimdjson has a way of its own for this too, `as_buffer`. It gives 64 bits and all numbers in one row, so making another type or shape of them is part of its time, and so is the copy that the array needs to live longer than the document. All others make lists first, and numpy makes arrays of these. In the end, all of the arrays are the same to the last bit.
+
 ## Python without the global lock
 
 This is Python 3.15t. orjson has no version for it.
@@ -423,9 +455,9 @@ Those texts are made up. So I also took real files, source code and other texts 
 |---|--:|--:|--:|
 | nothing is wrong, there are only words and a code block around it | 2,000 | **100.0 %** | **100.0 %** |
 | the answer stops somewhere in the file | 2,000 | **100.0 %** | 72.6 % |
-| single backslashes where JSON doesn't know them, like `\d` | 2,000 | **97.5 %** | 26.3 % |
-| single backslashes everywhere | 2,088 | **92.5 %** | 75.0 % |
-| single backslashes in the paths of the files | 2,000 | **98.2 %** | 24.2 % |
+| single backslashes where JSON doesn't know them, like `\d` | 2,000 | **97.8 %** | 26.3 % |
+| single backslashes everywhere | 2,088 | **95.6 %** | 75.0 % |
+| single backslashes in the paths of the files | 2,000 | **98.2 %** | 23.9 % |
 <!-- /real files -->
 
 In the first two rows nobody has to guess, so everything below 100 % is a bug. In the others it can't always be known: `\new` can be a name or a line break and `ew`. For `single backslashes everywhere`, I took parts of files instead of whole ones, and no parts with a real `\n`, `\t` and so on in the code, because nobody can tell that from the end of a line or a tab. Spaces missing at the end don't count here, since json_repair cuts them on purpose.
@@ -478,6 +510,8 @@ python bench/py_small.py                                    # small documents
 python bench/py_types.py                                    # dataclasses, dates, numpy ...
 python bench/py_typed.py                                    # reading into dataclasses
 python bench/py_typed.py tweets:model catalog:model         # and into models of pydantic
+python bench/py_unions.py                                   # objects for one of several classes
+python bench/py_arrays.py                                   # numbers into arrays of numpy
 python bench/stream/compare.py                              # answers that are still coming in
 python bench/get_rivals.py                                  # the C++ libraries, and jsonrepair
 python bench/repair/compare.py --held-out --rounds 20       # broken JSON, needs Node
