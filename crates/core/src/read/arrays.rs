@@ -39,6 +39,16 @@ pub(crate) fn read_array<S: Simd>(
     reader: &mut Reader<S>,
     pack: Pack,
 ) -> Option<(Numbers, Vec<usize>)> {
+    let start = reader.position();
+    let array = read_any(reader, pack)?;
+    // `-0` is a whole number, and those have no zero with a sign.
+    let is_fine = !has_signed_zero(reader.simd(), &array.0) || !has_whole_zero(reader, start);
+    is_fine.then_some(array)
+}
+
+/// The same, but here a `-0` still becomes a zero with a sign.
+#[inline(never)]
+fn read_any<S: Simd>(reader: &mut Reader<S>, pack: Pack) -> Option<(Numbers, Vec<usize>)> {
     reader.simd().vectorize(
         #[inline(always)]
         || match pack {
@@ -65,6 +75,41 @@ pub(crate) fn read_array<S: Simd>(
                 let (all, shape) = any_rows(reader, as_short)?;
                 is_fine.then_some((Numbers::Short(all), shape))
             }
+        },
+    )
+}
+
+#[inline(never)]
+fn has_signed_zero<S: Simd>(simd: S, numbers: &Numbers) -> bool {
+    let (double, single) = ((-0.0_f64).to_bits(), (-0.0_f32).to_bits());
+    simd.vectorize(
+        #[inline(always)]
+        || match numbers {
+            Numbers::Double(all) => {
+                all.iter().fold(false, |has, it| has | (it.to_bits() == double))
+            }
+            Numbers::Single(all) => {
+                all.iter().fold(false, |has, it| has | (it.to_bits() == single))
+            }
+            Numbers::Whole(_) | Numbers::Short(_) => false,
+        },
+    )
+}
+
+/// Is there a `-0` between `start` and here? Everybody else makes `0.0` of it. Real data can have a
+/// `-0.0` in it, so this looks at many bytes at a time.
+#[inline(never)]
+fn has_whole_zero<S: Simd>(reader: &Reader<S>, start: usize) -> bool {
+    let text = reader.bytes(start, reader.position()).unwrap_or_default();
+    let [first, second, third] = [0, 1, 2].map(|at| text.get(at..).unwrap_or_default());
+    reader.simd().vectorize(
+        #[inline(always)]
+        || {
+            first.iter().zip(second).zip(third).fold(false, |has, ((first, second), third)| {
+                // Only these can come after a number: white space, a comma and a bracket.
+                let is_end = (*third <= b' ') | (*third == b',') | (*third == b']');
+                has | ((*first == b'-') & (*second == b'0') & is_end)
+            })
         },
     )
 }
@@ -256,6 +301,14 @@ mod tests {
             }
         }
         assert_eq!(read("[1e39]", Pack::Single), None);
+        for pack in [Pack::Double, Pack::Single] {
+            for text in ["[-0]", "[1, -0 ]", "[[1,-0],[2,3]]", "[-0.0,-0]"] {
+                assert_eq!(read(text, pack), None, "{text}");
+            }
+            for text in ["[-0.0]", "[1,-0e1]", "[1e-05,-0.0]", "[0]"] {
+                assert!(read(text, pack).is_some(), "{text}");
+            }
+        }
         assert_eq!(read("[1.5]", Pack::Whole), None);
         assert_eq!(read("[1.5]", Pack::Short), None);
         assert_eq!(read("[[1,2],[3,2147483648]]", Pack::Short), None);

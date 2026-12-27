@@ -508,6 +508,7 @@ TYPED = [
     (TYPES + "inside.rs", "the dict never takes what is in a wrapper", "(around.of_dict & kind == 0 || !has_dict(around.at))", "(true || !has_dict(around.at))"),
     ("crates/core/src/read/arrays.rs", "rows can have any length", "*known.get_or_insert(count) == count;", "*known.get_or_insert(count) == count || true;"),
     ("crates/core/src/read/arrays.rs", "numbers that are too large become infinite", "is_fine.then_some((Numbers::Single(all), shape))", "(is_fine || true).then_some((Numbers::Single(all), shape))"),
+    ("crates/core/src/read/arrays.rs", "a whole zero has a sign", "has | ((*first == b'-')", "has | (false & (*first == b'-')"),
     ("crates/core/src/read/arrays.rs", "whole numbers lose their first bits", "is_fine &= i32::try_from(number).is_ok();", "is_fine &= i32::try_from(number).is_ok() || true;"),
     ("crates/core/src/read/arrays.rs", "arrays can have any number of levels", "const MOST: usize = 32;", "const MOST: usize = 90;"),
     (TYPES + "losses.rs", "nobody looks if another model knows more", "if is_clear && classes.len() > 1 && self.lost.parts.len() > first {", "if false && self.lost.parts.len() > first {"),

@@ -126,6 +126,50 @@ def test_broken_text(text):
         assert str(error.value) == str(right.value)
 
 
+def test_damaged_arrays():
+    """With an array as the type, a text is fine or broken in exactly the same way as without one."""
+    rng = random.Random(SEED)
+    counts = [0, 0]
+    for _ in range(3000 * ROUNDS):
+        shape = [rng.choice([1, 2, 3, 4, 5, 20]) for _ in range(rng.choice([1, 2, 2, 3]))]
+        is_float = rng.random() < 0.5
+        value = nested(shape, lambda: round(rng.uniform(-99, 99), rng.randrange(6)) if is_float else rng.randrange(-999, 999))
+        text = json.dumps(value, separators=rng.choice([None, (",", ":")]))
+        for _ in range(rng.choice([1, 1, 2])):
+            at = rng.randrange(len(text))
+            text = text[:at] + rng.choice(["", "", *"[],.-+e0 \n1:{}\"x", "[1]", "null", "],["]) + text[at + rng.randrange(2):]
+        try:
+            items = boltjson.loads(text)
+        except boltjson.JSONDecodeError as error:
+            right = str(error)
+        else:
+            right = None
+        # If there is something else as well, then it does not matter which one the error is about.
+        is_too_large = right is not None and "too large" in right
+        for dtype in np.float64, np.float32, np.int64, np.int32:
+            try:
+                array = boltjson.loads(text, type=NDArray[dtype])
+            except boltjson.ValidationError:
+                # This is JSON, but no array of such numbers. So numpy does not make one of exactly these either.
+                assert right is None or is_too_large, text
+                if is_too_large:
+                    continue
+                try:
+                    other = np.array(items)
+                except ValueError:
+                    continue
+                allowed = "iuf" if dtype in FLOATS else "iu"
+                assert other.ndim == 0 or other.dtype.kind not in allowed or not np.can_cast(np.min_scalar_type(other), dtype) or other.size == 0, text
+            except boltjson.JSONDecodeError as error:
+                assert str(error) == right or is_too_large, text
+                counts[0] += 1
+            else:
+                assert right is None, text
+                check(array, np.array(items, dtype=dtype))
+                counts[1] += 1
+    assert min(counts) > 100
+
+
 def test_numbers_that_do_not_fit():
     for dtype in WHOLE:
         limits = np.iinfo(dtype)
@@ -156,6 +200,13 @@ def test_other_names_of_the_same_kinds():
         else:
             for value in [1, 2, 3], [[1, 2], [3, 4], [5, 6]]:
                 check(boltjson.loads(json.dumps(value), type=NDArray[kind]), np.array(value, dtype=dtype))
+
+
+def test_zero_with_a_sign():
+    """`-0` is a whole number, and there is only one zero of those. `-0.0` keeps its sign."""
+    for dtype in FLOATS:
+        for text in "[-0]", "[-0, 1.5]", "[1, 2, -0.0, -0]", "[[-0, 1], [-0.0, 2]]", "[-0e1, -0.0]", "[1e-05, 0.0, -0.0]", "[0]":
+            check(boltjson.loads(text, type=NDArray[dtype]), np.array(json.loads(text), dtype=dtype))
 
 
 def test_many_small_arrays():
