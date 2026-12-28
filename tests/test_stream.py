@@ -268,13 +268,31 @@ def test_repair_after_each_piece():
                     # It can be something else as long as the document is valid from its start on, because the end of a
                     # text is sometimes taken for the end of the document.
                     assert is_start_of_valid(text[:end], found), text[:end]
-        try:
-            expected = boltjson.loads(text, repair=True)
-        except boltjson.JSONDecodeError as error:
-            with pytest.raises(boltjson.JSONDecodeError, match=re.escape(str(error))):
-                stream.close()
-        else:
-            assert repr(stream.close()) == repr(expected), text
+        check_repaired_close(stream, text)
+
+
+def check_repaired_close(stream, text):
+    try:
+        expected = boltjson.loads(text, repair=True)
+    except boltjson.JSONDecodeError as error:
+        with pytest.raises(boltjson.JSONDecodeError, match=re.escape(str(error))):
+            stream.close()
+    else:
+        assert repr(stream.close()) == repr(expected), text
+
+
+@pytest.mark.parametrize("text", ['"ok"\n```', ' 42\n```\n', '```json\n"ok"\n```', '```json\n{"ok": true}\n```'])
+def test_closing_fence_in_another_piece(text):
+    for split in range(len(text) + 1):
+        for look in [False, True]:
+            stream = boltjson.Stream(repair=True)
+            stream.feed(text[:split])
+            if look:
+                _ = stream.value
+            stream.feed(text[split:])
+            if look:
+                assert stream.value == start_of(text, True)
+            check_repaired_close(stream, text)
 
 
 def is_start_of_valid(text, found):

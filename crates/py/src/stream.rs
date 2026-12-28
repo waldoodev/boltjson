@@ -11,7 +11,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyNone, PyString};
 
 use crate::memory::{guarded, no_memory};
-use crate::read::{Problem, add_halves, as_error, bytes_of, read, read_if_any};
+use crate::read::{Problem, add_halves, as_error, bytes_of, read, read_broken, read_if_any};
 
 /// Reads a document while it is still coming in, like the answer of a language model.
 ///
@@ -19,8 +19,9 @@ use crate::read::{Problem, add_halves, as_error, bytes_of, read, read_if_any};
 /// that is open is closed there, and a string that is not complete is there as far as it goes.
 /// As long as the text is valid, each byte is read only once, no matter how small the pieces are.
 ///
-/// With `repair=True`, the text can also be everything else that `loads` can repair. After the
-/// first mistake, the whole text is repaired again whenever somebody looks at `value`.
+/// With `repair=True`, the text can also be everything else that `loads` can repair. The reader
+/// can skip extra commas and resume at a list or object after repairing earlier text. Ambiguous
+/// input can still require reading the whole text again on each look at `value`.
 #[pyclass(module = "boltjson")]
 pub struct Stream {
     /// Everything that came until now.
@@ -34,10 +35,21 @@ pub struct Stream {
     thoughts: usize,
     /// Where the document starts.
     start: usize,
+    /// Where to look next for a container that we can resume reading after a repair.
+    resume_from: usize,
     live: Live,
     tree: Tree,
-    /// There is something in the text that is not in the tree yet.
-    has_news: bool,
+    pending: Pending,
+}
+
+/// What is left for the next look at the value.
+#[derive(Clone, Copy)]
+enum Pending {
+    Nothing,
+    /// `feed` has already read the new text. Only the unfinished value needs updating.
+    Show,
+    /// A failed operation left text that still has to be read.
+    Read,
 }
 
 /// The start of a character. The rest of it should be in the next piece.
@@ -54,7 +66,7 @@ enum Cut {
 enum State {
     /// Nobody knows yet where the document starts.
     Searching,
-    /// It is valid until now.
+    /// The reader can go on where it stopped.
     Reading,
     /// It has ended, and nothing after it matters, up to this place.
     Complete(usize),
@@ -76,9 +88,10 @@ impl Stream {
             mistake: None,
             thoughts: 0,
             start: 0,
+            resume_from: 0,
             live: Live::new(0),
             tree: Tree::default(),
-            has_news: false,
+            pending: Pending::Nothing,
         }
     }
 
@@ -95,8 +108,8 @@ impl Stream {
         }
         let (len, cut) = (self.text.len(), self.cut);
         let result = self.add(data).and_then(|()| self.attempt(py, Self::go_on));
-        self.has_news = true;
         if let Err(error) = result {
+            self.pending = Pending::Read;
             if error.is_instance_of::<PyMemoryError>(py) {
                 // It is as if this piece did not come, so everybody can try again.
                 self.text.truncate(len);
@@ -104,6 +117,7 @@ impl Stream {
             }
             return Err(error);
         }
+        self.pending = Pending::Show;
         self.check(py)
     }
 
@@ -112,9 +126,9 @@ impl Stream {
     /// As long as the document is valid, this is the same object every time, and it grows.
     #[getter]
     fn value<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        if self.has_news {
+        if !matches!(self.pending, Pending::Nothing) {
             self.attempt(py, Self::show)?;
-            self.has_news = false;
+            self.pending = Pending::Nothing;
         }
         Ok(self.tree.root(py))
     }
@@ -135,7 +149,7 @@ impl Stream {
             self.tree = Tree { root: Some(root.unbind()), ..Tree::default() };
         }
         self.state = State::Closed;
-        self.has_news = false;
+        self.pending = Pending::Nothing;
         Ok(self.tree.root(py))
     }
 
@@ -177,6 +191,7 @@ impl Stream {
     }
 
     /// Does something that makes objects, and this can always fail.
+    #[inline(always)]
     fn attempt(
         &mut self,
         py: Python<'_>,
@@ -187,17 +202,31 @@ impl Stream {
             // Nobody knows how far this came, so everything has to be read again.
             self.state = State::first(self.repair);
             self.start_at(0);
-            self.has_news = true;
+            self.pending = Pending::Read;
         }
         result
     }
 
     fn start_at(&mut self, start: usize) {
         (self.start, self.live, self.tree) = (start, Live::new(start), Tree::default());
+        self.resume_from = start;
     }
 
     /// Reads what is new, as long as it does not depend on what comes later.
     fn go_on(&mut self, py: Python<'_>) -> PyResult<()> {
+        if self.repair {
+            return self.go_on_repairing(py);
+        }
+        if matches!(self.state, State::Reading) {
+            let result = self.live.read(&self.text, &mut Growing { py, tree: &mut self.tree });
+            if let Some(mistake) = self.mistake_of(py, result)? {
+                self.mistake.get_or_insert(mistake);
+            }
+        }
+        Ok(())
+    }
+
+    fn go_on_repairing(&mut self, py: Python<'_>) -> PyResult<()> {
         if matches!(self.state, State::Searching) {
             // Words could also be the start of a sentence.
             let is_start = |c: char| matches!(c, '{' | '[' | '"' | '-' | '0'..='9');
@@ -207,14 +236,18 @@ impl Stream {
             self.state = State::Reading;
         }
         if matches!(self.state, State::Reading) {
-            let result = self.live.read(&self.text, &mut Growing { py, tree: &mut self.tree });
-            if let Some(mistake) = self.mistake_of(py, result)? {
-                match self.repair {
-                    true => self.state = State::Broken,
-                    false => _ = self.mistake.get_or_insert(mistake),
-                }
-            } else if let Some(end) = self.live.end().filter(|_| self.repair) {
-                self.state = State::Complete(end);
+            let mut growing = Growing { py, tree: &mut self.tree };
+            let result = self.live.read_repairing(&self.text, &mut growing);
+            if self.mistake_of(py, result)?.is_some() || self.live.needs_repair(&self.text) {
+                self.state = State::Broken;
+            } else if let Some(end) = self.live.end().filter(|_| self.start > 0) {
+                // Only a document with a prefix can have a closing fence. For bare values,
+                // let the reader see any trailing text even if it comes in a later piece.
+                self.state = if is_doubtful(&self.text[self.start..end]) {
+                    State::Broken
+                } else {
+                    State::Complete(end)
+                };
             }
         }
         if let State::Complete(end) = self.state {
@@ -238,15 +271,43 @@ impl Stream {
     /// Is there nothing new after the document but the end of a block of code?
     fn is_quiet_after(&self, end: usize) -> bool {
         let rest = &self.text[end..];
-        let has_others = self.start > 0 || rest.contains('`');
         rest.chars().all(|c| c == '`' || c.is_whitespace())
-            // Valid documents stay as they are, but not if they are only a part of the text.
-            && !(has_others && is_doubtful(&self.text[self.start..end]))
+    }
+
+    /// Look only at newly arrived openers. Space out attempts so that a document with
+    /// many mistakes cannot make us replay all earlier members for each new member.
+    fn resume(&mut self, py: Python<'_>) -> PyResult<()> {
+        if self.resume_from >= self.text.len() {
+            return Ok(());
+        }
+        let from = self.text.ceil_char_boundary(self.resume_from);
+        let ends = self.text[from..].match_indices(['[', '{']).map(|(i, _)| from + i + 1);
+        self.resume_from = self.text.len();
+        let Some(end) = ends.rev().find(|&at| self.text[..at - 1].trim_ascii_end().ends_with(':'))
+        else {
+            return Ok(());
+        };
+        self.resume_from = self.text.len().saturating_mul(2);
+        let mut tree = Tree::default();
+        match Live::resume(&self.text[..end], &mut Growing { py, tree: &mut tree }) {
+            Ok(Some(live)) => {
+                self.live = live;
+                self.tree = tree;
+                self.state = State::Reading;
+                self.go_on_repairing(py)?;
+            }
+            Ok(None) | Err(Problem::Json(_)) => {}
+            Err(Problem::Python(error)) if error.is_instance_of::<PyValueError>(py) => {}
+            Err(Problem::Python(error)) => return Err(error),
+        }
+        Ok(())
     }
 
     /// Makes the tree say the same as the text.
     fn show(&mut self, py: Python<'_>) -> PyResult<()> {
-        self.go_on(py)?;
+        if matches!(self.pending, Pending::Read) {
+            self.go_on(py)?;
+        }
         if matches!(self.state, State::Searching) {
             if self.is_thinking() {
                 return Ok(());
@@ -256,6 +317,9 @@ impl Stream {
                 self.state = State::Reading;
                 self.go_on(py)?;
             }
+        }
+        if matches!(self.state, State::Broken) && self.live.end().is_none() {
+            self.resume(py)?;
         }
         match self.state {
             State::Reading => match self.live.unfinished(&self.text) {
@@ -269,7 +333,11 @@ impl Stream {
             },
             State::Searching | State::Broken => {
                 self.tree = Tree::default();
-                let root = read_if_any(py, self.text.as_bytes())?;
+                let root = if matches!(self.state, State::Broken) {
+                    read_broken(py, self.text.as_bytes())?
+                } else {
+                    read_if_any(py, self.text.as_bytes())?
+                };
                 self.tree.root = root.map(Bound::unbind);
             }
             State::Complete(_) | State::Closed => {}
@@ -300,9 +368,10 @@ impl Stream {
 
     fn is_complete(&self) -> bool {
         match self.state {
-            State::Complete(_) | State::Closed => true,
+            State::Closed => true,
             State::Reading => self.live.end().is_some(),
-            State::Searching | State::Broken => false,
+            // A prefix can contain another document that was overlooked while streaming.
+            State::Complete(_) | State::Searching | State::Broken => false,
         }
     }
 
@@ -405,10 +474,10 @@ struct Tree {
     part: Option<Part>,
 }
 
-struct Part {
-    value: Py<PyAny>,
-    /// If it is a string, so much of its text is there.
-    len: usize,
+enum Part {
+    Short,
+    /// Only a long string needs a second reference for appending the next piece.
+    Long(Py<PyAny>, usize),
 }
 
 /// Something that is not complete yet.
@@ -505,17 +574,17 @@ impl<'py> Growing<'_, 'py> {
             Err(error) if error.is_instance_of::<PyValueError>(self.py) => return Ok(()),
             value => value?,
         };
-        self.put(value.clone())?;
-        self.tree.part = Some(Part { value: value.unbind(), len });
+        let part = if len >= 2048 { Part::Long(value.clone().unbind(), len) } else { Part::Short };
+        self.put(value)?;
+        self.tree.part = Some(part);
         Ok(())
     }
 
     /// If most of a long string is there already, this only adds the rest. Otherwise, somebody
     /// who looks at a long text after each word would wait for a copy of all of it each time.
     fn add_to_string(&mut self, text: &str) -> PyResult<bool> {
-        const LONG: usize = 2048;
         let py = self.py;
-        let Some(part) = self.tree.part.as_ref().filter(|part| part.len >= LONG) else {
+        let Some(Part::Long(last, len)) = self.tree.part.as_ref() else {
             return Ok(false);
         };
         let (container, place) = match self.tree.open.last() {
@@ -526,14 +595,14 @@ impl<'py> Growing<'_, 'py> {
             _ => return Ok(false),
         };
         // Others can put something else there at any time.
-        if !container.get_item(&place).is_ok_and(|value| value.is(&part.value)) {
+        if !container.get_item(&place).is_ok_and(|value| value.is(last)) {
             return Ok(false);
         }
-        let more = PyString::new(py, &text[part.len..]);
+        let more = PyString::new(py, &text[*len..]);
         // This has to go now, because nobody else may have this string.
         self.tree.part = None;
         let value = adder(py)?.call1((container, place, more))?.unbind();
-        self.tree.part = Some(Part { value, len: text.len() });
+        self.tree.part = Some(Part::Long(value, text.len()));
         Ok(true)
     }
 }

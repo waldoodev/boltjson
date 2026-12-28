@@ -160,7 +160,7 @@ Embeddings can go right into an array of numpy, with `NDArray[numpy.float32]` as
 
 The usual way to show an answer while the model is still writing it is to read all of the text again for each piece. For long answers, that work grows with the square of the length. `Stream` goes on where it stopped. For an answer with 140,000 characters, looking at every piece takes <!-- stream-long -->4.8 ms instead of 3.5 s with jiter and 419 s with json_repair<!-- /stream-long -->.
 
-While a list is growing, everything but its last item is complete. So this gives you each item as soon as it is finished:
+While a list is growing, everything but its last item is complete. Show each item once the next one starts, then show what is left when the stream closes.
 
 ```python
 stream, done = boltjson.Stream(), 0
@@ -171,9 +171,11 @@ for piece in answer:
         show(item)
     done = max(done, len(items) - 1)
 result = stream.close()      # the same as loads(the whole text)
+for item in result.get("items", [])[done:]:
+    show(item)
 ```
 
-After a mistake, `Stream(repair=True)` can't just go on, and repairs the whole text again each time you look. So for long answers with mistakes, look now and then and not after every piece.
+`Stream(repair=True)` can keep reading past extra commas. It can also repair the start of an answer once and then follow a growing list. When a mistake needs more context, each look at `value` can still read the entire answer so far. For long answers with ambiguous text, check `value` less often.
 
 ## What safe means here
 

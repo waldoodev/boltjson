@@ -488,15 +488,17 @@ The time for looking at the value after every piece of about four characters, al
 | | boltjson | jiter | partial-json-parser | LangChain | json_repair |
 |---|--:|--:|--:|--:|--:|
 | 1,169 characters, many small values | **0.04 ms** | 0.30 ms | 7.6 ms | 17.4 ms | 36.4 ms |
-| 14,033 characters, many small values | **0.46 ms** | 31.2 ms | 786 ms | 2.2 s | 4.2 s |
+| 14,033 characters, many small values | **0.47 ms** | 31.2 ms | 786 ms | 2.2 s | 4.2 s |
 | 139,748 characters, many small values | **4.8 ms** | 3.5 s | 142 s | 262 s | 419 s |
 | 1,168 characters, one long text | **0.06 ms** | 0.14 ms | 10.3 ms | 13.5 ms | 38.9 ms |
-| 10,248 characters, one long text | **0.79 ms** | 5.0 ms | 775 ms | 914 ms | 2.8 s |
-| 100,513 characters, one long text | **7.3 ms** | 409 ms | 117 s | 97 s | 273 s |
-| 1,170 characters, with a mistake | **1.2 ms** | - | - | - | 36.4 ms |
-| 14,034 characters, with a mistake | **153 ms** | - | - | - | 4.1 s |
-| 139,749 characters, with a mistake | **15 s** | - | - | - | 411 s |
+| 10,248 characters, one long text | **0.71 ms** | 5.0 ms | 775 ms | 914 ms | 2.8 s |
+| 100,513 characters, one long text | **7.0 ms** | 409 ms | 117 s | 97 s | 273 s |
+| 1,170 characters, with a mistake | **0.06 ms** | - | - | - | 36.4 ms |
+| 14,034 characters, with a mistake | **0.68 ms** | - | - | - | 4.1 s |
+| 139,749 characters, with a mistake | **7.3 ms** | - | - | - | 411 s |
 <!-- /stream -->
+
+The boltjson times in this table are the median of five runs of the streaming benchmark. The mistake is a trailing comma in a list near the start. The reader can skip that comma and keep going. More complicated mistakes can still require repairing the whole answer at every look.
 
 For the long answers, the times of the others are calculated from 60 pieces spread over the answer. Measuring all of them would take hours.
 

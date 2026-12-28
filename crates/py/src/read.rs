@@ -402,7 +402,10 @@ fn read_strictly<'py>(
 /// Repairs a document and reads it again. Returns `None` if there is no JSON in the text.
 #[cold]
 #[inline(never)]
-fn read_broken<'py>(py: Python<'py>, text: &[u8]) -> PyResult<Option<Bound<'py, PyAny>>> {
+pub(crate) fn read_broken<'py>(
+    py: Python<'py>,
+    text: &[u8],
+) -> PyResult<Option<Bound<'py, PyAny>>> {
     let new = match __open::repair_broken(&as_text(text)?) {
         Ok(new) => new,
         Err(error) if error.kind == ErrorKind::NoJson => return Ok(None),

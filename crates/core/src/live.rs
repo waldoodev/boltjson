@@ -121,6 +121,10 @@ pub struct Live {
     /// What the last string is up to now. This is only used if it has an escape.
     string: String,
     has_escape: bool,
+    /// A preview has skipped a separator or resumed after a repair.
+    repaired: bool,
+    /// There is something here that the repair could read in another way.
+    ambiguous: bool,
 }
 
 impl Live {
@@ -133,17 +137,74 @@ impl Live {
             start: at,
             string: String::new(),
             has_escape: false,
+            repaired: false,
+            ambiguous: false,
         }
     }
 
     /// Goes on up to the end of the text. It is an error if this cannot be the start of a valid
     /// document any more, and it stays the same error from then on.
     pub fn read<B: Builder>(&mut self, text: &str, builder: &mut B) -> Result<(), B::Error> {
+        self.read_with::<false, B>(text, builder)
+    }
+
+    /// Like `read`, but an answer being repaired can keep growing after a misplaced separator.
+    /// Check `needs_repair` before using the result.
+    pub fn read_repairing<B: Builder>(
+        &mut self,
+        text: &str,
+        builder: &mut B,
+    ) -> Result<(), B::Error> {
+        self.read_with::<true, B>(text, builder)
+    }
+
+    /// A broken header can be followed by a long list or object. Repair through its opening
+    /// bracket, then keep reading from that point in the original text. This only works at
+    /// a container boundary: a partial name, string or number still refers to the old text.
+    pub fn resume<B: Builder>(prefix: &str, builder: &mut B) -> Result<Option<Self>, B::Error> {
+        let Some(bracket @ (b'[' | b'{')) = prefix.as_bytes().last() else { return Ok(None) };
+        let Some(open) = crate::repair::open_prefix(prefix) else { return Ok(None) };
+        // The repair must have kept this opener as the value of an object member. It can
+        // instead be part of a string, a different document, or prose after the answer.
+        if !open.starts_with('{')
+            || open.as_bytes().last() != Some(bracket)
+            || !open[..open.len() - 1].trim_ascii_end().ends_with(':')
+        {
+            return Ok(None);
+        }
+        let mut live = Self::new(0);
+        live.read(&open, builder)?;
+        if !matches!(live.next, Next::Value { is_first: true } | Next::Name { is_first: true }) {
+            return Ok(None);
+        }
+        live.at = prefix.len();
+        live.start = live.at;
+        live.repaired = true;
+        Ok(Some(live))
+    }
+
+    // Keep the extra checks out of the ordinary reader.
+    fn read_with<const REPAIR: bool, B: Builder>(
+        &mut self,
+        text: &str,
+        builder: &mut B,
+    ) -> Result<(), B::Error> {
         let bytes = text.as_bytes();
-        loop {
+        while self.at < bytes.len() {
             match self.next {
                 Next::String { is_name } => {
-                    if !self.string(text)? {
+                    let from = self.at;
+                    let complete = self.string(text)?;
+                    if REPAIR && !self.ambiguous {
+                        // The repair may reinterpret escapes or take a bracket in an unfinished
+                        // string for its end. Check only what came since the last piece.
+                        self.ambiguous = self.has_escape
+                            || bytes.get(self.at) == Some(&b'\\')
+                            || bytes[from..self.at].iter().any(|&byte| {
+                                matches!(byte, b'[' | b']' | b'{' | b'}') || is_name && byte == b':'
+                            });
+                    }
+                    if !complete {
                         return Ok(());
                     }
                     let contents = self.contents(text);
@@ -157,7 +218,14 @@ impl Live {
                     self.at += 1;
                 }
                 Next::Number(number) => {
-                    let Some(number) = self.number(bytes, number) else { return Ok(()) };
+                    let end = self.number(bytes, number);
+                    // Repair can keep oversized numbers as strings. Leave very long ones to
+                    // it before asking the builder to make a (possibly too large) integer.
+                    if REPAIR && self.repaired && self.at - self.start > f64::MAX_10_EXP as usize {
+                        self.ambiguous = true;
+                        return Ok(());
+                    }
+                    let Some(number) = end else { return Ok(()) };
                     self.end_of_number(text, number, builder)?;
                 }
                 _ => {}
@@ -167,6 +235,31 @@ impl Live {
             }
             let Some(&byte) = bytes.get(self.at) else { return Ok(()) };
             match (self.next, byte, self.open.last()) {
+                (Next::Value { is_first: false }, b']', Some(false))
+                | (Next::Name { is_first: false }, b'}', Some(true))
+                    if REPAIR =>
+                {
+                    self.repaired = true;
+                    // Handle the bracket exactly as if there had been no comma.
+                    self.next = Next::Comma;
+                    continue;
+                }
+                // Extra commas before a name or list item have no value of their own.
+                // A comma after a colon is different: that member is missing a value.
+                (Next::Value { is_first: false }, b',', Some(false))
+                | (Next::Name { is_first: false }, b',', Some(true))
+                    if REPAIR =>
+                {
+                    self.repaired = true;
+                }
+                // Two adjacent objects in a list, without the comma between them.
+                (Next::Comma, b'{', Some(false))
+                    if REPAIR && text[..self.at].trim_ascii_end().ends_with('}') =>
+                {
+                    self.repaired = true;
+                    self.next = Next::Value { is_first: false };
+                    continue;
+                }
                 (Next::Value { is_first: true }, b']', _)
                 | (Next::Name { is_first: true }, b'}', _)
                 | (Next::Comma, b']', Some(false))
@@ -221,6 +314,7 @@ impl Live {
             }
             self.at += 1;
         }
+        Ok(())
     }
 
     /// No more text will come. This only makes a difference for a number that is not in a list or
@@ -237,6 +331,29 @@ impl Live {
     /// Where the document ends, if it is complete.
     pub fn end(&self) -> Option<usize> {
         (self.next == Next::Nothing).then_some(self.at)
+    }
+
+    /// After skipping a comma, let the ordinary repair decide the final result and any
+    /// preview that can no longer be read unambiguously.
+    pub fn needs_repair(&self, text: &str) -> bool {
+        if !self.repaired {
+            return false;
+        }
+        if self.ambiguous || self.end().is_some() {
+            return true;
+        }
+        // In a list like ["a", tr the repair can still take the quote for part of the
+        // string until it sees the whole word. The same applies to a minus on its own.
+        let before = match self.next {
+            Next::Number(Number::Exponent) => return self.unfinished(text).is_none(),
+            Next::Number(Number::Minus) => self.start,
+            Next::Value { is_first: false } if self.at < text.len() => self.at,
+            _ => return false,
+        };
+        self.open.last() == Some(&false)
+            && text[..before]
+                .trim_end_matches([' ', '\n', '\r', '\t', ',', ']', '}'])
+                .ends_with('"')
     }
 
     /// The last value, if only a part of it is there.

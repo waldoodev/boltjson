@@ -86,6 +86,32 @@ pub fn start_of_document(start: &str) -> Option<usize> {
     (place.is_sure && place.start == Start::Bracket).then_some(place.at)
 }
 
+/// Repair up to an opening bracket without inventing closing brackets for the stream.
+/// A choice between conflicting brackets can depend on what follows, so do not resume
+/// from a prefix where that choice has already had to be made.
+pub(crate) fn open_prefix(prefix: &str) -> Option<String> {
+    let effort = Effort::new(prefix);
+    let text = Text::new(prefix, &effort);
+    let place = find_document(&text, after_thinking(&text), false)?;
+    if !place.is_sure || place.start != Start::Bracket || place.limit < prefix.len() {
+        return None;
+    }
+    let mut out = Out::with_room(prefix.len() + 64);
+    out.add(" ");
+    let mut repair = Repair::new(&text, out, false, false);
+    repair.document(place.at, place.start, prefix.len());
+    if repair.faults != 0
+        || repair.is_too_deep
+        || repair.out.is_full
+        || text.is_tired()
+        || repair.at != prefix.len()
+        || repair.open.len() < 2
+    {
+        return None;
+    }
+    String::from_utf8(repair.out.finish(None)).ok()
+}
+
 fn all_documents(all: &str) -> Result<String> {
     // What is around the documents should not use up what is needed for them.
     let (outside, inside) = (Effort::new(all), Effort::new(all));
@@ -145,7 +171,7 @@ fn document(whole: &Text<'_>, place: &Place, mut out: Out) -> Result<(Out, usize
     }
     let run = |text: &Text<'_>, out: Out, is_guided: bool| {
         let mut repair = Repair::new(text, out, is_guided, has_limit);
-        repair.document(place.at, place.start);
+        repair.document(place.at, place.start, usize::MAX);
         let Repair { out, at, faults, is_guide_useful, is_too_deep, .. } = repair;
         (out, Run { at, faults, is_guide_useful, is_too_deep })
     };

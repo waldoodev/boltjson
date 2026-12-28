@@ -792,6 +792,23 @@ fn backslashes_in_latex() {
 }
 
 #[test]
+fn thought_tags_in_strings_are_data() {
+    for tag in ["</think>", "</thinking>", "</reasoning>"] {
+        for value in [
+            serde_json::json!({"x": tag, "y": [1, 2]}),
+            serde_json::json!([format!("an escaped quote \"{tag}\""), [1]]),
+            serde_json::json!([{"x": "a backslash \\"}, tag, {"z": 2}]),
+        ] {
+            let document = value.to_string();
+            for prefix in ["Here is JSON: ", "Thoughts: [0]</thinking>", "<think>[0]</think>"] {
+                assert_eq!(repaired(&format!("{prefix}{document}")), value);
+            }
+            assert_eq!(repaired(&format!("```json\n{document}\n```")), value);
+        }
+    }
+}
+
+#[test]
 fn json_in_a_longer_text() {
     check(&[
         ("```json\n{\"a\": 1}\n```", r#"{"a": 1}"#),
@@ -809,6 +826,8 @@ fn json_in_a_longer_text() {
         ("[as requested] Here: {\"a\": 1}", r#"{"a": 1}"#),
         ("Use {\"a\": \"...\"} like this:\n```json\n{\"a\": \"real\"}\n```", r#"{"a": "real"}"#),
         ("<think>Maybe {\"a\": 0}?</think>\n{\"a\": 1}", r#"{"a": 1}"#),
+        (r#"<think>{"draft": "unfinished</think>{"answer": 42}"#, r#"{"answer": 42}"#),
+        ("<reasoning>[\"unfinished</reasoning>\n[1,2]", "[1,2]"),
         // Not even if there is more of it in the thoughts.
         (
             "<think>Maybe\n```json\n{\"a\": [1, 2, 3], \"b\": \"a long text\"}\n```\nNo.</think>\n{\"a\": 1}",
@@ -816,6 +835,7 @@ fn json_in_a_longer_text() {
         ),
         ("<reasoning>{\"a\": [1, 2, 3], \"b\": {}}</reasoning> {\"a\": 1}", r#"{"a": 1}"#),
         ("Thoughts: [1, 2, 3, 4]</thinking>[5]", "[5]"),
+        ("Thoughts: [1, 2] or [I don't know]</thinking>[5]", "[5]"),
         ("<think>It is {\"a\": 1}</think> Done.", r#"{"a": 1}"#),
         // The same words can be in a string of the answer.
         (

@@ -119,4 +119,6 @@ except boltjson.JSONDecodeError as error:
 
 The time depends on the length of the text and on nothing else. There are tests with texts that are made to be slow, for example thousands of open brackets or quotes. More than 1,024 levels are an error, as they are without the repair.
 
-`Stream(repair=True)` follows the same rules. As long as the text is valid, it goes on where it stopped. After the first mistake, each look at `value` repairs everything that has come until then, so many looks at a long broken answer take longer.
+`Stream(repair=True)` can keep reading past repeated or trailing commas and a missing comma between two objects in a list. For example, given `{title: "Ann", rows: [`, it can repair the names once and then read each row as it arrives.
+
+If a quote or bracket could change the meaning of earlier text, each look at `value` can still repair the whole answer so far. For a long answer, checking less often saves time. After a repair, `close()` checks the original text again so the result agrees with `loads(text, repair=True)`.

@@ -73,7 +73,7 @@ impl<'a, 't> Repair<'a, 't> {
     }
 
     /// Repairs the document that starts here.
-    pub fn document(&mut self, at: usize, start: Start) {
+    pub fn document(&mut self, at: usize, start: Start, end: usize) {
         self.at = at;
         self.led = at;
         match start {
@@ -81,7 +81,7 @@ impl<'a, 't> Repair<'a, 't> {
             Start::Member => self.open(Kind::Object, 0),
             Start::Item => self.open(Kind::Array, 0),
         }
-        self.run(usize::MAX, usize::MAX);
+        self.run(end, usize::MAX);
     }
 
     /// Goes on until the document ends, up to this place, or until there are too many mistakes.

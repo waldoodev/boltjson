@@ -130,7 +130,7 @@ def test_other_python_code():
                     around["answer"] = ['{"items": [{"a": 1}, {"a"', ': 2}, {"a": 3', '}]}']
                 exec(compile(block, page.name, "exec"), around)
                 if "show(item)" in block:
-                    assert shown == [{"a": 1}, {"a": 2}] and around["result"]["items"] == [*shown, {"a": 3}]
+                    assert shown == around["result"]["items"] == [{"a": 1}, {"a": 2}, {"a": 3}]
                 else:
                     assert around["data"] == {"items": [{"a": 1}, {"a": 2}, {"a": 3}]}
                 count += 1
