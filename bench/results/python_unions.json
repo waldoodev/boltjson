@@ -3,248 +3,248 @@
   {
    "who": "dataclasses",
    "bytes": 69,
-   "best_us": 0.531640625,
-   "median_us": 0.54765625
+   "best_us": 0.5140625,
+   "median_us": 0.54140625
   },
   {
    "who": "structs",
    "bytes": 69,
-   "best_us": 0.12666015625,
-   "median_us": 0.13525390625
+   "best_us": 0.12734375,
+   "median_us": 0.136328125
   },
   {
    "who": "models",
    "bytes": 69,
-   "best_us": 0.859375,
-   "median_us": 0.87734375
+   "best_us": 0.9578125,
+   "median_us": 0.99296875
   },
   {
    "who": "models+tag",
    "bytes": 69,
    "best_us": 0.95390625,
-   "median_us": 0.96796875
+   "median_us": 0.98671875
   },
   {
    "who": "pydantic",
    "bytes": 69,
    "best_us": 15.3125,
-   "median_us": 15.575
+   "median_us": 15.7375
   },
   {
    "who": "pydantic+tag",
    "bytes": 69,
-   "best_us": 0.71796875,
-   "median_us": 0.73125
+   "best_us": 0.725,
+   "median_us": 0.74375
   }
  ],
  "calls": [
   {
    "who": "dataclasses",
    "bytes": 19281,
-   "best_us": 70.6,
-   "median_us": 71.625
+   "best_us": 69.75,
+   "median_us": 72.15
   },
   {
    "who": "structs",
    "bytes": 19281,
-   "best_us": 29.775,
-   "median_us": 30.6625
+   "best_us": 30.05,
+   "median_us": 31.125
   },
   {
    "who": "models",
    "bytes": 19281,
-   "best_us": 125.1,
-   "median_us": 127.0
+   "best_us": 138.5,
+   "median_us": 141.8
   },
   {
    "who": "models+tag",
    "bytes": 19281,
-   "best_us": 136.5,
-   "median_us": 138.7
+   "best_us": 138.5,
+   "median_us": 143.1
   },
   {
    "who": "pydantic",
    "bytes": 19281,
-   "best_us": 3307.2,
-   "median_us": 3378.0
+   "best_us": 3308.7,
+   "median_us": 3359.65
   },
   {
    "who": "pydantic+tag",
    "bytes": 19281,
-   "best_us": 155.7,
-   "median_us": 159.8
+   "best_us": 153.0,
+   "median_us": 158.1
   }
  ],
  "filter 1": [
   {
    "who": "dataclasses",
    "bytes": 38,
-   "best_us": 0.4546875,
-   "median_us": 0.46484375
+   "best_us": 0.44453125,
+   "median_us": 0.46015625
   },
   {
    "who": "structs",
    "bytes": 38,
-   "best_us": 0.1189453125,
-   "median_us": 0.12802734375
+   "best_us": 0.1203125,
+   "median_us": 0.12587890625
   },
   {
    "who": "models",
    "bytes": 38,
-   "best_us": 0.689453125,
-   "median_us": 0.705078125
+   "best_us": 0.79609375,
+   "median_us": 0.821875
   },
   {
    "who": "models+tag",
    "bytes": 38,
-   "best_us": 0.8625,
-   "median_us": 0.87421875
+   "best_us": 0.86875,
+   "median_us": 0.88359375
   },
   {
    "who": "pydantic",
    "bytes": 38,
-   "best_us": 2.6125,
-   "median_us": 2.7359375
+   "best_us": 2.60625,
+   "median_us": 2.6859375
   },
   {
    "who": "pydantic+tag",
    "bytes": 38,
-   "best_us": 0.79765625,
-   "median_us": 0.8125
+   "best_us": 0.790625,
+   "median_us": 0.815625
   }
  ],
  "filter 2": [
   {
    "who": "dataclasses",
    "bytes": 101,
-   "best_us": 0.89140625,
-   "median_us": 0.91640625
+   "best_us": 0.95390625,
+   "median_us": 0.98515625
   },
   {
    "who": "structs",
    "bytes": 101,
-   "best_us": 0.288671875,
-   "median_us": 0.2955078125
+   "best_us": 0.290234375,
+   "median_us": 0.30625
   },
   {
    "who": "models",
    "bytes": 101,
-   "best_us": 1.7671875,
-   "median_us": 1.8359375
+   "best_us": 1.8078125,
+   "median_us": 1.89609375
   },
   {
    "who": "models+tag",
    "bytes": 101,
-   "best_us": 2.0578125,
-   "median_us": 2.11875
+   "best_us": 1.896875,
+   "median_us": 1.9671875
   },
   {
    "who": "pydantic",
    "bytes": 101,
-   "best_us": 13.5,
-   "median_us": 13.83125
+   "best_us": 13.525,
+   "median_us": 13.9625
   },
   {
    "who": "pydantic+tag",
    "bytes": 101,
-   "best_us": 2.071875,
-   "median_us": 2.1234375
+   "best_us": 2.0546875,
+   "median_us": 2.15625
   }
  ],
  "filter 4": [
   {
    "who": "dataclasses",
    "bytes": 186,
-   "best_us": 1.38203125,
-   "median_us": 1.41484375
+   "best_us": 1.546875,
+   "median_us": 1.58125
   },
   {
    "who": "structs",
    "bytes": 186,
-   "best_us": 0.496484375,
-   "median_us": 0.5052734375000001
+   "best_us": 0.5390625,
+   "median_us": 0.55390625
   },
   {
    "who": "models",
    "bytes": 186,
-   "best_us": 2.9703125,
-   "median_us": 3.065625
+   "best_us": 3.046875,
+   "median_us": 3.2
   },
   {
    "who": "models+tag",
    "bytes": 186,
-   "best_us": 3.31875,
-   "median_us": 3.43125
+   "best_us": 3.146875,
+   "median_us": 3.25625
   },
   {
    "who": "pydantic",
    "bytes": 186,
-   "best_us": 47.8,
-   "median_us": 48.462500000000006
+   "best_us": 47.575,
+   "median_us": 48.825
   },
   {
    "who": "pydantic+tag",
    "bytes": 186,
-   "best_us": 3.91875,
-   "median_us": 4.028125
+   "best_us": 3.915625,
+   "median_us": 4.06875
   }
  ],
  "filter 8": [
   {
    "who": "dataclasses",
    "bytes": 399,
-   "best_us": 2.575,
-   "median_us": 2.678125
+   "best_us": 2.8359375,
+   "median_us": 2.9578125
   },
   {
    "who": "structs",
    "bytes": 399,
-   "best_us": 1.065625,
-   "median_us": 1.09609375
+   "best_us": 1.23671875,
+   "median_us": 1.275
   },
   {
    "who": "models",
    "bytes": 399,
-   "best_us": 5.55,
-   "median_us": 5.7125
+   "best_us": 5.975,
+   "median_us": 6.2625
   },
   {
    "who": "models+tag",
    "bytes": 399,
-   "best_us": 6.2875,
-   "median_us": 6.5375
+   "best_us": 6.0375,
+   "median_us": 6.325
   },
   {
    "who": "pydantic",
    "bytes": 399,
-   "best_us": 521.2,
-   "median_us": 528.05
+   "best_us": 512.4,
+   "median_us": 525.1500000000001
   },
   {
    "who": "pydantic+tag",
    "bytes": 399,
-   "best_us": 8.30625,
-   "median_us": 8.4875
+   "best_us": 8.275,
+   "median_us": 8.49375
   }
  ],
  "answer": [
   {
    "who": "dataclasses",
    "bytes": 118,
-   "best_us": 0.73125,
-   "median_us": 0.74453125
+   "best_us": 0.74296875,
+   "median_us": 0.75546875
   },
   {
    "who": "models",
    "bytes": 118,
-   "best_us": 1.8859375,
-   "median_us": 1.99765625
+   "best_us": 2.06875,
+   "median_us": 2.1328125
   },
   {
    "who": "pydantic",
    "bytes": 118,
-   "best_us": 1.58125,
-   "median_us": 1.60625
+   "best_us": 1.584375,
+   "median_us": 1.6171875
   }
  ]
 }

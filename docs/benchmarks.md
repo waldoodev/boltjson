@@ -22,12 +22,12 @@ Reading, in µs:
 <!-- all loads -->
 | µs | boltjson | fastsimdjson | ssrjson | jiter | orjson | yyjson | msgspec | ujson | pysimdjson | json | rapidjson |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| twitter.json, 632 KB | **523** | 601 | 712 | 889 | 929 | 977 | 1,150 | 1,460 | 1,621 | 2,697 | 2,834 |
-| citm_catalog.json, 1.7 MB | **1,062** | 1,256 | 1,896 | 2,193 | 2,230 | 2,665 | 2,493 | 3,807 | 3,571 | 5,984 | 6,899 |
-| github_events.json, 65 KB | **40.1** | 42.4 | 41.4 | 49.2 | 50.5 | 88.8 | 60.1 | 115.8 | 98.1 | 158.9 | 161.4 |
-| twitter.json without spaces, 467 KB | **522** | 597 | 668 | 818 | 911 | 1,037 | 994 | 1,314 | 1,620 | 2,348 | 2,936 |
-| canada.json, 2.3 MB | **2,497** | 3,390 | 4,599 | 5,098 | 5,259 | 4,461 | 5,826 | 10,654 | 5,975 | 25,085 | 40,944 |
-| embeddings, 2.0 MB | **1,432** | 3,092 | 3,193 | 3,647 | 3,575 | 3,886 | 4,124 | 6,785 | 4,205 | 13,411 | 22,194 |
+| twitter.json, 632 KB | **509** | 607 | 709 | 888 | 926 | 983 | 1,153 | 1,467 | 1,648 | 2,716 | 2,884 |
+| citm_catalog.json, 1.7 MB | **1,073** | 1,282 | 1,930 | 2,236 | 2,457 | 2,678 | 2,537 | 3,816 | 3,622 | 6,004 | 6,847 |
+| github_events.json, 65 KB | **38.3** | 42.4 | 41.0 | 48.9 | 50.7 | 89.5 | 59.8 | 117.0 | 103.1 | 156.7 | 165.7 |
+| twitter.json without spaces, 467 KB | **506** | 598 | 662 | 806 | 855 | 1,005 | 996 | 1,300 | 1,551 | 2,258 | 2,467 |
+| canada.json, 2.3 MB | **2,596** | 3,510 | 4,588 | 5,228 | 5,067 | 4,192 | 6,052 | 10,500 | 5,759 | 24,843 | 39,439 |
+| embeddings, 2.0 MB | **1,517** | 3,204 | 3,289 | 3,714 | 3,757 | 3,990 | 4,213 | 6,834 | 4,329 | 13,582 | 21,883 |
 <!-- /all loads -->
 
 Writing, in µs:
@@ -35,12 +35,12 @@ Writing, in µs:
 <!-- all dumps -->
 | µs | boltjson | ssrjson | fastsimdjson | orjson | jiter | msgspec | yyjson | rapidjson | ujson | json |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| twitter.json, 632 KB | **71.5** | 101.0 | 167.0 | 177.9 | 218.0 | 222.3 | 1,172.8 | 1,379.3 | 1,410.2 | 2,254.5 |
-| citm_catalog.json, 1.7 MB | **194** | 254 | 270 | 333 | 533 | 358 | 1,566 | 2,341 | 2,127 | 3,258 |
-| github_events.json, 65 KB | **7.37** | 10.58 | 13.09 | 15.72 | 21.69 | 23.35 | 58.00 | 90.05 | 103.10 | 182.90 |
-| twitter.json without spaces, 467 KB | **73.3** | 104.6 | 173.2 | 178.9 | 223.7 | 226.2 | 1,242.9 | 1,296.2 | 1,402.8 | 2,224.4 |
-| canada.json, 2.3 MB | **1,110** | 1,893 | 3,097 | 1,827 | 3,652 | 3,581 | 4,760 | 33,135 | 8,954 | 33,645 |
-| embeddings, 2.0 MB | **993** | 1,987 | 2,938 | 3,783 | 4,127 | 6,522 | 5,031 | 33,342 | 9,490 | 31,620 |
+| twitter.json, 632 KB | **72.0** | 100.2 | 172.0 | 180.8 | 222.4 | 225.4 | 1,160.7 | 1,395.8 | 1,410.0 | 2,239.6 |
+| citm_catalog.json, 1.7 MB | **197** | 250 | 275 | 337 | 531 | 374 | 1,491 | 2,106 | 2,141 | 3,259 |
+| github_events.json, 65 KB | **7.13** | 10.66 | 13.50 | 16.06 | 22.05 | 24.32 | 61.05 | 95.30 | 104.60 | 183.10 |
+| twitter.json without spaces, 467 KB | **71.5** | 106.0 | 171.5 | 180.8 | 228.9 | 231.6 | 1,203.9 | 1,403.8 | 1,442.1 | 2,288.2 |
+| canada.json, 2.3 MB | **1,177** | 1,917 | 3,118 | 1,849 | 3,691 | 3,634 | 5,045 | 32,964 | 8,994 | 33,527 |
+| embeddings, 2.0 MB | **1,047** | 1,982 | 2,929 | 3,775 | 4,162 | 6,445 | 5,260 | 33,045 | 9,402 | 30,795 |
 <!-- /all dumps -->
 
 With `OPT_SORT_KEYS`, with `OPT_INDENT_2`, and with both. A dash means that the library can't do that.
@@ -48,15 +48,15 @@ With `OPT_SORT_KEYS`, with `OPT_INDENT_2`, and with both. A dash means that the 
 <!-- all styles -->
 | µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
 |---|--:|--:|--:|--:|--:|--:|
-| twitter.json, names in order | **91.5** | 802.4 | - | 352.0 | 436.2 | 3,031.6 |
-| twitter.json, indented | **80.6** | 271.2 | 218.4 | 213.7 | 581.6 | 7,518.4 |
-| twitter.json, both | **111** | 839 | - | 390 | 796 | 8,336 |
-| citm_catalog.json, names in order | **239** | 1,009 | - | 439 | 481 | 4,360 |
-| citm_catalog.json, indented | **467** | 709 | 723 | 640 | 1,553 | 27,081 |
-| citm_catalog.json, both | **476** | 1,313 | - | 705 | 1,566 | 27,522 |
-| github_events.json, names in order | **9.09** | 52.80 | - | 25.30 | 35.48 | 235.30 |
-| github_events.json, indented | **8.60** | 20.00 | 12.90 | 18.86 | 60.80 | 617.85 |
-| github_events.json, both | **10.5** | 56.5 | - | 28.1 | 70.8 | 681.7 |
+| twitter.json, names in order | **91.4** | 801.1 | - | 348.1 | 440.4 | 2,875.5 |
+| twitter.json, indented | **83.6** | 260.1 | 210.1 | 214.0 | 585.6 | 7,459.0 |
+| twitter.json, both | **106** | 851 | - | 395 | 797 | 8,272 |
+| citm_catalog.json, names in order | **241** | 1,017 | - | 458 | 514 | 4,230 |
+| citm_catalog.json, indented | **432** | 670 | 617 | 597 | 1,435 | 25,574 |
+| citm_catalog.json, both | **478** | 1,331 | - | 719 | 1,582 | 27,154 |
+| github_events.json, names in order | **9.18** | 52.90 | - | 25.70 | 36.02 | 235.90 |
+| github_events.json, indented | **8.66** | 21.95 | 12.80 | 18.93 | 59.35 | 608.20 |
+| github_events.json, both | **10.4** | 57.5 | - | 28.5 | 70.9 | 675.9 |
 <!-- /all styles -->
 
 ### With the unsafe part switched off
@@ -66,12 +66,12 @@ With `OPT_SORT_KEYS`, with `OPT_INDENT_2`, and with both. A dash means that the 
 <!-- safe -->
 | µs | boltjson | with `BOLTJSON_SAFE=1` | fastsimdjson | ssrjson | orjson |
 |---|--:|--:|--:|--:|--:|
-| twitter.json, 632 KB | **71.3** | 146.8 | 164.9 | 100.6 | 174.8 |
-| citm_catalog.json, 1.7 MB | **194** | 329 | 271 | 250 | 329 |
-| github_events.json, 65 KB | **7.14** | 14.20 | 13.32 | 10.65 | 16.18 |
-| twitter.json without spaces, 467 KB | **71.5** | 146.5 | 167.0 | 104.6 | 179.3 |
-| canada.json, 2.3 MB | 1,134 | **1,122** | 3,097 | 1,881 | 1,812 |
-| embeddings, 2.0 MB | 1,060 | **1,007** | 2,925 | 2,052 | 3,801 |
+| twitter.json, 632 KB | **71.2** | 151.5 | 172.4 | 100.6 | 180.7 |
+| citm_catalog.json, 1.7 MB | **200** | 328 | 276 | 250 | 338 |
+| github_events.json, 65 KB | **7.24** | 14.24 | 13.49 | 10.60 | 16.07 |
+| twitter.json without spaces, 467 KB | **70.8** | 150.1 | 171.0 | 104.7 | 180.5 |
+| canada.json, 2.3 MB | **1,192** | 1,209 | 3,129 | 1,913 | 1,845 |
+| embeddings, 2.0 MB | **1,004** | 1,010 | 2,923 | 1,985 | 3,766 |
 <!-- /safe -->
 
 ### What these numbers don't show
@@ -179,14 +179,14 @@ Reading:
 <!-- tiny loads -->
 | ns | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
 |---|--:|--:|--:|--:|--:|--:|
-| null, 4 bytes | 31.5 | 31.2 | **20.4** | 54.5 | 25.2 | 888.6 |
-| number, 5 bytes | 44.4 | 68.7 | **27.5** | 61.1 | 35.2 | 934.6 |
-| short text, 13 bytes | 35.2 | 39.3 | **30.2** | 68.7 | 34.4 | 914.5 |
-| empty dict, 2 bytes | 36.4 | 41.7 | 26.6 | **21.7** | 33.5 | 907.8 |
-| message, 27 bytes | 56.7 | 65.9 | **51.6** | 97.8 | 66.4 | 996.9 |
-| answer, 74 bytes | **110** | 216 | 192 | 294 | 261 | 1,528 |
-| chat, 348 bytes | **382** | 477 | 437 | 566 | 562 | 2,352 |
-| people, 1,638 bytes | 2,467 | 2,706 | **2,249** | 2,987 | 2,936 | 8,258 |
+| null, 4 bytes | 32.3 | 31.6 | **20.2** | 54.6 | 27.0 | 887.8 |
+| number, 5 bytes | 45.4 | 93.9 | **27.8** | 61.6 | 37.3 | 930.9 |
+| short text, 13 bytes | 34.7 | 38.9 | **31.2** | 69.0 | 35.7 | 913.9 |
+| empty dict, 2 bytes | 37.5 | 41.6 | 27.1 | **22.5** | 36.2 | 903.4 |
+| message, 27 bytes | 59.1 | 65.7 | **52.2** | 97.8 | 69.3 | 997.1 |
+| answer, 74 bytes | **111** | 218 | 192 | 291 | 261 | 1,571 |
+| chat, 348 bytes | **395** | 477 | 443 | 564 | 567 | 2,375 |
+| people, 1,638 bytes | 2,515 | 2,772 | **2,306** | 2,952 | 3,016 | 8,304 |
 <!-- /tiny loads -->
 
 Writing:
@@ -194,14 +194,14 @@ Writing:
 <!-- tiny dumps -->
 | ns | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
 |---|--:|--:|--:|--:|--:|--:|
-| null, 4 bytes | 35.8 | 77.5 | **20.6** | 38.5 | 24.7 | 1,007.7 |
-| number, 5 bytes | 36.5 | 79.8 | **22.0** | 39.9 | 25.5 | 1,058.5 |
-| short text, 13 bytes | 37.0 | 82.0 | 73.4 | 44.7 | **26.2** | 532.9 |
-| empty dict, 2 bytes | 35.5 | 81.0 | 76.6 | 38.9 | **23.4** | 1,027.8 |
-| message, 27 bytes | 40.6 | 95.5 | 82.5 | 56.3 | **40.1** | 1,251.6 |
-| answer, 74 bytes | **67.3** | 153.7 | 137.7 | 110.8 | 153.5 | 1,850.0 |
-| chat, 348 bytes | **138** | 250 | 211 | 232 | 381 | 3,146 |
-| people, 1,638 bytes | **470** | 979 | 812 | 1,028 | 1,531 | 9,745 |
+| null, 4 bytes | 37.0 | 78.4 | **21.5** | 39.2 | 25.6 | 995.9 |
+| number, 5 bytes | 38.5 | 80.5 | **23.1** | 40.4 | 26.1 | 1,040.1 |
+| short text, 13 bytes | 38.6 | 82.6 | 74.2 | 46.2 | **27.2** | 524.8 |
+| empty dict, 2 bytes | 37.4 | 81.9 | 76.5 | 39.3 | **24.3** | 1,006.8 |
+| message, 27 bytes | 42.5 | 96.9 | 82.5 | 58.3 | **42.2** | 1,235.0 |
+| answer, 74 bytes | **68.7** | 159.1 | 137.5 | 113.1 | 157.1 | 1,830.2 |
+| chat, 348 bytes | **134** | 258 | 208 | 236 | 377 | 3,118 |
+| people, 1,638 bytes | **461** | 1,014 | 811 | 1,068 | 1,576 | 9,715 |
 <!-- /tiny dumps -->
 
 ## Python: other types
@@ -211,32 +211,32 @@ Writing 1,000 values of each kind, in µs. A dash means that the library can't w
 <!-- types -->
 | µs for 1,000 | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
 |---|--:|--:|--:|--:|--:|--:|
-| dicts, to compare | **37.4** | 72.2 | 58.0 | 69.4 | 117.8 | 580.5 |
-| dataclasses | **57.1** | - | - | 87.8 | 148.2 | 740.1 |
-| dataclasses with `slots` | **93.7** | - | - | 372.7 | 236.3 | 1,582.6 |
-| tuples | **31.4** | 50.9 | 37.1 | 35.1 | 76.6 | 413.3 |
-| `datetime` in UTC | **9.43** | - | - | 62.50 | 9.89 | 954.80 |
-| `datetime` with +02:00 | **10.3** | - | - | 65.7 | 20.1 | 955.8 |
-| `datetime`, each with a time zone of its own | **16.1** | - | - | 63.6 | 20.4 | 955.0 |
-| `datetime` with a `ZoneInfo` | **42.2** | - | - | 491.5 | 60.2 | 1,007.0 |
-| `datetime` without a time zone | **8.69** | - | - | 16.65 | 10.22 | 699.60 |
-| `date` | **5.11** | - | - | 9.29 | 5.90 | 438.20 |
-| UUIDs | **13.0** | - | - | 32.0 | 48.3 | 781.2 |
-| enums | **17.6** | 91.5 | - | 64.8 | 24.4 | 459.3 |
-| enums that are also a `str` | **9.22** | 15.43 | 9.89 | 10.81 | 16.49 | 30.38 |
-| whole numbers as names | **12.0** | 19.3 | - | 24.1 | 13.4 | 65.7 |
-| objects that go through `default` | 27.9 | **27.6** | - | 30.5 | 42.6 | 341.4 |
-| an array of numpy: `float64` | **3.16** | - | 8.66 | 10.91 | - | 282.65 |
-| `float32` | **1.86** | - | 8.03 | 15.94 | - | 307.20 |
-| `float64`, rounded to two places | **2.82** | - | 8.53 | 10.70 | - | 135.20 |
-| `float64`, 500 rows of 2 | **2.96** | - | 10.41 | 21.16 | - | 333.40 |
-| `int64` | **2.26** | - | 2.98 | 5.03 | - | 49.00 |
-| `int32`, 0 to 255 | **0.83** | - | 1.35 | 2.06 | - | 38.00 |
-| `bool` | **0.45** | - | 0.66 | 1.20 | - | 16.14 |
-| `datetime64` | **20.9** | - | - | 22.6 | - | 192.7 |
-| 1,000 arrays with 3 `float64` each | **68.4** | - | 112.5 | 148.7 | - | 1,495.6 |
-| 1,000 single `numpy.float64` | **12.6** | - | 14.7 | 20.6 | - | 273.6 |
-| 1,000 single `numpy.int64` | **8.13** | - | 11.27 | 16.04 | - | 754.60 |
+| dicts, to compare | **36.6** | 73.6 | 58.6 | 71.5 | 119.2 | 571.9 |
+| dataclasses | **56.1** | - | - | 92.3 | 151.8 | 736.0 |
+| dataclasses with `slots` | **94.2** | - | - | 374.4 | 240.4 | 1,573.2 |
+| tuples | **35.0** | 50.7 | 36.6 | 35.2 | 77.7 | 409.7 |
+| `datetime` in UTC | **9.40** | - | - | 62.80 | 10.76 | 950.40 |
+| `datetime` with +02:00 | **10.3** | - | - | 65.7 | 20.4 | 951.3 |
+| `datetime`, each with a time zone of its own | **16.3** | - | - | 63.6 | 20.9 | 950.8 |
+| `datetime` with a `ZoneInfo` | **41.8** | - | - | 495.0 | 60.2 | 997.7 |
+| `datetime` without a time zone | **8.63** | - | - | 16.43 | 10.30 | 694.80 |
+| `date` | **4.89** | - | - | 9.31 | 5.89 | 435.60 |
+| UUIDs | **13.1** | - | - | 32.4 | 49.0 | 770.0 |
+| enums | **17.6** | 90.8 | - | 64.7 | 25.1 | 457.1 |
+| enums that are also a `str` | **9.29** | 15.41 | 9.91 | 11.07 | 16.90 | 30.23 |
+| whole numbers as names | **12.3** | 19.6 | - | 24.6 | 13.8 | 65.8 |
+| objects that go through `default` | 27.8 | **27.6** | - | 30.4 | 45.0 | 339.8 |
+| an array of numpy: `float64` | **2.84** | - | 8.83 | 10.89 | - | 279.70 |
+| `float32` | **1.99** | - | 8.02 | 15.97 | - | 304.20 |
+| `float64`, rounded to two places | **2.55** | - | 8.49 | 10.72 | - | 134.00 |
+| `float64`, 500 rows of 2 | **2.94** | - | 10.51 | 21.52 | - | 331.50 |
+| `int64` | **2.26** | - | 2.96 | 5.03 | - | 48.48 |
+| `int32`, 0 to 255 | **0.85** | - | 1.35 | 2.06 | - | 37.95 |
+| `bool` | **0.46** | - | 0.67 | 1.20 | - | 16.40 |
+| `datetime64` | **20.9** | - | - | 22.6 | - | 193.5 |
+| 1,000 arrays with 3 `float64` each | **68.0** | - | 108.5 | 152.1 | - | 1,492.4 |
+| 1,000 single `numpy.float64` | **12.4** | - | 14.6 | 20.8 | - | 274.0 |
+| 1,000 single `numpy.int64` | **7.98** | - | 11.22 | 16.36 | - | 763.50 |
 <!-- /types -->
 
 ## Python: your own classes
@@ -246,13 +246,13 @@ Writing 1,000 values of each kind, in µs. A dash means that the library can't w
 <!-- classes -->
 | µs | boltjson | fastsimdjson | ssrjson | msgspec | msgspec, its own classes | Pydantic |
 |---|--:|--:|--:|--:|--:|--:|
-| twitter.json, 13 of about 90 members of each tweet | **180** | 243 | 322 | 372 | 333 | 922 |
-| citm_catalog.json, all of it | 1,474 | **1,396** | 2,995 | 3,323 | 2,044 | 7,565 |
-| github_events.json, 10 members of each event | 25.4 | **23.6** | 34.0 | 38.0 | 29.7 | 86.7 |
-| embeddings, all of it | **1,486** | 3,525 | 3,316 | 4,001 | 3,969 | 6,259 |
-| 5,000 people with 4 members each, 267 KB | 869 | 917 | 1,009 | 1,423 | **646** | 2,668 |
-| an answer, 113 bytes | 0.44 | 0.46 | 0.43 | 0.51 | **0.30** | 1.49 |
-| a user, 62 bytes | 0.22 | 0.26 | 0.24 | 0.24 | **0.15** | 0.63 |
+| twitter.json, 13 of about 90 members of each tweet | **187** | 244 | 330 | 376 | 335 | 938 |
+| citm_catalog.json, all of it | 1,524 | **1,451** | 3,167 | 3,514 | 2,100 | 8,392 |
+| github_events.json, 10 members of each event | 26.4 | **24.0** | 34.7 | 38.5 | 30.0 | 87.2 |
+| embeddings, all of it | **1,542** | 3,608 | 3,457 | 4,164 | 4,125 | 6,489 |
+| 5,000 people with 4 members each, 267 KB | 933 | 920 | 1,026 | 1,474 | **669** | 2,933 |
+| an answer, 113 bytes | 0.45 | 0.46 | 0.44 | 0.51 | **0.31** | 1.67 |
+| a user, 62 bytes | 0.22 | 0.26 | 0.24 | 0.24 | **0.15** | 0.64 |
 <!-- /classes -->
 
 These are dataclasses. msgspec also has classes of its own, `msgspec.Struct`, and Python makes those faster than any other class. If you have many small objects and don't mind to depend on it, they are the best choice.
@@ -262,13 +262,13 @@ The same with models of Pydantic:
 <!-- models -->
 | µs | boltjson | Pydantic | orjson, then Pydantic |
 |---|--:|--:|--:|
-| twitter.json, 13 of about 90 members of each tweet | **240** | 846 | 1,064 |
-| citm_catalog.json, all of it | **3,688** | 9,745 | 8,482 |
-| github_events.json, 10 members of each event | **49.6** | 89.8 | 91.6 |
-| embeddings, all of it | **1,566** | 6,168 | 4,843 |
-| 5,000 people with 4 members each, 267 KB | **1,696** | 3,172 | 3,845 |
-| an answer, 113 bytes | **1.24** | 1.77 | 1.99 |
-| a user, 62 bytes | **0.49** | 0.76 | 0.90 |
+| twitter.json, 13 of about 90 members of each tweet | **244** | 851 | 1,062 |
+| citm_catalog.json, all of it | **3,912** | 10,277 | 8,896 |
+| github_events.json, 10 members of each event | **49.0** | 89.0 | 91.2 |
+| embeddings, all of it | **1,589** | 6,543 | 5,066 |
+| 5,000 people with 4 members each, 267 KB | **1,709** | 3,386 | 3,914 |
+| an answer, 113 bytes | **1.22** | 1.74 | 1.93 |
+| a user, 62 bytes | **0.48** | 0.70 | 0.87 |
 <!-- /models -->
 
 "Pydantic" is `validate_json` of a `TypeAdapter`. The last column reads the text with orjson and lets Pydantic check the dicts.
@@ -278,13 +278,13 @@ If an object can be for one of several classes, somebody has to find out which o
 <!-- unions -->
 | µs | boltjson, dataclasses | msgspec, its own classes | boltjson, models | Pydantic | Pydantic, `discriminator` |
 |---|--:|--:|--:|--:|--:|
-| a call of one of 12 tools, 69 bytes | 0.55 | **0.14** | 0.88 | 15.57 | 0.73 |
-| 240 of these calls, 19,281 bytes | 71.6 | **30.7** | 127.0 | 3,378.0 | 159.8 |
-| a filter with nothing inside, 38 bytes | 0.46 | **0.13** | 0.71 | 2.74 | 0.81 |
-| a filter with 2 levels, 101 bytes | 0.92 | **0.30** | 1.84 | 13.83 | 2.12 |
-| a filter with 4 levels, 186 bytes | 1.41 | **0.51** | 3.07 | 48.46 | 4.03 |
-| a filter with 8 levels, 399 bytes | 2.68 | **1.10** | 5.71 | 528.05 | 8.49 |
-| an answer or a question, without a tag, 118 bytes | **0.74** | - | 2.00 | 1.61 | - |
+| a call of one of 12 tools, 69 bytes | 0.54 | **0.14** | 0.99 | 15.74 | 0.74 |
+| 240 of these calls, 19,281 bytes | 72.2 | **31.1** | 141.8 | 3,359.7 | 158.1 |
+| a filter with nothing inside, 38 bytes | 0.46 | **0.13** | 0.82 | 2.69 | 0.82 |
+| a filter with 2 levels, 101 bytes | 0.99 | **0.31** | 1.90 | 13.96 | 2.16 |
+| a filter with 4 levels, 186 bytes | 1.58 | **0.55** | 3.20 | 48.83 | 4.07 |
+| a filter with 8 levels, 399 bytes | 2.96 | **1.27** | 6.26 | 525.15 | 8.49 |
+| an answer or a question, without a tag, 118 bytes | **0.76** | - | 2.13 | 1.62 | - |
 <!-- /unions -->
 
 Here, one of the members says which class it is, like `tool: Literal["search"]`. Only the last row has nothing like that. msgspec needs such a tag, and it only takes its own classes then. Pydantic tries all of the models one after the other, so its time doubles with each level of the filter. The last column is Pydantic with `Field(discriminator="tool")`, which you have to add yourself. boltjson finds it without that.
@@ -296,11 +296,11 @@ With `type=NDArray[numpy.float32]`, the numbers go right into the array:
 <!-- arrays -->
 | µs | boltjson | pysimdjson | fastsimdjson | ssrjson | orjson | msgspec | json |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| an answer with 100 embeddings, `float32` | **671** | 2,996 | 5,748 | 5,763 | 6,329 | 6,643 | 16,267 |
-| a matrix of 100 × 1,536, `float32` | **571** | 3,009 | 5,604 | 5,607 | 6,014 | 6,488 | 16,012 |
-| 20,000 points with 3 numbers, `float64` | **258** | 1,453 | 4,205 | 4,093 | 4,679 | 4,850 | 8,166 |
-| 100,000 ids of tokens, `int64` | **286** | 1,416 | 3,200 | 3,151 | 3,142 | 3,628 | 5,606 |
-| the same as `int32` | **271** | 1,413 | 3,125 | 3,112 | 3,111 | 3,359 | 5,538 |
+| an answer with 100 embeddings, `float32` | **667** | 2,956 | 5,739 | 5,723 | 6,220 | 6,714 | 16,108 |
+| a matrix of 100 × 1,536, `float32` | **566** | 2,992 | 5,550 | 5,573 | 5,999 | 6,472 | 15,830 |
+| 20,000 points with 3 numbers, `float64` | **263** | 1,426 | 4,308 | 4,222 | 4,600 | 4,900 | 8,173 |
+| 100,000 ids of tokens, `int64` | **281** | 1,391 | 3,216 | 3,133 | 3,181 | 3,443 | 5,637 |
+| the same as `int32` | **267** | 1,385 | 3,196 | 3,139 | 3,177 | 3,434 | 5,586 |
 <!-- /arrays -->
 
 pysimdjson has a way of its own for this too, `as_buffer`. It gives 64 bits and all numbers in one row, so making another type or shape of them is part of its time, and so is the copy that the array needs to live longer than the document. All others make lists first, and numpy makes arrays of these. In the end, all of the arrays are the same to the last bit.
@@ -314,12 +314,12 @@ One thread, reading, in µs:
 <!-- free loads -->
 | µs | boltjson | fastsimdjson | ssrjson | msgspec | jiter | json |
 |---|--:|--:|--:|--:|--:|--:|
-| twitter.json, 632 KB | **542** | 568 | 576 | 983 | 840 | 2,441 |
-| citm_catalog.json, 1.7 MB | 1,987 | **1,949** | 2,320 | 3,279 | 2,587 | 6,009 |
-| github_events.json, 65 KB | 47.7 | **43.8** | 75.1 | 77.5 | 62.1 | 166.9 |
-| twitter.json without spaces, 467 KB | **529** | 554 | 599 | 921 | 769 | 2,094 |
-| canada.json, 2.3 MB | **3,367** | 4,489 | 4,470 | 6,264 | 5,053 | 27,392 |
-| embeddings, 2.0 MB | **1,440** | 3,014 | 2,973 | 3,787 | 3,421 | 12,086 |
+| twitter.json, 632 KB | **527** | 572 | 576 | 985 | 838 | 2,465 |
+| citm_catalog.json, 1.7 MB | 2,299 | **2,220** | 2,522 | 3,785 | 2,910 | 6,410 |
+| github_events.json, 65 KB | 46.5 | **43.1** | 75.2 | 77.7 | 61.9 | 167.2 |
+| twitter.json without spaces, 467 KB | **517** | 558 | 598 | 920 | 768 | 2,106 |
+| canada.json, 2.3 MB | **3,871** | 4,807 | 4,862 | 6,676 | 5,473 | 27,706 |
+| embeddings, 2.0 MB | **1,520** | 3,183 | 3,108 | 3,955 | 3,558 | 12,401 |
 <!-- /free loads -->
 
 Writing:
@@ -327,12 +327,12 @@ Writing:
 <!-- free dumps -->
 | µs | boltjson | fastsimdjson | ssrjson | msgspec | jiter | json |
 |---|--:|--:|--:|--:|--:|--:|
-| twitter.json, 632 KB | **95.9** | 205.6 | 148.3 | 280.5 | 329.0 | 1,408.0 |
-| citm_catalog.json, 1.7 MB | **310** | 413 | 436 | 542 | 851 | 2,788 |
-| github_events.json, 65 KB | **9.50** | 14.51 | 12.96 | 26.70 | 29.60 | 159.90 |
-| twitter.json without spaces, 467 KB | **98.1** | 203.3 | 149.0 | 280.9 | 327.8 | 1,405.6 |
-| canada.json, 2.3 MB | **954** | 3,106 | 2,352 | 3,105 | 4,505 | 37,531 |
-| embeddings, 2.0 MB | **570** | 2,808 | 1,612 | 5,857 | 4,267 | 31,770 |
+| twitter.json, 632 KB | **94.9** | 201.2 | 149.2 | 281.6 | 332.2 | 1,441.7 |
+| citm_catalog.json, 1.7 MB | **300** | 414 | 438 | 545 | 856 | 2,840 |
+| github_events.json, 65 KB | **9.55** | 14.41 | 12.94 | 26.65 | 29.43 | 155.30 |
+| twitter.json without spaces, 467 KB | **96.0** | 200.9 | 149.3 | 282.0 | 330.6 | 1,441.8 |
+| canada.json, 2.3 MB | **998** | 3,411 | 2,625 | 3,287 | 4,860 | 37,358 |
+| embeddings, 2.0 MB | **620** | 2,849 | 1,651 | 5,951 | 4,431 | 31,905 |
 <!-- /free dumps -->
 
 And now several threads with twitter.json. Each of them reads the same text or writes its own objects. The processor has 6 fast and 8 slow cores, so nobody gets 16 times as much done with 16 threads.
@@ -340,18 +340,18 @@ And now several threads with twitter.json. Each of them reads the same text or w
 <!-- threads -->
 | documents per second | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads |
 |---|--:|--:|--:|--:|--:|
-| loads, boltjson | 1,827 | 3,659 | 7,266 | 12,672 | 17,910 |
-| loads, fastsimdjson | 1,769 | 3,515 | 6,993 | 12,267 | 15,633 |
-| loads, ssrjson | 1,745 | 3,439 | 5,919 | 9,151 | 9,860 |
-| loads, msgspec | 1,009 | 1,995 | 3,998 | 6,991 | 8,931 |
-| loads, jiter | 1,196 | 1,993 | 3,986 | 6,930 | 9,872 |
-| loads, json | 408 | 813 | 1,622 | 2,844 | 4,017 |
-| dumps, boltjson | 10,135 | 19,899 | 39,823 | 68,163 | 81,956 |
-| dumps, fastsimdjson | 4,572 | 9,239 | 17,590 | 31,603 | 37,316 |
-| dumps, ssrjson | 6,576 | 13,308 | 26,036 | 44,738 | 47,719 |
-| dumps, msgspec | 3,540 | 7,037 | 13,054 | 23,210 | 24,802 |
-| dumps, jiter | 3,045 | 6,003 | 11,998 | 19,814 | 23,254 |
-| dumps, json | 710 | 1,400 | 2,642 | 4,046 | 4,561 |
+| loads, boltjson | 1,927 | 3,721 | 7,438 | 12,386 | 17,169 |
+| loads, fastsimdjson | 1,755 | 3,513 | 7,005 | 11,247 | 14,505 |
+| loads, ssrjson | 1,750 | 3,416 | 6,583 | 8,536 | 8,707 |
+| loads, msgspec | 1,018 | 2,005 | 4,002 | 6,434 | 7,444 |
+| loads, jiter | 1,191 | 2,140 | 3,956 | 6,455 | 8,549 |
+| loads, json | 404 | 791 | 1,557 | 2,572 | 3,671 |
+| dumps, boltjson | 10,546 | 19,791 | 39,259 | 63,627 | 75,635 |
+| dumps, fastsimdjson | 4,801 | 9,359 | 18,452 | 29,201 | 35,443 |
+| dumps, ssrjson | 6,742 | 13,102 | 26,323 | 41,202 | 44,224 |
+| dumps, msgspec | 3,563 | 7,024 | 13,754 | 20,766 | 23,305 |
+| dumps, jiter | 3,032 | 5,945 | 11,828 | 17,951 | 21,238 |
+| dumps, json | 694 | 1,352 | 2,510 | 3,950 | 4,817 |
 <!-- /threads -->
 
 Without the global lock, other threads can also change the data while it is being written. [bench/changing.py](../bench/changing.py) does that all the time: four threads write a value and four others change it. boltjson writes each dict and each short list as it was at one moment, and long lists in several pieces. There is never an error because of it. [How that works](how-it-works.md#python-without-the-global-lock).
@@ -471,15 +471,15 @@ The time for looking at the value after every piece of about four characters, al
 <!-- stream -->
 | | boltjson | jiter | partial-json-parser | LangChain | json_repair |
 |---|--:|--:|--:|--:|--:|
-| 1,169 characters, many small values | **0.04 ms** | 0.30 ms | 10.4 ms | 18.0 ms | 38.8 ms |
-| 14,033 characters, many small values | **0.48 ms** | 32.6 ms | 815 ms | 2.5 s | 4.6 s |
-| 139,748 characters, many small values | **4.9 ms** | 3.5 s | 145 s | 264 s | 425 s |
-| 1,168 characters, one long text | **0.06 ms** | 0.14 ms | 10.3 ms | 13.4 ms | 40.0 ms |
-| 10,248 characters, one long text | **0.75 ms** | 5.0 ms | 766 ms | 894 ms | 2.8 s |
-| 100,513 characters, one long text | **7.5 ms** | 405 ms | 116 s | 91 s | 272 s |
-| 1,170 characters, with a mistake | **1.2 ms** | - | - | - | 36.7 ms |
-| 14,034 characters, with a mistake | **149 ms** | - | - | - | 4.2 s |
-| 139,749 characters, with a mistake | **15 s** | - | - | - | 409 s |
+| 1,169 characters, many small values | **0.04 ms** | 0.30 ms | 7.6 ms | 17.4 ms | 36.4 ms |
+| 14,033 characters, many small values | **0.46 ms** | 31.2 ms | 786 ms | 2.2 s | 4.2 s |
+| 139,748 characters, many small values | **4.8 ms** | 3.5 s | 142 s | 262 s | 419 s |
+| 1,168 characters, one long text | **0.06 ms** | 0.14 ms | 10.3 ms | 13.5 ms | 38.9 ms |
+| 10,248 characters, one long text | **0.79 ms** | 5.0 ms | 775 ms | 914 ms | 2.8 s |
+| 100,513 characters, one long text | **7.3 ms** | 409 ms | 117 s | 97 s | 273 s |
+| 1,170 characters, with a mistake | **1.2 ms** | - | - | - | 36.4 ms |
+| 14,034 characters, with a mistake | **153 ms** | - | - | - | 4.1 s |
+| 139,749 characters, with a mistake | **15 s** | - | - | - | 411 s |
 <!-- /stream -->
 
 For the long answers, the times of the others are calculated from 60 pieces spread over the answer. Measuring all of them would take hours.

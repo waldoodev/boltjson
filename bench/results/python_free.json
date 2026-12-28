@@ -3,456 +3,456 @@
   {
    "who": "boltjson",
    "bytes": 631515,
-   "best_us": 520.2,
-   "median_us": 542.0
+   "best_us": 507.0,
+   "median_us": 526.8
   },
   {
    "who": "fastsimdjson",
    "bytes": 631515,
-   "best_us": 544.0,
-   "median_us": 568.2
+   "best_us": 545.0,
+   "median_us": 571.7
   },
   {
    "who": "ssrjson",
    "bytes": 631515,
-   "best_us": 554.6,
-   "median_us": 575.6
+   "best_us": 552.1,
+   "median_us": 576.4
   },
   {
    "who": "jiter",
    "bytes": 631515,
-   "best_us": 815.6,
-   "median_us": 839.9
+   "best_us": 807.7,
+   "median_us": 838.1
   },
   {
    "who": "msgspec",
    "bytes": 631515,
-   "best_us": 944.2,
-   "median_us": 982.8
+   "best_us": 943.6,
+   "median_us": 985.0
   },
   {
    "who": "json",
    "bytes": 631515,
-   "best_us": 2392.1,
-   "median_us": 2441.4
+   "best_us": 2405.3,
+   "median_us": 2465.0
   }
  ],
  "loads citm_catalog": [
   {
    "who": "fastsimdjson",
    "bytes": 1727204,
-   "best_us": 1852.5,
-   "median_us": 1949.05
+   "best_us": 1976.4,
+   "median_us": 2220.25
   },
   {
    "who": "boltjson",
    "bytes": 1727204,
-   "best_us": 1910.3,
-   "median_us": 1987.1
+   "best_us": 1955.2,
+   "median_us": 2298.6000000000004
   },
   {
    "who": "ssrjson",
    "bytes": 1727204,
-   "best_us": 2109.3,
-   "median_us": 2320.3
+   "best_us": 2217.6,
+   "median_us": 2522.0
   },
   {
    "who": "jiter",
    "bytes": 1727204,
-   "best_us": 2486.7,
-   "median_us": 2586.7
+   "best_us": 2634.4,
+   "median_us": 2910.0
   },
   {
    "who": "msgspec",
    "bytes": 1727204,
-   "best_us": 3040.5,
-   "median_us": 3278.6
+   "best_us": 3313.8,
+   "median_us": 3785.2
   },
   {
    "who": "json",
    "bytes": 1727204,
-   "best_us": 5764.7,
-   "median_us": 6009.3
+   "best_us": 6215.5,
+   "median_us": 6410.4
   }
  ],
  "loads github_events": [
   {
    "who": "fastsimdjson",
    "bytes": 65132,
-   "best_us": 41.2,
-   "median_us": 43.8
+   "best_us": 40.8,
+   "median_us": 43.1
   },
   {
    "who": "boltjson",
    "bytes": 65132,
-   "best_us": 46.3,
-   "median_us": 47.7
+   "best_us": 44.3,
+   "median_us": 46.5
   },
   {
    "who": "jiter",
    "bytes": 65132,
-   "best_us": 59.2,
-   "median_us": 62.1
+   "best_us": 59.4,
+   "median_us": 61.9
   },
   {
    "who": "ssrjson",
    "bytes": 65132,
-   "best_us": 69.5,
-   "median_us": 75.1
+   "best_us": 69.7,
+   "median_us": 75.2
   },
   {
    "who": "msgspec",
    "bytes": 65132,
-   "best_us": 75.1,
-   "median_us": 77.5
+   "best_us": 75.6,
+   "median_us": 77.7
   },
   {
    "who": "json",
    "bytes": 65132,
-   "best_us": 160.9,
-   "median_us": 166.9
+   "best_us": 161.1,
+   "median_us": 167.2
   }
  ],
  "loads mini_twitter": [
   {
    "who": "boltjson",
    "bytes": 466906,
-   "best_us": 512.4,
-   "median_us": 529.2
+   "best_us": 500.2,
+   "median_us": 517.1
   },
   {
    "who": "fastsimdjson",
    "bytes": 466906,
-   "best_us": 527.3,
-   "median_us": 553.6
+   "best_us": 531.2,
+   "median_us": 558.5
   },
   {
    "who": "ssrjson",
    "bytes": 466906,
-   "best_us": 576.1,
-   "median_us": 599.1
+   "best_us": 569.7,
+   "median_us": 598.3
   },
   {
    "who": "jiter",
    "bytes": 466906,
-   "best_us": 739.2,
-   "median_us": 769.0
+   "best_us": 738.6,
+   "median_us": 768.0
   },
   {
    "who": "msgspec",
    "bytes": 466906,
-   "best_us": 879.0,
-   "median_us": 920.9
+   "best_us": 883.6,
+   "median_us": 920.1500000000001
   },
   {
    "who": "json",
    "bytes": 466906,
-   "best_us": 2057.9,
-   "median_us": 2094.3
+   "best_us": 2058.2,
+   "median_us": 2106.3
   }
  ],
  "loads canada": [
   {
    "who": "boltjson",
    "bytes": 2251051,
-   "best_us": 3084.9,
-   "median_us": 3366.9
-  },
-  {
-   "who": "ssrjson",
-   "bytes": 2251051,
-   "best_us": 4155.4,
-   "median_us": 4470.4
+   "best_us": 3207.4,
+   "median_us": 3870.9
   },
   {
    "who": "fastsimdjson",
    "bytes": 2251051,
-   "best_us": 4216.4,
-   "median_us": 4489.1
+   "best_us": 4372.4,
+   "median_us": 4807.1
+  },
+  {
+   "who": "ssrjson",
+   "bytes": 2251051,
+   "best_us": 4419.6,
+   "median_us": 4861.75
   },
   {
    "who": "jiter",
    "bytes": 2251051,
-   "best_us": 4773.4,
-   "median_us": 5053.4
+   "best_us": 5295.1,
+   "median_us": 5472.6
   },
   {
    "who": "msgspec",
    "bytes": 2251051,
-   "best_us": 5845.1,
-   "median_us": 6263.85
+   "best_us": 6424.8,
+   "median_us": 6675.5
   },
   {
    "who": "json",
    "bytes": 2251051,
-   "best_us": 26911.4,
-   "median_us": 27392.2
+   "best_us": 27426.6,
+   "median_us": 27706.4
   }
  ],
  "loads vectors": [
   {
    "who": "boltjson",
    "bytes": 1925338,
-   "best_us": 1381.2,
-   "median_us": 1440.1
+   "best_us": 1409.2,
+   "median_us": 1519.9
   },
   {
    "who": "ssrjson",
    "bytes": 1925338,
-   "best_us": 2868.4,
-   "median_us": 2972.7
+   "best_us": 2961.9,
+   "median_us": 3107.7
   },
   {
    "who": "fastsimdjson",
    "bytes": 1925338,
-   "best_us": 2892.3,
-   "median_us": 3014.4
+   "best_us": 2991.9,
+   "median_us": 3182.75
   },
   {
    "who": "jiter",
    "bytes": 1925338,
-   "best_us": 3356.5,
-   "median_us": 3420.95
+   "best_us": 3411.3,
+   "median_us": 3558.5
   },
   {
    "who": "msgspec",
    "bytes": 1925338,
-   "best_us": 3713.8,
-   "median_us": 3787.25
+   "best_us": 3825.7,
+   "median_us": 3954.85
   },
   {
    "who": "json",
    "bytes": 1925338,
-   "best_us": 11803.0,
-   "median_us": 12085.9
+   "best_us": 12234.4,
+   "median_us": 12401.1
   }
  ],
  "dumps twitter": [
   {
    "who": "boltjson",
    "bytes": 466906,
-   "best_us": 93.8,
-   "median_us": 95.9
+   "best_us": 92.0,
+   "median_us": 94.9
   },
   {
    "who": "ssrjson",
    "bytes": 466906,
-   "best_us": 140.5,
-   "median_us": 148.3
+   "best_us": 141.5,
+   "median_us": 149.2
   },
   {
    "who": "fastsimdjson",
    "bytes": 466906,
-   "best_us": 191.0,
-   "median_us": 205.6
+   "best_us": 192.4,
+   "median_us": 201.2
   },
   {
    "who": "msgspec",
    "bytes": 466906,
-   "best_us": 269.1,
-   "median_us": 280.5
+   "best_us": 270.0,
+   "median_us": 281.6
   },
   {
    "who": "jiter",
    "bytes": 466906,
-   "best_us": 320.1,
-   "median_us": 329.0
+   "best_us": 319.7,
+   "median_us": 332.2
   },
   {
    "who": "json",
    "bytes": 466906,
-   "best_us": 1374.0,
-   "median_us": 1408.0
+   "best_us": 1385.5,
+   "median_us": 1441.7
   }
  ],
  "dumps citm_catalog": [
   {
    "who": "boltjson",
    "bytes": 500299,
-   "best_us": 307.0,
-   "median_us": 309.8
+   "best_us": 294.2,
+   "median_us": 300.5
   },
   {
    "who": "fastsimdjson",
    "bytes": 500299,
-   "best_us": 402.4,
-   "median_us": 412.7
+   "best_us": 402.1,
+   "median_us": 413.5
   },
   {
    "who": "ssrjson",
    "bytes": 500299,
-   "best_us": 423.9,
-   "median_us": 436.5
+   "best_us": 425.8,
+   "median_us": 437.7
   },
   {
    "who": "msgspec",
    "bytes": 500299,
-   "best_us": 532.2,
-   "median_us": 541.7
+   "best_us": 534.6,
+   "median_us": 545.4
   },
   {
    "who": "jiter",
    "bytes": 500299,
-   "best_us": 835.4,
-   "median_us": 850.9
+   "best_us": 838.2,
+   "median_us": 856.45
   },
   {
    "who": "json",
    "bytes": 500299,
-   "best_us": 2727.4,
-   "median_us": 2788.5
+   "best_us": 2746.1,
+   "median_us": 2840.5
   }
  ],
  "dumps github_events": [
   {
    "who": "boltjson",
    "bytes": 53329,
-   "best_us": 9.1,
-   "median_us": 9.5
+   "best_us": 9.15,
+   "median_us": 9.55
   },
   {
    "who": "ssrjson",
    "bytes": 53329,
-   "best_us": 12.3625,
-   "median_us": 12.9625
+   "best_us": 12.3,
+   "median_us": 12.9375
   },
   {
    "who": "fastsimdjson",
    "bytes": 53329,
-   "best_us": 13.775,
-   "median_us": 14.5125
+   "best_us": 13.8,
+   "median_us": 14.4125
   },
   {
    "who": "msgspec",
    "bytes": 53329,
    "best_us": 25.5,
-   "median_us": 26.7
+   "median_us": 26.65
   },
   {
    "who": "jiter",
    "bytes": 53329,
-   "best_us": 28.55,
-   "median_us": 29.6
+   "best_us": 28.5,
+   "median_us": 29.425
   },
   {
    "who": "json",
    "bytes": 53329,
-   "best_us": 124.9,
-   "median_us": 159.9
+   "best_us": 124.5,
+   "median_us": 155.3
   }
  ],
  "dumps mini_twitter": [
   {
    "who": "boltjson",
    "bytes": 466906,
-   "best_us": 93.5,
-   "median_us": 98.1
+   "best_us": 92.8,
+   "median_us": 96.0
   },
   {
    "who": "ssrjson",
    "bytes": 466906,
-   "best_us": 140.8,
-   "median_us": 149.0
+   "best_us": 141.7,
+   "median_us": 149.3
   },
   {
    "who": "fastsimdjson",
    "bytes": 466906,
-   "best_us": 191.6,
-   "median_us": 203.3
+   "best_us": 191.0,
+   "median_us": 200.9
   },
   {
    "who": "msgspec",
    "bytes": 466906,
-   "best_us": 269.9,
-   "median_us": 280.9
+   "best_us": 270.6,
+   "median_us": 282.0
   },
   {
    "who": "jiter",
    "bytes": 466906,
-   "best_us": 316.0,
-   "median_us": 327.8
+   "best_us": 320.5,
+   "median_us": 330.6
   },
   {
    "who": "json",
    "bytes": 466906,
-   "best_us": 1370.9,
-   "median_us": 1405.6
+   "best_us": 1389.8,
+   "median_us": 1441.8
   }
  ],
  "dumps canada": [
   {
    "who": "boltjson",
    "bytes": 2090234,
-   "best_us": 935.2,
-   "median_us": 954.1
+   "best_us": 940.4,
+   "median_us": 997.5
   },
   {
    "who": "ssrjson",
    "bytes": 2090234,
-   "best_us": 2279.1,
-   "median_us": 2351.8
+   "best_us": 2466.0,
+   "median_us": 2624.85
   },
   {
    "who": "msgspec",
    "bytes": 2090234,
-   "best_us": 3027.4,
-   "median_us": 3105.0
+   "best_us": 3088.2,
+   "median_us": 3287.3
   },
   {
    "who": "fastsimdjson",
    "bytes": 2090234,
-   "best_us": 3012.5,
-   "median_us": 3106.3
+   "best_us": 3246.2,
+   "median_us": 3411.0
   },
   {
    "who": "jiter",
    "bytes": 2090234,
-   "best_us": 4397.4,
-   "median_us": 4505.15
+   "best_us": 4771.4,
+   "median_us": 4860.5
   },
   {
    "who": "json",
    "bytes": 2090234,
-   "best_us": 36983.8,
-   "median_us": 37531.399999999994
+   "best_us": 37190.5,
+   "median_us": 37357.9
   }
  ],
  "dumps vectors": [
   {
    "who": "boltjson",
    "bytes": 1925768,
-   "best_us": 532.6,
-   "median_us": 569.9
+   "best_us": 565.5,
+   "median_us": 620.2
   },
   {
    "who": "ssrjson",
    "bytes": 1925338,
-   "best_us": 1584.5,
-   "median_us": 1612.45
+   "best_us": 1598.7,
+   "median_us": 1650.75
   },
   {
    "who": "fastsimdjson",
    "bytes": 1925768,
-   "best_us": 2765.0,
-   "median_us": 2808.3500000000004
+   "best_us": 2814.5,
+   "median_us": 2848.8
   },
   {
    "who": "jiter",
    "bytes": 1925768,
-   "best_us": 4204.9,
-   "median_us": 4267.15
+   "best_us": 4357.0,
+   "median_us": 4431.1
   },
   {
    "who": "msgspec",
    "bytes": 1925768,
-   "best_us": 5779.5,
-   "median_us": 5857.1
+   "best_us": 5905.0,
+   "median_us": 5950.6
   },
   {
    "who": "json",
    "bytes": 1925338,
-   "best_us": 31256.5,
-   "median_us": 31770.35
+   "best_us": 31679.2,
+   "median_us": 31905.35
   }
  ]
 }

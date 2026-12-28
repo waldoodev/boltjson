@@ -1,210 +1,210 @@
 {
  "dicts": {
-  "boltjson": 37.4375,
-  "orjson": 69.4,
-  "msgspec": 117.8,
-  "fastsimdjson": 72.25,
-  "ssrjson": 58.0,
-  "json": 580.55
+  "boltjson": 36.65,
+  "orjson": 71.45,
+  "msgspec": 119.2,
+  "fastsimdjson": 73.6,
+  "ssrjson": 58.65,
+  "json": 571.9
  },
  "dataclasses": {
-  "boltjson": 57.1,
-  "orjson": 87.75,
-  "msgspec": 148.2,
+  "boltjson": 56.15,
+  "orjson": 92.35,
+  "msgspec": 151.8,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 740.1
+  "json": 736.05
  },
  "dataclasses, slots": {
-  "boltjson": 93.7,
-  "orjson": 372.7,
-  "msgspec": 236.3,
+  "boltjson": 94.2,
+  "orjson": 374.45,
+  "msgspec": 240.4,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 1582.6
+  "json": 1573.2
  },
  "tuples": {
-  "boltjson": 31.4,
-  "orjson": 35.075,
-  "msgspec": 76.6,
-  "fastsimdjson": 50.85,
-  "ssrjson": 37.1,
-  "json": 413.29999999999995
+  "boltjson": 35.05,
+  "orjson": 35.175,
+  "msgspec": 77.65,
+  "fastsimdjson": 50.675,
+  "ssrjson": 36.65,
+  "json": 409.7
  },
  "datetime, UTC": {
-  "boltjson": 9.425,
-  "orjson": 62.5,
-  "msgspec": 9.8875,
+  "boltjson": 9.4,
+  "orjson": 62.8,
+  "msgspec": 10.7625,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 954.8
+  "json": 950.4
  },
  "datetime, +02:00": {
-  "boltjson": 10.2625,
+  "boltjson": 10.30625,
   "orjson": 65.65,
-  "msgspec": 20.15,
-  "fastsimdjson": null,
-  "ssrjson": null,
-  "json": 955.8
- },
- "datetime, from text": {
-  "boltjson": 16.0625,
-  "orjson": 63.65,
   "msgspec": 20.4375,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 955.05
+  "json": 951.3
+ },
+ "datetime, from text": {
+  "boltjson": 16.2625,
+  "orjson": 63.6,
+  "msgspec": 20.925,
+  "fastsimdjson": null,
+  "ssrjson": null,
+  "json": 950.8
  },
  "datetime, Paris": {
-  "boltjson": 42.2,
-  "orjson": 491.5,
-  "msgspec": 60.2,
+  "boltjson": 41.825,
+  "orjson": 495.0,
+  "msgspec": 60.25,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 1007.0
+  "json": 997.7
  },
  "datetime, no zone": {
-  "boltjson": 8.6875,
-  "orjson": 16.65,
-  "msgspec": 10.225,
+  "boltjson": 8.63125,
+  "orjson": 16.425,
+  "msgspec": 10.3,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 699.6
+  "json": 694.8
  },
  "date": {
-  "boltjson": 5.1125,
-  "orjson": 9.29375,
-  "msgspec": 5.8953125,
+  "boltjson": 4.890625,
+  "orjson": 9.30625,
+  "msgspec": 5.8875,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 438.2
+  "json": 435.6
  },
  "UUID": {
-  "boltjson": 12.9875,
-  "orjson": 32.05,
-  "msgspec": 48.325,
+  "boltjson": 13.125,
+  "orjson": 32.4,
+  "msgspec": 48.95,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 781.2
+  "json": 770.0
  },
  "enum": {
-  "boltjson": 17.65,
-  "orjson": 64.85,
-  "msgspec": 24.4,
-  "fastsimdjson": 91.5,
+  "boltjson": 17.5625,
+  "orjson": 64.7,
+  "msgspec": 25.05,
+  "fastsimdjson": 90.85,
   "ssrjson": null,
-  "json": 459.3
+  "json": 457.1
  },
  "enum, of str": {
-  "boltjson": 9.221875,
-  "orjson": 10.80625,
-  "msgspec": 16.4875,
-  "fastsimdjson": 15.425,
-  "ssrjson": 9.89375,
-  "json": 30.375
+  "boltjson": 9.2875,
+  "orjson": 11.06875,
+  "msgspec": 16.9,
+  "fastsimdjson": 15.4125,
+  "ssrjson": 9.90625,
+  "json": 30.225
  },
  "whole numbers as names": {
-  "boltjson": 12.0375,
-  "orjson": 24.0875,
-  "msgspec": 13.36875,
-  "fastsimdjson": 19.2625,
+  "boltjson": 12.325,
+  "orjson": 24.606250000000003,
+  "msgspec": 13.7625,
+  "fastsimdjson": 19.575,
   "ssrjson": null,
-  "json": 65.7
+  "json": 65.85
  },
  "by a function": {
-  "boltjson": 27.9125,
-  "orjson": 30.475,
-  "msgspec": 42.625,
-  "fastsimdjson": 27.65,
+  "boltjson": 27.825,
+  "orjson": 30.425,
+  "msgspec": 45.0,
+  "fastsimdjson": 27.625,
   "ssrjson": null,
-  "json": 341.4
+  "json": 339.8
  },
  "numpy, float64": {
-  "boltjson": 3.1625,
-  "orjson": 10.90625,
+  "boltjson": 2.8359375,
+  "orjson": 10.8875,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 8.65625,
-  "json": 282.65
+  "ssrjson": 8.83125,
+  "json": 279.7
  },
  "numpy, float32": {
-  "boltjson": 1.8578125,
-  "orjson": 15.9375,
+  "boltjson": 1.9859375,
+  "orjson": 15.975,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 8.025,
-  "json": 307.2
+  "ssrjson": 8.01875,
+  "json": 304.2
  },
  "numpy, 2 decimals": {
-  "boltjson": 2.8171875,
-  "orjson": 10.7,
+  "boltjson": 2.54609375,
+  "orjson": 10.71875,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 8.53125,
-  "json": 135.2
+  "ssrjson": 8.49375,
+  "json": 134.0
  },
  "numpy, 500 x 2": {
-  "boltjson": 2.9609375,
-  "orjson": 21.1625,
+  "boltjson": 2.9390625,
+  "orjson": 21.525,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 10.40625,
-  "json": 333.4
+  "ssrjson": 10.5125,
+  "json": 331.5
  },
  "numpy, int64": {
-  "boltjson": 2.25625,
+  "boltjson": 2.2578125,
   "orjson": 5.03125,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 2.98125,
-  "json": 49.0
+  "ssrjson": 2.9625,
+  "json": 48.475
  },
  "numpy, int32 to 255": {
-  "boltjson": 0.8328125,
-  "orjson": 2.05859375,
+  "boltjson": 0.84609375,
+  "orjson": 2.0640625,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 1.35078125,
-  "json": 38.0
+  "ssrjson": 1.35234375,
+  "json": 37.95
  },
  "numpy, bool": {
-  "boltjson": 0.45078125,
-  "orjson": 1.196875,
+  "boltjson": 0.457421875,
+  "orjson": 1.20390625,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 0.66484375,
-  "json": 16.1375
+  "ssrjson": 0.66875,
+  "json": 16.4
  },
  "numpy, datetime64": {
-  "boltjson": 20.9125,
-  "orjson": 22.575,
+  "boltjson": 20.8625,
+  "orjson": 22.6125,
   "msgspec": null,
   "fastsimdjson": null,
   "ssrjson": null,
-  "json": 192.7
+  "json": 193.5
  },
  "numpy, arrays of 3": {
-  "boltjson": 68.4,
-  "orjson": 148.7,
+  "boltjson": 68.0,
+  "orjson": 152.1,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 112.5,
-  "json": 1495.6
+  "ssrjson": 108.5,
+  "json": 1492.4
  },
  "numpy, float64 alone": {
-  "boltjson": 12.5875,
-  "orjson": 20.65,
+  "boltjson": 12.375,
+  "orjson": 20.8,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 14.675,
-  "json": 273.6
+  "ssrjson": 14.55,
+  "json": 274.0
  },
  "numpy, int64 alone": {
-  "boltjson": 8.13125,
-  "orjson": 16.0375,
+  "boltjson": 7.98125,
+  "orjson": 16.3625,
   "msgspec": null,
   "fastsimdjson": null,
-  "ssrjson": 11.26875,
-  "json": 754.6
+  "ssrjson": 11.225,
+  "json": 763.5
  }
 }

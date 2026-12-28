@@ -3,220 +3,220 @@
   {
    "who": "boltjson",
    "bytes": 1925338,
-   "best_us": 653.0,
-   "median_us": 670.7
+   "best_us": 655.3,
+   "median_us": 667.35
   },
   {
    "who": "pysimdjson",
    "bytes": 1925338,
-   "best_us": 2913.8,
-   "median_us": 2996.0
+   "best_us": 2896.0,
+   "median_us": 2956.45
   },
   {
    "who": "fastsimdjson",
    "bytes": 1925338,
-   "best_us": 5544.8,
-   "median_us": 5747.8
+   "best_us": 5639.3,
+   "median_us": 5738.9
   },
   {
    "who": "ssrjson",
    "bytes": 1925338,
-   "best_us": 5551.3,
-   "median_us": 5762.8
+   "best_us": 5615.1,
+   "median_us": 5722.9
   },
   {
    "who": "orjson",
    "bytes": 1925338,
-   "best_us": 6114.8,
-   "median_us": 6328.65
+   "best_us": 6062.7,
+   "median_us": 6220.35
   },
   {
    "who": "msgspec",
    "bytes": 1925338,
-   "best_us": 6515.7,
-   "median_us": 6643.25
+   "best_us": 6576.0,
+   "median_us": 6714.5
   },
   {
    "who": "json",
    "bytes": 1925338,
-   "best_us": 15876.8,
-   "median_us": 16266.9
+   "best_us": 15821.6,
+   "median_us": 16108.3
   }
  ],
  "matrix": [
   {
    "who": "boltjson",
    "bytes": 1920641,
-   "best_us": 553.8,
-   "median_us": 571.2
+   "best_us": 549.2,
+   "median_us": 565.7
   },
   {
    "who": "pysimdjson",
    "bytes": 1920641,
-   "best_us": 2934.0,
-   "median_us": 3009.4
+   "best_us": 2917.4,
+   "median_us": 2991.8
   },
   {
    "who": "fastsimdjson",
    "bytes": 1920641,
-   "best_us": 5270.6,
-   "median_us": 5604.3
+   "best_us": 5387.7,
+   "median_us": 5550.0
   },
   {
    "who": "ssrjson",
    "bytes": 1920641,
-   "best_us": 5456.9,
-   "median_us": 5607.4
+   "best_us": 5422.8,
+   "median_us": 5573.45
   },
   {
    "who": "orjson",
    "bytes": 1920641,
-   "best_us": 5743.8,
-   "median_us": 6014.0
+   "best_us": 5817.6,
+   "median_us": 5998.8
   },
   {
    "who": "msgspec",
    "bytes": 1920641,
-   "best_us": 6291.0,
-   "median_us": 6488.0
+   "best_us": 6224.0,
+   "median_us": 6472.45
   },
   {
    "who": "json",
    "bytes": 1920641,
-   "best_us": 15625.5,
-   "median_us": 16012.0
+   "best_us": 15511.3,
+   "median_us": 15830.1
   }
  ],
  "points": [
   {
    "who": "boltjson",
    "bytes": 686824,
-   "best_us": 248.4,
-   "median_us": 257.79999999999995
+   "best_us": 252.6,
+   "median_us": 262.7
   },
   {
    "who": "pysimdjson",
    "bytes": 686824,
-   "best_us": 1396.0,
-   "median_us": 1453.3
+   "best_us": 1391.8,
+   "median_us": 1425.75
   },
   {
    "who": "fastsimdjson",
    "bytes": 686824,
-   "best_us": 4132.9,
-   "median_us": 4205.05
+   "best_us": 4198.0,
+   "median_us": 4308.05
   },
   {
    "who": "ssrjson",
    "bytes": 686824,
-   "best_us": 4033.8,
-   "median_us": 4093.3500000000004
+   "best_us": 4116.5,
+   "median_us": 4222.2
   },
   {
    "who": "orjson",
    "bytes": 686824,
-   "best_us": 4364.4,
-   "median_us": 4678.6
+   "best_us": 4489.3,
+   "median_us": 4599.950000000001
   },
   {
    "who": "msgspec",
    "bytes": 686824,
-   "best_us": 4746.7,
-   "median_us": 4850.2
+   "best_us": 4776.9,
+   "median_us": 4899.8
   },
   {
    "who": "json",
    "bytes": 686824,
-   "best_us": 8026.5,
-   "median_us": 8166.0
+   "best_us": 8029.3,
+   "median_us": 8173.2
   }
  ],
  "tokens": [
   {
    "who": "boltjson",
    "bytes": 644403,
-   "best_us": 280.5,
-   "median_us": 285.5
+   "best_us": 277.2,
+   "median_us": 281.0
   },
   {
    "who": "pysimdjson",
    "bytes": 644403,
-   "best_us": 1364.4,
-   "median_us": 1415.5
+   "best_us": 1344.8,
+   "median_us": 1390.65
   },
   {
    "who": "fastsimdjson",
    "bytes": 644403,
-   "best_us": 3099.0,
-   "median_us": 3199.8999999999996
+   "best_us": 3121.8,
+   "median_us": 3215.95
   },
   {
    "who": "ssrjson",
    "bytes": 644403,
-   "best_us": 3000.0,
-   "median_us": 3150.6499999999996
+   "best_us": 3054.8,
+   "median_us": 3133.2
   },
   {
    "who": "orjson",
    "bytes": 644403,
-   "best_us": 3045.7,
-   "median_us": 3141.75
+   "best_us": 3074.4,
+   "median_us": 3181.3
   },
   {
    "who": "msgspec",
    "bytes": 644403,
-   "best_us": 3319.8,
-   "median_us": 3627.5
+   "best_us": 3351.5,
+   "median_us": 3442.55
   },
   {
    "who": "json",
    "bytes": 644403,
-   "best_us": 5471.6,
-   "median_us": 5605.5
+   "best_us": 5456.0,
+   "median_us": 5637.450000000001
   }
  ],
  "tokens32": [
   {
    "who": "boltjson",
    "bytes": 644403,
-   "best_us": 264.5,
-   "median_us": 271.1
+   "best_us": 263.2,
+   "median_us": 267.1
   },
   {
    "who": "pysimdjson",
    "bytes": 644403,
-   "best_us": 1370.3,
-   "median_us": 1412.6
+   "best_us": 1330.1,
+   "median_us": 1384.9
   },
   {
    "who": "fastsimdjson",
    "bytes": 644403,
-   "best_us": 3045.0,
-   "median_us": 3124.95
+   "best_us": 3094.1,
+   "median_us": 3196.15
   },
   {
    "who": "ssrjson",
    "bytes": 644403,
-   "best_us": 3028.6,
-   "median_us": 3111.65
+   "best_us": 3041.7,
+   "median_us": 3138.6499999999996
   },
   {
    "who": "orjson",
    "bytes": 644403,
-   "best_us": 3036.6,
-   "median_us": 3110.8
+   "best_us": 3083.4,
+   "median_us": 3177.05
   },
   {
    "who": "msgspec",
    "bytes": 644403,
-   "best_us": 3252.5,
-   "median_us": 3358.7
+   "best_us": 3266.5,
+   "median_us": 3433.6
   },
   {
    "who": "json",
    "bytes": 644403,
-   "best_us": 5411.8,
-   "median_us": 5537.7
+   "best_us": 5473.9,
+   "median_us": 5586.4
   }
  ]
 }

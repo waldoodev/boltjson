@@ -3,140 +3,140 @@
   {
    "who": "boltjson",
    "bytes": 631515,
-   "best_us": 229.1,
-   "median_us": 239.5
+   "best_us": 231.3,
+   "median_us": 243.5
   },
   {
    "who": "pydantic",
    "bytes": 631515,
-   "best_us": 815.4,
-   "median_us": 845.5
+   "best_us": 827.4,
+   "median_us": 851.1
   },
   {
    "who": "orjson+pydantic",
    "bytes": 631515,
-   "best_us": 996.7,
-   "median_us": 1064.4
+   "best_us": 1019.1,
+   "median_us": 1062.15
   }
  ],
  "catalog model": [
   {
    "who": "boltjson",
    "bytes": 1727204,
-   "best_us": 3595.7,
-   "median_us": 3688.3
+   "best_us": 3676.9,
+   "median_us": 3911.8
   },
   {
    "who": "orjson+pydantic",
    "bytes": 1727204,
-   "best_us": 7904.7,
-   "median_us": 8482.2
+   "best_us": 8314.1,
+   "median_us": 8896.2
   },
   {
    "who": "pydantic",
    "bytes": 1727204,
-   "best_us": 8896.1,
-   "median_us": 9744.6
+   "best_us": 9931.1,
+   "median_us": 10277.0
   }
  ],
  "events model": [
   {
    "who": "boltjson",
    "bytes": 65132,
-   "best_us": 47.8,
-   "median_us": 49.6
+   "best_us": 47.0,
+   "median_us": 49.0
   },
   {
    "who": "pydantic",
    "bytes": 65132,
-   "best_us": 86.3,
-   "median_us": 89.8
+   "best_us": 85.5,
+   "median_us": 89.0
   },
   {
    "who": "orjson+pydantic",
    "bytes": 65132,
-   "best_us": 87.6,
-   "median_us": 91.6
+   "best_us": 87.5,
+   "median_us": 91.2
   }
  ],
  "embeddings model": [
   {
    "who": "boltjson",
    "bytes": 1925338,
-   "best_us": 1511.2,
-   "median_us": 1566.35
+   "best_us": 1503.8,
+   "median_us": 1589.0
   },
   {
    "who": "orjson+pydantic",
    "bytes": 1925338,
-   "best_us": 4573.2,
-   "median_us": 4843.2
+   "best_us": 4795.3,
+   "median_us": 5066.35
   },
   {
    "who": "pydantic",
    "bytes": 1925338,
-   "best_us": 5910.3,
-   "median_us": 6167.5
+   "best_us": 6270.6,
+   "median_us": 6543.35
   }
  ],
  "people model": [
   {
    "who": "boltjson",
    "bytes": 273589,
-   "best_us": 1637.1,
-   "median_us": 1695.85
+   "best_us": 1651.5,
+   "median_us": 1709.3
   },
   {
    "who": "pydantic",
    "bytes": 273589,
-   "best_us": 3010.2,
-   "median_us": 3172.15
+   "best_us": 3093.7,
+   "median_us": 3385.8
   },
   {
    "who": "orjson+pydantic",
    "bytes": 273589,
-   "best_us": 3543.4,
-   "median_us": 3844.75
+   "best_us": 3619.5,
+   "median_us": 3913.8
   }
  ],
  "answer model": [
   {
    "who": "boltjson",
    "bytes": 113,
-   "best_us": 1.20078125,
-   "median_us": 1.23515625
+   "best_us": 1.18359375,
+   "median_us": 1.22421875
   },
   {
    "who": "pydantic",
    "bytes": 113,
-   "best_us": 1.7125,
-   "median_us": 1.775
+   "best_us": 1.6609375,
+   "median_us": 1.7359375
   },
   {
    "who": "orjson+pydantic",
    "bytes": 113,
-   "best_us": 1.9109375,
-   "median_us": 1.9859375
+   "best_us": 1.8296875,
+   "median_us": 1.9296875
   }
  ],
  "account model": [
   {
    "who": "boltjson",
    "bytes": 62,
-   "best_us": 0.4828125,
-   "median_us": 0.494921875
+   "best_us": 0.46953125,
+   "median_us": 0.483984375
   },
   {
    "who": "pydantic",
    "bytes": 62,
-   "best_us": 0.74453125,
-   "median_us": 0.7640625
+   "best_us": 0.67890625,
+   "median_us": 0.699609375
   },
   {
    "who": "orjson+pydantic",
    "bytes": 62,
-   "best_us": 0.87421875,
-   "median_us": 0.90234375
+   "best_us": 0.846875,
+   "median_us": 0.86875
   }
  ]
 }
