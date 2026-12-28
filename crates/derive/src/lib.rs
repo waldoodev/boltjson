@@ -1,4 +1,5 @@
 //! The derive macros of boltjson. Use them through that crate.
+#![forbid(unsafe_code)]
 
 mod model;
 mod names;
