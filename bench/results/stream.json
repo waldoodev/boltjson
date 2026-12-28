@@ -16,7 +16,7 @@
   "characters": 14033,
   "pieces": 3489,
   "ms": {
-   "boltjson": 0.46439998550340533,
+   "boltjson": 0.4628999740816653,
    "jiter": 31.203285585797857,
    "partial_json_parser": 785.6995350361103,
    "langchain": 2215.637114540732,
@@ -28,7 +28,7 @@
   "characters": 139748,
   "pieces": 35006,
   "ms": {
-   "boltjson": 4.762199998367578,
+   "boltjson": 4.92490001488477,
    "jiter": 3534.6141471197675,
    "partial_json_parser": 141982.5273728396,
    "langchain": 261760.45729147445,
@@ -40,7 +40,7 @@
   "characters": 1168,
   "pieces": 281,
   "ms": {
-   "boltjson": 0.06120000034570694,
+   "boltjson": 0.05960004637017846,
    "jiter": 0.13580048107542098,
    "partial_json_parser": 10.313000093447044,
    "langchain": 13.5152000002563,
@@ -52,7 +52,7 @@
   "characters": 10248,
   "pieces": 2529,
   "ms": {
-   "boltjson": 0.7904000231064856,
+   "boltjson": 0.7207000162452459,
    "jiter": 5.011632679088507,
    "partial_json_parser": 775.454623006226,
    "langchain": 914.2166408506455,
@@ -64,7 +64,7 @@
   "characters": 100513,
   "pieces": 25148,
   "ms": {
-   "boltjson": 7.307799998670816,
+   "boltjson": 7.169200049247593,
    "jiter": 408.9484088782532,
    "partial_json_parser": 116616.80850765164,
    "langchain": 97144.46063916161,
@@ -76,7 +76,7 @@
   "characters": 1170,
   "pieces": 281,
   "ms": {
-   "boltjson": 1.2086000060662627,
+   "boltjson": 0.08329999400302768,
    "jiter": null,
    "partial_json_parser": null,
    "langchain": null,
@@ -88,7 +88,7 @@
   "characters": 14034,
   "pieces": 3489,
   "ms": {
-   "boltjson": 153.11059998930432,
+   "boltjson": 0.680199998896569,
    "jiter": null,
    "partial_json_parser": null,
    "langchain": null,
@@ -100,7 +100,7 @@
   "characters": 139749,
   "pieces": 35006,
   "ms": {
-   "boltjson": 15386.001199978637,
+   "boltjson": 7.495900033973157,
    "jiter": null,
    "partial_json_parser": null,
    "langchain": null,

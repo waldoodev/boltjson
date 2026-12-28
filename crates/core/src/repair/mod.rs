@@ -65,6 +65,12 @@ pub fn without_last_breaks(text: &[u8]) -> usize {
 
 /// The same for a text that is not valid for sure.
 pub fn repair_broken(text: &str) -> Result<String> {
+    repair_and_look(text).map(|(new, _)| new)
+}
+
+/// The same, and it also says if the text ended before the document did, so that something can be
+/// missing.
+pub fn repair_and_look(text: &str) -> Result<(String, bool)> {
     let text = &text[..without_last_breaks(text.as_bytes())];
     // The whole document can be the contents of a string, and that can be in a string again.
     let mut inner = None;
@@ -112,7 +118,7 @@ pub(crate) fn open_prefix(prefix: &str) -> Option<String> {
     String::from_utf8(repair.out.finish(None)).ok()
 }
 
-fn all_documents(all: &str) -> Result<String> {
+fn all_documents(all: &str) -> Result<(String, bool)> {
     // What is around the documents should not use up what is needed for them.
     let (outside, inside) = (Effort::new(all), Effort::new(all));
     let result = all_with(all, [&outside, &inside]);
@@ -124,25 +130,27 @@ fn all_documents(all: &str) -> Result<String> {
     result
 }
 
-fn all_with(all: &str, [outside, inside]: [&Effort; 2]) -> Result<String> {
+fn all_with(all: &str, [outside, inside]: [&Effort; 2]) -> Result<(String, bool)> {
     let error = |kind| Error { kind, position: 0 };
     let mut out = Out::with_room(all.len() + 64);
     // If there are several documents, then this is the bracket of a list.
     out.add(" ");
-    let mut count = 0;
+    let (mut count, mut is_cut_off) = (0, false);
     let (around, text) = (Text::new(all, outside), Text::new(all, inside));
     let mut from = after_thinking(&around);
     while let Some(place) = find_document(&around, from, count > 0) {
         if count > 0 {
             out.add(", ");
         }
-        (out, from) = document(&text, &place, out)?;
+        let is_cut;
+        (out, from, is_cut) = document(&text, &place, out)?;
+        is_cut_off |= is_cut;
         // The next one cannot be at the same place.
         from = from.max(place.at + text.width(place.at));
         count += 1;
     }
     if count == 0 {
-        count = find::single_values(&around, &mut out);
+        (count, is_cut_off) = find::single_values(&around, &mut out);
     }
     match count {
         0 => return Err(error(ErrorKind::NoJson)),
@@ -153,27 +161,28 @@ fn all_with(all: &str, [outside, inside]: [&Effort; 2]) -> Result<String> {
         return Err(error(ErrorKind::NoMemory));
     }
     let bracket = (count > 1).then_some(b'[');
-    String::from_utf8(out.finish(bracket)).map_err(|_| error(ErrorKind::NotUtf8))
+    let new = String::from_utf8(out.finish(bracket)).map_err(|_| error(ErrorKind::NotUtf8))?;
+    Ok((new, is_cut_off))
 }
 
 /// Repairs one document, and adds it to the others. If the brackets do not fit together, the
 /// indentation can say where the mistake is.
 ///
-/// Returns the text with the new document, and where to go on.
-fn document(whole: &Text<'_>, place: &Place, mut out: Out) -> Result<(Out, usize)> {
+/// Returns the text with the new document, where to go on, and if the end of it is missing.
+fn document(whole: &Text<'_>, place: &Place, mut out: Out) -> Result<(Out, usize, bool)> {
     let start = out.len();
     let has_limit = place.limit < whole.all.len();
     let block = whole.up_to(place.limit);
     let text = if has_limit { &block } else { whole };
     if let Some(end) = end_of_valid(text, place.at) {
         out.add(text.part(place.at, end));
-        return Ok((out, end));
+        return Ok((out, end, false));
     }
     let run = |text: &Text<'_>, out: Out, is_guided: bool| {
         let mut repair = Repair::new(text, out, is_guided, has_limit);
         repair.document(place.at, place.start, usize::MAX);
-        let Repair { out, at, faults, is_guide_useful, is_too_deep, .. } = repair;
-        (out, Run { at, faults, is_guide_useful, is_too_deep })
+        let Repair { out, at, faults, is_guide_useful, is_too_deep, is_cut_off, .. } = repair;
+        (out, Run { at, faults, is_guide_useful, is_too_deep, is_cut_off })
     };
     let (mut out, mut best) = run(text, out, false);
     let others = [
@@ -197,7 +206,7 @@ fn document(whole: &Text<'_>, place: &Place, mut out: Out) -> Result<(Out, usize
     if best.is_too_deep {
         return Err(Error { kind: ErrorKind::TooDeep, position: best.at });
     }
-    Ok((out, best.at))
+    Ok((out, best.at, best.is_cut_off))
 }
 
 /// Often, nothing is wrong with a document, but there is other text around it. Returns where it
@@ -220,6 +229,7 @@ struct Run {
     faults: usize,
     is_guide_useful: bool,
     is_too_deep: bool,
+    is_cut_off: bool,
 }
 
 #[cfg(test)]

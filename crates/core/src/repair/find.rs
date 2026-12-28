@@ -260,7 +260,9 @@ fn start_of_block(text: &Text<'_>, at: usize, name: &str) -> Option<Start> {
 
 /// There is no list and no object in the text. If it is nothing but one value, that is fine as
 /// well, and so are values that have a block of code for themselves. Returns how many there are.
-pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> usize {
+///
+/// Returns how many there are, and if the text ended before the last one did.
+pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> (usize, bool) {
     let mut content = text.all.trim().trim_end_matches(',').trim_end();
     if let Some(rest) = content.strip_prefix("```") {
         let rest = rest.trim_end_matches('`').trim();
@@ -270,36 +272,38 @@ pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> usize {
             _ => rest,
         };
     }
-    if single_value(content, "", out).is_some() {
-        return 1;
+    if let Some(is_cut_off) = single_value(content, "", out) {
+        return (1, is_cut_off);
     }
-    let (mut count, mut at) = (0, 0);
+    let (mut count, mut at, mut is_cut_off) = (0, 0, false);
     while let Some(fence) = text.find(at, "```") {
         let (name, inside) = text.fence(fence);
         let end = text.end_of_block(inside);
         let is_json = name.is_empty() || name.to_ascii_lowercase().starts_with("json");
         if is_json && text.column(fence).is_some() {
             let before = if count > 0 { ", " } else { "" };
-            count +=
-                usize::from(single_value(text.part(inside, end).trim(), before, out).is_some());
+            if let Some(is_cut) = single_value(text.part(inside, end).trim(), before, out) {
+                count += 1;
+                is_cut_off |= is_cut;
+            }
         }
         at = end.max(inside) + 3;
     }
-    count
+    (count, is_cut_off)
 }
 
 /// Adds the only value that is in a text, with something before it. There is nothing if it is
-/// something else.
-fn single_value(content: &str, before: &str, out: &mut Out) -> Option<()> {
+/// something else. Returns if its end is missing.
+fn single_value(content: &str, before: &str, out: &mut Out) -> Option<bool> {
     if let Some(word) = words::known(content) {
         out.add(before);
         out.add(word);
-        return Some(());
+        return Some(false);
     }
     if let Some(number) = words::number(content) {
         out.add(before);
         out.add(&number);
-        return Some(());
+        return Some(false);
     }
     let effort = Effort::new(content);
     let text = Text::new(content, &effort);
@@ -314,10 +318,11 @@ fn single_value(content: &str, before: &str, out: &mut Out) -> Option<()> {
     };
     out.add(before);
     out.add("\"");
-    let about = About { is_cut: end == content.len(), quote: quote.byte(), ..About::default() };
+    let is_cut = end == content.len();
+    let about = About { is_cut, quote: quote.byte(), ..About::default() };
     out.contents(text.part(len, end), about);
     out.add("\"");
-    Some(())
+    Some(is_cut)
 }
 
 /// If all quotes of a document have a backslash, or are written in the way of web pages, then

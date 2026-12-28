@@ -99,12 +99,13 @@ struct Readme;
 pub mod __open {
     pub use crate::live::{Builder, Live, Plain};
     pub use crate::read::arrays::{Numbers, Pack};
-    pub use crate::read::check::mistake;
+    pub use crate::read::check::{is_json, mistake};
     pub use crate::read::open::{Ahead, Document, Maker, Memory, Spaces, hash, read};
     pub use crate::read::path::{Found, Step, follow, path};
     pub use crate::read::utf16::Wide;
     pub use crate::repair::{
-        end_of_thoughts, is_doubtful, repair_broken, start_of_document, without_last_breaks,
+        end_of_thoughts, is_doubtful, repair_and_look, repair_broken, start_of_document,
+        without_last_breaks,
     };
     pub use crate::simd::Simd;
     pub use crate::write::open::{

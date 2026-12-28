@@ -105,15 +105,18 @@ What looks like a number but isn't one becomes a text, so no digit gets lost. Co
 
 ## Finding out that something was broken
 
-Try it without the repair first. That costs next to nothing, because the repair does the same.
+A repaired answer looks like any other one. That can be dangerous if the end of it is missing: `{"approved": true, "limit": 5000` could have been about 50000. `loads_info` does the same as `loads` with `repair=True`, and tells you about it:
 
 ```python
-try:
-    data = boltjson.loads(answer)
-except boltjson.JSONDecodeError as error:
-    print("the model has to try harder:", error)
-    data = boltjson.loads(answer, repair=True)
+>>> import boltjson
+>>> boltjson.loads_info('{"approved": true, "limit": 5000')
+Loaded(value={'approved': True, 'limit': 5000}, repaired=True, incomplete=True)
 ```
+
+- `repaired` says that the text wasn't valid JSON. That's also the case if there was only other text around it.
+- `incomplete` says that the text ended before the JSON did. That's what you get if the model ran out of tokens, so it's better to ask again.
+
+It takes a `type` as well. Both are only about the text then, and not about values that were converted, like `"5"` for a number. If a model just forgets the last bracket, that's also `incomplete`, because nobody can tell the difference.
 
 ## Limits
 

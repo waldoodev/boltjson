@@ -39,6 +39,10 @@ pub(super) struct Repair<'a, 't> {
     pub is_too_deep: bool,
     /// The document is in a block of code, so it should be complete.
     pub is_in_block: bool,
+    /// The text ended before the document did.
+    pub is_cut_off: bool,
+    /// The bracket at the start is missing, so it says nothing if there is none at the end.
+    pub has_own_start: bool,
 }
 
 /// How many quotes a name can have in it.
@@ -69,6 +73,8 @@ impl<'a, 't> Repair<'a, 't> {
             guided_at: None,
             is_too_deep: false,
             is_in_block,
+            is_cut_off: false,
+            has_own_start: false,
         }
     }
 
@@ -76,6 +82,7 @@ impl<'a, 't> Repair<'a, 't> {
     pub fn document(&mut self, at: usize, start: Start, end: usize) {
         self.at = at;
         self.led = at;
+        self.has_own_start = start != Start::Bracket;
         match start {
             Start::Bracket => self.value(),
             Start::Member => self.open(Kind::Object, 0),
@@ -164,6 +171,7 @@ impl<'a, 't> Repair<'a, 't> {
         let at = self.at;
         if self.text.stops(at) {
             let faults = self.faults;
+            self.is_cut_off |= self.open.len() > usize::from(self.has_own_start);
             self.close_down_to(0);
             // If the text ends in the middle of something, then this is not about brackets.
             if !self.is_in_block && !self.text.is_after_closer(at) {
@@ -574,6 +582,7 @@ impl<'a, 't> Repair<'a, 't> {
         let mut kind = quote;
         loop {
             let about = About { is_cut: found.is_cut, quote: kind.byte(), ..About::default() };
+            self.is_cut_off |= found.is_cut;
             self.out.contents(self.text.part(found.start, found.end), about);
             self.at = found.after;
             // `"a" + "b"`

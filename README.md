@@ -58,7 +58,7 @@ b'{"name":"Ann","tags":["a","b"],"score":0.5}'
 ## What you get
 
 - **The functions of orjson.** `loads` and `dumps` have the same arguments, options and results, so in most programs you only change the import. orjson's own tests run against it: <!-- suite -->1,620 of 1,633<!-- /suite --> pass, and [the rest are listed](docs/benchmarks.md#orjsons-own-tests) with the reason.
-- **Repair.** `loads(text, repair=True)` reads JSON with text around it, missing brackets and quotes, comments, trailing commas or a missing end. [All the rules](docs/repair.md).
+- **Repair.** `loads(text, repair=True)` reads JSON with text around it, missing brackets and quotes, comments, trailing commas or a missing end. `loads_info` also tells you if the end was missing. [All the rules](docs/repair.md).
 - **Your own classes.** `loads(text, type=User)` gives you dataclasses, `TypedDict`, attrs or models of Pydantic instead of dicts. [More about that](docs/types.md).
 - **Streaming.** `Stream` reads an answer while it is still being written, and goes on where it stopped instead of starting over.
 - **Errors that help:** `there is nothing after this comma: line 1 column 9 (char 8)`.
@@ -158,7 +158,7 @@ Embeddings can go right into an array of numpy, with `NDArray[numpy.float32]` as
 
 ## Answers that are still coming in
 
-The usual way to show an answer while the model is still writing it is to read all of the text again for each piece. For long answers, that work grows with the square of the length. `Stream` goes on where it stopped. For an answer with 140,000 characters, looking at every piece takes <!-- stream-long -->4.8 ms instead of 3.5 s with jiter and 419 s with json_repair<!-- /stream-long -->.
+The usual way to show an answer while the model is still writing it is to read all of the text again for each piece. For long answers, that work grows with the square of the length. `Stream` goes on where it stopped. For an answer with 140,000 characters, looking at every piece takes <!-- stream-long -->4.9 ms instead of 3.5 s with jiter and 419 s with json_repair<!-- /stream-long -->.
 
 While a list is growing, everything but its last item is complete. Show each item once the next one starts, then show what is left when the stream closes.
 

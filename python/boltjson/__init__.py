@@ -1,4 +1,6 @@
 """Fast and safe JSON. It can also repair what language models write, and read it while it is still coming in."""
+from collections import namedtuple
+
 from .boltjson import (
     OPT_APPEND_NEWLINE,
     OPT_INDENT_2,
@@ -21,6 +23,7 @@ from .boltjson import (
     ValidationError,
     __version__,
     _is_direct,
+    _look,
     dumps,
     loads,
     repair,
@@ -44,13 +47,26 @@ __all__ = [
     "Fragment",
     "JSONDecodeError",
     "JSONEncodeError",
+    "Loaded",
     "Stream",
     "ValidationError",
     "__version__",
     "dumps",
     "loads",
+    "loads_info",
     "repair",
 ]
+
+
+class Loaded(namedtuple("Loaded", ("value", "repaired", "incomplete"))):
+    """What `loads_info` returns: the value, if the text had to be repaired, and if it ended too early."""
+    __slots__ = ()
+
+
+def loads_info(data, /, *, type=None):
+    """Does the same as `loads` with `repair=True`, and also says what the text was like."""
+    repaired, incomplete = _look(data)
+    return Loaded(loads(data, type=type, repair=True), repaired, incomplete)
 
 
 def _with_types():

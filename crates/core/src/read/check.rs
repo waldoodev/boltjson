@@ -48,7 +48,7 @@ pub fn mistake(text: &[u8]) -> Option<Error> {
 
 /// Is this valid from the start to the end, and can it be read? There are limits for how large
 /// numbers are, and for how many values are inside of each other.
-pub(crate) fn is_json(text: &[u8]) -> bool {
+pub fn is_json(text: &[u8]) -> bool {
     let mut checker = Checker::new(text);
     checker.document().is_ok() && !checker.has_infinity
 }

@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from typing import Any, Final, TypeVar, final, overload
+from typing import Any, Final, Generic, NamedTuple, TypeVar, final, overload
 
 __all__ = [
     "OPT_APPEND_NEWLINE",
@@ -20,11 +20,13 @@ __all__ = [
     "Fragment",
     "JSONDecodeError",
     "JSONEncodeError",
+    "Loaded",
     "Stream",
     "ValidationError",
     "__version__",
     "dumps",
     "loads",
+    "loads_info",
     "repair",
 ]
 
@@ -53,6 +55,28 @@ def loads(data: bytes | bytearray | memoryview | str, /, *, type: type[_T], repa
 @overload
 def loads(data: bytes | bytearray | memoryview | str, /, *, type: Any, repair: bool = False) -> Any: ...
 
+class Loaded(NamedTuple, Generic[_T]):
+    """What `loads_info` returns."""
+
+    value: _T
+    repaired: bool
+    """The text was not valid JSON. This is also the case if there was other text around it."""
+    incomplete: bool
+    """The text ended before the document did, so the end of it can be missing. That is what an answer looks like if the
+    model had no tokens left."""
+
+@overload
+def loads_info(data: bytes | bytearray | memoryview | str, /) -> Loaded[Any]:
+    """Does the same as `loads` with `repair=True`, and also says if the text had to be repaired, and if it ended too early.
+
+    This is only about the text. If there is a `type`, then it does not say which values were converted for it.
+    """
+
+@overload
+def loads_info(data: bytes | bytearray | memoryview | str, /, *, type: type[_T]) -> Loaded[_T]: ...
+@overload
+def loads_info(data: bytes | bytearray | memoryview | str, /, *, type: Any) -> Loaded[Any]: ...
+
 def dumps(obj: Any, /, default: Callable[[Any], Any] | None = None, option: int | None = None) -> bytes:
     """Writes a value as JSON, encoded as UTF-8.
 
@@ -76,8 +100,8 @@ class Stream:
 
     As long as the text is valid, each byte is read only once, no matter how small the pieces are.
 
-    With `repair=True`, the text can also be everything else that `loads` can repair. After the first mistake, the whole
-    text is repaired again whenever somebody looks at `value`.
+    With `repair=True`, the text can also be everything else that `loads` can repair. After some mistakes, like extra
+    commas, it just goes on. After others, the whole text is repaired again whenever somebody looks at `value`.
     """
 
     def __new__(cls, *, repair: bool = False) -> Stream: ...

@@ -26,7 +26,7 @@ mod boltjson {
     #[pymodule_export]
     use super::errors::JSONDecodeError;
     #[pymodule_export]
-    use super::read::{loads, repair};
+    use super::read::{_look, loads, repair};
     #[pymodule_export]
     use super::stream::Stream;
     #[pymodule_export]

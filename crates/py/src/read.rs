@@ -450,6 +450,34 @@ pub(crate) fn as_text(text: &[u8]) -> PyResult<Cow<'_, str>> {
 #[pyo3(signature = (data, /))]
 pub fn repair<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyString>> {
     let py = data.py();
+    with_text(data, |text| match boltjson::repair(text) {
+        Ok(new) => Ok(PyString::new(py, &new)),
+        Err(error) => Err(as_error(py, text.as_bytes(), Problem::Json(error))),
+    })
+}
+
+/// Is a text no valid JSON, so that it has to be repaired? And did it end before the document did?
+#[pyfunction]
+#[pyo3(signature = (data, /))]
+pub fn _look(data: &Bound<'_, PyAny>) -> PyResult<(bool, bool)> {
+    with_text(data, |text| {
+        // If it is not the same text any more, there was something in it that is no character.
+        if matches!(text, Cow::Borrowed(_)) && __open::is_json(text.as_bytes()) {
+            return Ok((false, false));
+        }
+        match __open::repair_and_look(text) {
+            Ok((_, is_cut_off)) => Ok((true, is_cut_off)),
+            Err(error) => Err(as_error(data.py(), text.as_bytes(), Problem::Json(error))),
+        }
+    })
+}
+
+/// Does something with a text, which gets whole characters before if it has halves in it.
+fn with_text<T>(
+    data: &Bound<'_, PyAny>,
+    run: impl FnOnce(&Cow<'_, str>) -> PyResult<T>,
+) -> PyResult<T> {
+    let py = data.py();
     let copy;
     let text = if let Ok(bytes) = data.cast::<PyBytes>() {
         as_text(bytes.as_bytes())?
@@ -465,10 +493,7 @@ pub fn repair<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyString>> {
         copy = bytes_of(data)?;
         as_text(&copy)?
     };
-    guarded(|| match boltjson::repair(&text) {
-        Ok(new) => Ok(PyString::new(py, &new)),
-        Err(error) => Err(as_error(py, text.as_bytes(), Problem::Json(error))),
-    })
+    guarded(|| run(&text))
 }
 
 #[cold]
