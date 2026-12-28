@@ -145,7 +145,7 @@ If you have models of Pydantic, 2.10 or newer, you can keep them:
 
 ```
 
-That's exactly what Pydantic's `model_validate_json` makes of the same text, with its conversions, validators, aliases and defaults. The reason to do it here is the time: with [the models in my tests](benchmarks.md#python-your-own-classes) it takes 1.4 to 4.1 times less. If an object can be for one of many models, like the tools of an agent, the difference is a lot larger, because Pydantic tries all of them. For most models, boltjson knows what Pydantic would do with a value that is just as it should be. So it only asks Pydantic about the others, and lets it make the object in the end.
+That's exactly what Pydantic's `model_validate_json` makes of the same text, with its conversions, validators, aliases and defaults. The reason to do it here is the time: with [the models in my tests](benchmarks.md#python-your-own-classes) it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less. If an object can be for one of many models, like the tools of an agent, the difference is a lot larger, because Pydantic tries all of them. For most models, boltjson knows what Pydantic would do with a value that is just as it should be. So it only asks Pydantic about the others, and lets it make the object in the end.
 
 Some models are more than that, and Pydantic reads them itself: those with a `model_validator` in the mode `before` or `wrap`, with a function that wants to see `info`, with an `__init__` of their own, or with an `AliasPath`. You get the same result, but it isn't faster than Pydantic alone, but a little slower.
 

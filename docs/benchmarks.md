@@ -82,6 +82,18 @@ Benchmarks like this one use the same file again and again, and boltjson remembe
 - **Objects that are new each time.** Python keeps the UTF-8 of a text like `é` once a library has asked for it, so writing the same objects again is faster than writing them the first time. For the objects of twitter.json that `json` has just made, the first `dumps` takes 122 µs with boltjson, 183 µs with ssrjson, 222 µs with fastsimdjson and 268 µs with orjson. For github_events.json it's 14.6 µs with boltjson and 11.9 µs with ssrjson, so ssrjson wins that one. That's because `json` makes new strings for the names in each document. boltjson and orjson use the same ones again, and with objects from them boltjson is ahead there too: 9.7 against 12.4 µs, and 8.7 against 11.7 µs.
 - **Results that are kept.** If a program keeps the last eight results instead of dropping each one, reading twitter.json takes 545 µs with boltjson, 609 µs with fastsimdjson, 710 µs with ssrjson and 958 µs with orjson.
 
+## Where others are ahead
+
+- On ARM and Apple processors, the others read files full of numbers faster. With the embeddings, orjson was up to 1.6 times as fast there. I measured that before the engine got its own code for these processors, and I haven't been able to repeat it on a real one yet.
+- On the three computers of GitHub, fastsimdjson and ssrjson read github_events.json faster, by up to 14 %. fastsimdjson is also 2 % ahead with citm_catalog.json on the AMD processor, and 3 % with twitter.json without spaces on the Mac.
+- For a single number or a text of a few bytes, almost all of the time goes into the call itself. ssrjson and msgspec need up to 18 nanoseconds less there.
+- ssrjson reads one of [the small documents](#python-small-documents) faster, a list of people with 1.6 KB, by about 8 %.
+- ssrjson is faster if you write the same short texts with letters like `é` or `漢` again and again. It keeps a second copy of each such text inside your strings, orjson does that too, and the next time that copy is there already. boltjson leaves your strings as they are, and is faster the first time.
+- For objects that Python's own `json` has just read, ssrjson writes github_events.json faster, 12 against 15 µs. If boltjson has read them, it doesn't.
+- orjson writes lists and dicts faster that hold little more than another one, like `[[1]]`. That is a few nanoseconds for each of them. With real data in them, it is only ahead from about 50 to 100 levels on, by up to a half.
+- On Python without the global lock, fastsimdjson reads github_events.json 8 % faster and citm_catalog.json 4 %.
+- If an object can be for one of two small models of Pydantic and no member says which one, Pydantic itself is faster, 1.6 against 2.1 µs.
+
 ## Python: other computers
 
 The same files on three computers that GitHub lends out, with Python 3.14. They are virtual machines, and others use the same hardware at the same time, so these numbers move more than the ones above. Only compare what is in the same table.
@@ -444,7 +456,11 @@ How often the original data comes back, for each kind of damage. The texts are m
 | all texts | **99.0 %** | 79.1 % | 67.5 % |
 <!-- /repair kinds -->
 
-jsonrepair is made for a text that is JSON and nothing else, so some of these rows are not fair to it. json_repair cuts spaces at the end of texts, which counts as wrong here.
+json_repair cuts spaces at the end of texts, which counts as wrong here.
+
+All of the damage was made by a script, and I wrote both, the script and the library. So the documents for this table are not the ones I used while writing the rules, and I only looked at the totals. That worked with one exception: one of the texts sent my code into an endless loop, so I had to look at it, and one rule came out of that.
+
+To be fair to the others: jsonrepair is made for a text that is JSON and nothing else, not for finding it in an answer with words around it, and it keeps the look of the document while boltjson gives you data. json_repair has more options, like following a schema.
 
 ### Real files
 
@@ -484,6 +500,19 @@ The time for looking at the value after every piece of about four characters, al
 
 For the long answers, the times of the others are calculated from 60 pieces spread over the answer. Measuring all of them would take hours.
 
+## Values that end the process
+
+I also tried some odd values on orjson. These are results of [bench/python/crashes.py](../bench/python/crashes.py):
+
+| What gets written | orjson 3.13.0 | boltjson |
+|---|---|---|
+| An enum whose `value` is itself | the program ends | an error |
+| An enum whose `value` raises an error | the program ends | that error |
+| A dataclass with slots and a deleted field | the program ends | written without the field |
+| A time zone whose `utcoffset` raises | the program ends | that error |
+| `datetime(1, 1, 1)` in the pytz zone of Shanghai | the program ends | written |
+| `time(1, 2, 3, 48725)` | `"01:02:03.48725"`, which is wrong | `"01:02:03.048725"` |
+
 ## orjson's own tests
 
 I run the tests from orjson's repository with boltjson in its place: 1,620 of 1,633 pass. The other 13:
@@ -504,14 +533,14 @@ You need Rust and Python 3.11 or newer. The scripts for Python work on Windows, 
 ```sh
 pip install . -r bench/requirements.txt
 python bench/get_data.py                                    # downloads the documents, 5 MB
-python bench/python/py_race.py                                     # whole files
+python bench/python/py_race.py                              # whole files
 python bench/python/py_race.py dumps_sorted:twitter dumps_indented:twitter
-python bench/python/py_small.py                                    # small documents
-python bench/python/py_types.py                                    # dataclasses, dates, numpy ...
-python bench/python/py_typed.py                                    # reading into dataclasses
-python bench/python/py_typed.py tweets:model catalog:model         # and into models of pydantic
-python bench/python/py_unions.py                                   # objects for one of several classes
-python bench/python/py_arrays.py                                   # numbers into arrays of numpy
+python bench/python/py_small.py                             # small documents
+python bench/python/py_types.py                             # dataclasses, dates, numpy ...
+python bench/python/py_typed.py                             # reading into dataclasses
+python bench/python/py_typed.py tweets:model catalog:model  # and into models of pydantic
+python bench/python/py_unions.py                            # objects for one of several classes
+python bench/python/py_arrays.py                            # numbers into arrays of numpy
 python bench/stream/compare.py                              # answers that are still coming in
 python bench/get_rivals.py                                  # the C++ libraries, and jsonrepair
 python bench/repair/compare.py --held-out --rounds 20       # broken JSON, needs Node

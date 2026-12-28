@@ -347,6 +347,18 @@ def arrays_factor(other):
     return f"{int(min(factors))} to {int(max(factors))}"
 
 
+def models_factor():
+    """How many times longer Pydantic takes for its own models."""
+    factors = sorted(row["pydantic"] / row[OURS] for row in map(times, results("python_models").values()))
+    return f"{factors[0]:.1f} to {factors[-1]:.1f}"
+
+
+def stream_long():
+    """Following the longest answer with many small values."""
+    ms = max((row for row in results("stream") if row["kind"] == "items"), key=lambda row: row["characters"])["ms"]
+    return f"{duration(ms[OURS])} instead of {duration(ms['jiter'])} with jiter and {duration(ms['json_repair'])} with json_repair"
+
+
 def tiny_table(job):
     rows = [(what.removeprefix(f"{job} ") + f", {row['bytes']:,} bytes", [row["ns"].get(who) for who in FEW])
             for what, row in results("python_small").items() if what.startswith(f"{job} ")]
@@ -461,6 +473,8 @@ def words():
         "writing": lambda: against_orjson("dumps"),
         "tools": lambda: in_unions("models", "pydantic"),
         "tagged": lambda: in_unions("pydantic+tag"),
+        "models-pydantic": models_factor,
+        "stream-long": stream_long,
         "arrays-orjson": lambda: arrays_factor("orjson"),
         "arrays-pysimdjson": lambda: arrays_factor("pysimdjson"),
     }
@@ -471,7 +485,8 @@ def main():
     for name, chart in (("python", python_chart), ("engine", engine_chart)):
         for mode, colors in (("light", LIGHT), ("dark", DARK)):
             files[ROOT / "docs" / f"{name}-{mode}.svg"] = chart(colors)
-    for path in (ROOT / "README.md", ROOT / "crates" / "core" / "README.md", ROOT / "docs" / "benchmarks.md"):
+    for name in ("README.md", "crates/core/README.md", "docs/benchmarks.md", "docs/types.md"):
+        path = ROOT / name
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
