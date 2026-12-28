@@ -772,13 +772,16 @@ impl<'t> Text<'t> {
         let mut at = start;
         while at < inside {
             self.walked(1);
-            at += 1;
-            if self.get(at - 1) == b'"' {
-                match self.next_quote(at, Quote::Double) {
-                    Some(end) if end < inside => at = end + 1,
-                    _ => return true,
-                }
-            }
+            // The one in `don't` is none.
+            let quote =
+                self.quote(at).filter(|_| !self.before(at).is_some_and(char::is_alphanumeric));
+            let end = quote.map(|(quote, len)| self.next_quote(at + len, quote));
+            at = match end {
+                Some(Some(end)) if end < inside => end,
+                Some(_) => return true,
+                None => at,
+            };
+            at += self.width(at);
         }
         false
     }

@@ -855,6 +855,21 @@ fn json_in_a_longer_text() {
             r#"Answer: {"note": "a </think> then {\"b\": 2"#,
             r#"{"note": "a </think> then {\"b\": 2"}"#,
         ),
+        (
+            r#"Answer: {'note': 'a </think> then {b}', 'a': 1}"#,
+            r#"{"note": "a </think> then {b}", "a": 1}"#,
+        ),
+        (
+            r#"Answer: {'note': 'a </think> then {b', 'a': 1}"#,
+            r#"{"note": "a </think> then {b", "a": 1}"#,
+        ),
+        ("Answer: {“note”: “a </think> then [b]”}", r#"{"note": "a </think> then [b]"}"#),
+        (r#"Answer: [{"a": "</think>"}, {"b": 1}]"#, r#"[{"a": "</think>"}, {"b": 1}]"#),
+        (
+            r#"<think>Is it {"a": "</think>"}?</think> {"a": "</think> {"}"#,
+            r#"{"a": "</think> {"}"#,
+        ),
+        (r#"Maybe {it doesn't} or {"a": 0}</think>{"a": 1}"#, r#"{"a": 1}"#),
         // Here, the thoughts just stop in the middle of something.
         (r#"<think>Maybe {"a": "x</think>{"a": 1}"#, r#"{"a": 1}"#),
         (r#"Maybe {"a": </think>{"a": 1}"#, r#"{"a": 1}"#),

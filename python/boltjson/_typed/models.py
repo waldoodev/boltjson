@@ -630,7 +630,7 @@ class Core:
         if len(known) < len(members):
             raise Unusual  # Two members get the same value then.
         if others == "allow":
-            # A member can also have names that do not count here. Before 2.14, pydantic did not keep what comes with these.
+            # A member can also have names that do not count here. Not every version of pydantic keeps what comes with these.
             paths = [path for name, field in fields["fields"].items() for path in ([name], *paths_of(field))]
             if any(len(path) > 1 for path in paths):
                 raise Unusual
@@ -997,7 +997,7 @@ def same(one, other):
 
 
 def has_missing(schema):
-    """Does an enum have a function of its own for the values that it does not have? Since 2.14, only the class knows that."""
+    """Does an enum have a function of its own for the values that it does not have? Since pydantic 2.14, only the class knows that."""
     if schema["type"] != "enum":
         return False
     return getattr(schema["cls"]._missing_, "__func__", None) is not enum.Enum._missing_.__func__

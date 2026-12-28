@@ -45,9 +45,9 @@ def keeps_what_comes(text):
     return pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), a=(int, Field(0, alias="b"))).model_validate_json(text).model_extra
 
 
-# Before 2.14, a model did not keep what comes with the name of a member if that is called something else in the JSON.
+# In 2.13, a model does not keep what comes with the name of a member if that is called something else in the JSON.
 KEEPS_UNUSED = keeps_what_comes('{"a": 1}') == {"a": 1}
-# Before 2.13.5, all that a model keeps counted as something that it knows. This is about which class of a union is the best one.
+# In some versions like 2.13.4, all that a model keeps counts as something that it knows. This is about which class of a union is the best one.
 COUNTS_OTHERS = type(TypeAdapter(typing.Union[
     pydantic.create_model("Knows", a=(int, 0)), pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), a=(int, 0)),
 ]).validate_json('{"a": 1, "b": 1}')).__name__ == "Keeps"
@@ -3843,7 +3843,7 @@ def test_names_that_do_not_count_in_a_union():
     # In a union of both of them, pydantic decides which one it is. Nothing in here has to be changed, so this is the end of it.
     for text, right in [('{"kind_of": 5, "zz": 1}', Open(zz=1) if COUNTS_OTHERS else known(kind_of=5)), ('{"zz": 1, "yy": 2}', Open(zz=1, yy=2)), ('{"kind_of": 5}', known(kind_of=5))]:
         assert stays(Open | known, text) == right
-    # But before 2.14, `Open` does not keep `kind_of`. So if this is inside of another class, then that one knows less than it seems.
+    # But `Open` does not always keep `kind_of`. So if this is inside of another class, then that one knows less than it seems.
     day = datetime.date(2026, 12, 24)
     one, two = (class_of("dataclasses", name, data=data, at=at) for name, data, at in (("One", Open | Empty, str), ("Two", known, datetime.date)))
     for kind in (one | two, two | one):
