@@ -3,7 +3,7 @@
 Usage: python -I web/build.py            (the page is web/out/index.html then, and can just be opened)
 
 It needs Rust's library for wasm32-wasip1: either `rustup target add wasm32-wasip1`, or
-`python -I tools/get_std.py wasm32-wasip1`, which leaves the installation of Rust as it is.
+`python -I tools/setup/get_std.py wasm32-wasip1`, which leaves the installation of Rust as it is.
 """
 import base64
 import gzip

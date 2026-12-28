@@ -1,4 +1,4 @@
-//! Powers of five for `floats.rs`. Written by tools/powers.py.
+//! Powers of five for `floats.rs`. Written by tools/build/powers.py.
 
 /// The power of ten that the table starts with.
 pub(crate) const LEAST: i32 = -342;

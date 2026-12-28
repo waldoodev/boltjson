@@ -1,7 +1,7 @@
 # Licenses of others
 
 These libraries are compiled into the package for Python. Thank you to everybody who has worked on them!
-This list is made by `tools/third_party.py`.
+This list is made by `tools/build/third_party.py`.
 
 ## bumpalo
 

@@ -271,7 +271,7 @@ result = stream.close()      # the same as loads(the whole text)
 - A fuzzer put about 150 million random inputs through the reader, the writer, the repair and the stream of this version on my PC, without a crash or a wrong result, and the checks on GitHub go on with that.
 - If there is not enough memory, you get a `MemoryError`. Nesting is limited to 1,024 levels.
 
-I also tried some odd values on the others. These are results of [bench/crashes.py](bench/crashes.py):
+I also tried some odd values on the others. These are results of [bench/python/crashes.py](bench/python/crashes.py):
 
 | What gets written | orjson 3.13.0 | boltjson |
 |---|---|---|

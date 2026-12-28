@@ -15,6 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = [path for path in (ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))) if path.exists()]
+OTHER_PAGES = ["CONTRIBUTING.md", "SECURITY.md", "bench/README.md", "tools/README.md"]
 
 
 def code_blocks(page, language):
@@ -31,6 +32,30 @@ TYPED = re.findall(r"^\| `(.*?)` \| `(.*?)` \| `(.*?)` \|$", (ROOT / "docs/types
 
 def test_there_is_something_to_check():
     assert len(SESSIONS) >= 5 and len(ROWS) > 30 and len(TYPED) > 15
+
+
+def headings(page):
+    """The names that GitHub gives to the headings of a page."""
+    lines = re.sub(r"^(`{3,}).*?^\1$", "", page.read_text(encoding="utf-8"), flags=re.M | re.S).splitlines()
+    names = [line.lstrip("#").strip().lower() for line in lines if line.startswith("#")]
+    return {re.sub(r"[^\w\- ]", "", name).replace(" ", "-") for name in names}
+
+
+@pytest.mark.skipif(not (ROOT / "tools").exists(), reason="only a part of the repository is here")
+def test_links():
+    """Every link to a file or a heading of this repository leads somewhere."""
+    pages = [*PAGES, *(path for path in (ROOT / name for name in OTHER_PAGES) if path.exists())]
+    dead = []
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        for link in re.findall(r"\]\(([^)\s]+)\)", text) + re.findall(r"(?:src|srcset|href)=\"([^\"]+)\"", text):
+            if link.startswith(("https:", "http:")):
+                continue
+            name, _, heading = link.partition("#")
+            target = (page.parent / name).resolve() if name else page
+            if not target.exists() or heading and heading not in headings(target):
+                dead.append(f"{page.name}: {link}")
+    assert not dead
 
 
 @pytest.mark.parametrize("page, block", SESSIONS, ids=lambda part: getattr(part, "name", ""))

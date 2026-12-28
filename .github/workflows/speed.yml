@@ -43,7 +43,7 @@ jobs:
               || echo "$one is not there for this system"
           done
       - run: python bench/get_data.py
-      - run: python -I bench/py_race.py --rounds 5 --ms 200 --only boltjson,orjson,fastsimdjson,ssrjson,msgspec,jiter,json
-      - run: python -I bench/py_race.py --rounds 5 --ms 200 --only boltjson,boltjson-safe dumps:twitter dumps:canada
+      - run: python -I bench/python/py_race.py --rounds 5 --ms 200 --only boltjson,orjson,fastsimdjson,ssrjson,msgspec,jiter,json
+      - run: python -I bench/python/py_race.py --rounds 5 --ms 200 --only boltjson,boltjson-safe dumps:twitter dumps:canada
       - run: cd bench/rust && cargo build --release --locked
       - run: python -I bench/race.py --rounds 5 --ms 200 --only boltjson,Serde,sonic-rs

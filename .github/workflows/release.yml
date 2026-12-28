@@ -52,7 +52,7 @@ jobs:
             3.15
             3.14
       # PyPI shows the README as well.
-      - run: python3 tools/absolute_links.py || python tools/absolute_links.py
+      - run: python3 tools/build/absolute_links.py || python tools/build/absolute_links.py
         shell: bash
       - uses: PyO3/maturin-action@v1
         with:
@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: python3 tools/absolute_links.py || python tools/absolute_links.py
+      - run: python3 tools/build/absolute_links.py || python tools/build/absolute_links.py
         shell: bash
       - uses: PyO3/maturin-action@v1
         with:

@@ -241,7 +241,7 @@ Writing 1,000 values of each kind, in µs. A dash means that the library can't w
 
 ## Python: your own classes
 
-[Reading into classes](types.md) with `loads(text, type=...)`, in µs. The classes are in [bench/models.py](../bench/models.py). What you don't have in your class is only checked, and nothing is made of it. So it's a lot faster than making dicts of everything first.
+[Reading into classes](types.md) with `loads(text, type=...)`, in µs. The classes are in [bench/python/models.py](../bench/python/models.py). What you don't have in your class is only checked, and nothing is made of it. So it's a lot faster than making dicts of everything first.
 
 <!-- classes -->
 | µs | boltjson | fastsimdjson | ssrjson | msgspec | msgspec, its own classes | Pydantic |
@@ -354,7 +354,7 @@ And now several threads with twitter.json. Each of them reads the same text or w
 | dumps, json | 694 | 1,352 | 2,510 | 3,950 | 4,817 |
 <!-- /threads -->
 
-Without the global lock, other threads can also change the data while it is being written. [bench/changing.py](../bench/changing.py) does that all the time: four threads write a value and four others change it. boltjson writes each dict and each short list as it was at one moment, and long lists in several pieces. There is never an error because of it. [How that works](how-it-works.md#python-without-the-global-lock).
+Without the global lock, other threads can also change the data while it is being written. [bench/python/changing.py](../bench/python/changing.py) does that all the time: four threads write a value and four others change it. boltjson writes each dict and each short list as it was at one moment, and long lists in several pieces. There is never an error because of it. [How that works](how-it-works.md#python-without-the-global-lock).
 
 ## The engine: Rust against C++
 
@@ -462,7 +462,7 @@ Those texts are made up. So I also took real files, source code and other texts 
 
 In the first two rows nobody has to guess, so everything below 100 % is a bug. In the others it can't always be known: `\new` can be a name or a line break and `ew`. For `single backslashes everywhere`, I took parts of files instead of whole ones, and no parts with a real `\n`, `\t` and so on in the code, because nobody can tell that from the end of a line or a tab. Spaces missing at the end don't count here, since json_repair cuts them on purpose.
 
-I didn't use any of these files while writing the rules. [The script](../tools/real_files.py) takes any folder, so you can try it with your own.
+I didn't use any of these files while writing the rules. [The script](../tools/check/real_files.py) takes any folder, so you can try it with your own.
 
 ## Answers that are still coming in
 
@@ -504,14 +504,14 @@ You need Rust and Python 3.11 or newer. The scripts for Python work on Windows, 
 ```sh
 pip install . -r bench/requirements.txt
 python bench/get_data.py                                    # downloads the documents, 5 MB
-python bench/py_race.py                                     # whole files
-python bench/py_race.py dumps_sorted:twitter dumps_indented:twitter
-python bench/py_small.py                                    # small documents
-python bench/py_types.py                                    # dataclasses, dates, numpy ...
-python bench/py_typed.py                                    # reading into dataclasses
-python bench/py_typed.py tweets:model catalog:model         # and into models of pydantic
-python bench/py_unions.py                                   # objects for one of several classes
-python bench/py_arrays.py                                   # numbers into arrays of numpy
+python bench/python/py_race.py                                     # whole files
+python bench/python/py_race.py dumps_sorted:twitter dumps_indented:twitter
+python bench/python/py_small.py                                    # small documents
+python bench/python/py_types.py                                    # dataclasses, dates, numpy ...
+python bench/python/py_typed.py                                    # reading into dataclasses
+python bench/python/py_typed.py tweets:model catalog:model         # and into models of pydantic
+python bench/python/py_unions.py                                   # objects for one of several classes
+python bench/python/py_arrays.py                                   # numbers into arrays of numpy
 python bench/stream/compare.py                              # answers that are still coming in
 python bench/get_rivals.py                                  # the C++ libraries, and jsonrepair
 python bench/repair/compare.py --held-out --rounds 20       # broken JSON, needs Node

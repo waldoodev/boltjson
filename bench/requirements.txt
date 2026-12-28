@@ -13,7 +13,7 @@ python-rapidjson==1.26
 json_repair==0.64.10
 partial-json-parser==0.2.1.1.post7
 langchain-core==1.9.6
-# For the tests and for bench/py_types.py:
+# For the tests and for bench/python/py_types.py:
 numpy
 pytest
 pytz

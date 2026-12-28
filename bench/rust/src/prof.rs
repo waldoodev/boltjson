@@ -1,5 +1,5 @@
 //! A small sampling profiler: every few microseconds a second thread looks where
-//! the first one is. tools/prof.py turns the addresses into source lines.
+//! the first one is. tools/speed/prof.py turns the addresses into source lines.
 //! Only for this test program, hence the raw system calls.
 
 use std::collections::BTreeMap;

@@ -292,7 +292,7 @@ def types_table():
                                           for name, row in results("python_types").items()])
 
 
-# What bench/models.py reads.
+# What bench/python/models.py reads.
 CASES = {"tweets": "twitter.json, 13 of about 90 members of each tweet", "catalog": "citm_catalog.json, all of it",
          "events": "github_events.json, 10 members of each event", "embeddings": "embeddings, all of it",
          "people": "5,000 people with 4 members each, 267 KB", "answer": "an answer, 113 bytes", "account": "a user, 62 bytes"}
@@ -307,7 +307,7 @@ def classes_table(file, style, shown):
     return table(["µs", *shown.values()], rows)
 
 
-# What bench/py_unions.py reads.
+# What bench/python/py_unions.py reads.
 UNIONS = {"one call": "a call of one of 12 tools", "calls": "240 of these calls", "filter 1": "a filter with nothing inside",
           "filter 2": "a filter with 2 levels", "filter 4": "a filter with 4 levels", "filter 8": "a filter with 8 levels", "answer": "an answer or a question, without a tag"}
 IN_UNIONS = {"dataclasses": "boltjson, dataclasses", "structs": "msgspec, its own classes", "models": "boltjson, models",
@@ -329,7 +329,7 @@ def in_unions(*shown):
     return " instead of ".join(f"{found[who]:.2f}" for who in shown)
 
 
-# What bench/py_arrays.py reads.
+# What bench/python/py_arrays.py reads.
 ARRAYS = {"embeddings": "an answer with 100 embeddings, `float32`", "matrix": "a matrix of 100 × 1,536, `float32`", "points": "20,000 points with 3 numbers, `float64`",
           "tokens": "100,000 ids of tokens, `int64`", "tokens32": "the same as `int32`"}
 

@@ -121,7 +121,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: python -m pip install -r tests/requirements.txt orjson pydantic attrs
-      - run: python tools/py_other_processors.py old_intel
+      - run: python tools/check/py_other_processors.py old_intel
 
   style:
     runs-on: ubuntu-latest
@@ -136,8 +136,8 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: python tools/third_party.py --check
-      - run: python tools/names.py
+      - run: python tools/build/third_party.py --check
+      - run: python tools/check/names.py
       # The type hints have to say what is really there.
       - run: python -m pip install . mypy
       - run: python -m mypy.stubtest boltjson --allowlist tests/not_in_stubs.txt
@@ -166,9 +166,9 @@ jobs:
       - run: cargo clippy --locked -p boltjson-python --no-default-features -- -D warnings
       # Clippy cannot see if a function is not compiled for the vectors that it uses. That would be slow.
       - run: cargo build --locked --release -p boltjson-python
-      - run: python tools/outside.py target/release/libboltjson.so
+      - run: python tools/check/outside.py target/release/libboltjson.so
 
-  # A minute of random input for each entry point. tools/py_seeds.py and tools/seeds.sh do more.
+  # A minute of random input for each entry point. tools/check/py_seeds.py and tools/check/seeds.sh do more.
   fuzz:
     strategy:
       fail-fast: false
