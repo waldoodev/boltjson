@@ -105,15 +105,15 @@ What boltjson remembers also belongs to one interpreter. Some programs have more
 
 | Folder | What is in there |
 |---|---|
-| `crates/core/src/read` | reading: `reader.rs` walks through a text, `layout.rs` remembers what objects look like, `rows.rs` reads lists of numbers, `check.rs` finds the exact error |
+| `crates/core/src/read` | reading: `reader.rs` walks through a text, `layout.rs` remembers what objects look like, `rows.rs` reads lists of numbers, `check.rs` finds the exact error. `open` is the reader for Python, where nobody knows the type of a document before |
 | `crates/core/src/write` | writing: `strings.rs` and `short.rs` for texts, `digits.rs` and `floats.rs` for numbers, `wholes.rs` and `rows.rs` for lists of them |
 | `crates/core/src/repair` | the repair, [the rules are here](repair.md) |
 | `crates/core/src/live.rs` | reading a document that is still coming in |
 | `crates/derive` | `#[derive(FromJson, ToJson)]` |
 | `crates/peek` | what was said above |
-| `crates/py` | the functions for Python. `typed` is for reading into classes: it follows a plan that `python/boltjson/_typed` has made |
+| `crates/py` | the functions for Python. `typed` is for reading into classes: it follows a plan that `python/boltjson/_typed` has made, `maker/choosing.rs` finds the class for an object, and `maker/making.rs` makes it |
 | `python/boltjson` | the package itself, with the types for your editor. `_typed` works out what your classes look like |
 | `tests` | the tests for Python, those for Rust are in `crates/core/tests` |
 | `fuzz` | random documents for the reader, the writer, the repair and the stream |
-| `bench` | everything behind [the numbers](benchmarks.md) |
-| `tools` | what I use while working on it: a profiler, builds for other versions of Python, planted mistakes |
+| `bench` | everything behind [the numbers](benchmarks.md), [sorted like this](../bench/README.md) |
+| `tools` | what I use while working on it: a profiler, builds for other versions of Python, planted mistakes. [What is what](../tools/README.md) |
