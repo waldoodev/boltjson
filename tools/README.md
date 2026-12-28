@@ -45,6 +45,7 @@ Is the code right?
 | `names.py`, `clippy.py` | look for mistakes without running the code |
 | `holes.py` | known security holes in the libraries underneath |
 | `limited.py` | runs a program with a limit for memory and time |
+| `explain.py` | puts the reason on the page of the run if something fails on GitHub |
 
 ## speed
 
