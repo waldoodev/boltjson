@@ -18,14 +18,26 @@ pub(super) struct Place {
 }
 
 /// Some models write what they think before the answer, and there can be JSON in it.
-pub(super) fn after_thinking(all: &str) -> usize {
+pub(super) fn after_thinking(text: &Text<'_>) -> usize {
+    let all = text.all;
     let is_json = all.trim_start().starts_with(['{', '[']);
     if is_json || !["</think", "</reasoning>"].into_iter().any(|tag| all.contains(tag)) {
         return 0;
     }
     let ends = ["</think>", "</thinking>", "</reasoning>"];
-    let end = |tag: &str| all.rfind(tag).map(|at| at + tag.len());
-    let last = ends.into_iter().filter_map(end).max().unwrap_or(0);
+    let (mut at, mut last) = (0, 0);
+    while let Some(len) = all[at..].find(['{', '[', '<']) {
+        at += len;
+        // The answer can have such a tag in one of its strings, and nothing ends there.
+        let after = match ends.into_iter().find(|tag| text.has(at, tag)) {
+            Some(tag) => {
+                last = at + tag.len();
+                Some(last)
+            }
+            None => text.end_of_valid(at),
+        };
+        at = after.unwrap_or(at + 1);
+    }
     // If there is nothing after it, it is better to take what there is.
     let has_more = all[last..].contains(['{', '[']);
     if has_more { last } else { 0 }
