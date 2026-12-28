@@ -1,4 +1,9 @@
-<h1 align="center">boltjson</h1>
+<h1 align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo-light.svg" alt="boltjson" width="420">
+</picture>
+</h1>
 
 <p align="center">
   <b>JSON for Python that is faster than orjson and can read what AI models write.</b><br>
