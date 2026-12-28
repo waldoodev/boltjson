@@ -39,6 +39,19 @@ import pydantic_core  # noqa: E402
 
 from test_pydantic_random import is_made_here  # noqa: E402
 
+
+def keeps_what_comes(text):
+    """What a model with the member `a`, that is called `b` in the JSON, keeps of a text."""
+    return pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), a=(int, Field(0, alias="b"))).model_validate_json(text).model_extra
+
+
+# Before 2.14, a model did not keep what comes with the name of a member if that is called something else in the JSON.
+KEEPS_UNUSED = keeps_what_comes('{"a": 1}') == {"a": 1}
+# Before 2.13.5, all that a model keeps counted as something that it knows. This is about which class of a union is the best one.
+COUNTS_OTHERS = type(TypeAdapter(typing.Union[
+    pydantic.create_model("Knows", a=(int, 0)), pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), a=(int, 0)),
+]).validate_json('{"a": 1, "b": 1}')).__name__ == "Keeps"
+
 U = typing.TypeVar("U")
 T = typing.TypeVar("T")
 
@@ -2341,7 +2354,7 @@ def test_what_fits_stays_as_it_is():
         # Another class knows more of it, but nothing gets lost.
         ((whole, more), '{"y": {"kind": "b", "a": []}}', more(y=keeps(a=[], kind="b"))), ((whole, more, dict[str, typing.Any]), '{"y": {"kind": "b", "a": []}}', None), ((whole, more), '{"y": {"kind": "b", "a": [], "c": 5}}', None),
         # There is an object inside of this that says nothing to a class, but that is not the one that it is for.
-        ((lines, colors, keeps), '{"color": {"a": {}}, "row": {"a": 1, "b": "yes"}}', keeps(color={"a": {}}, row={"a": 1, "b": "yes"})), ((lines, colors, keeps), '{"color": {"a": {}}, "row": {"a": 1}}', None),
+        ((lines, colors, keeps), '{"color": {"a": {}}, "row": {"a": 1, "b": "yes"}}', keeps(color={"a": {}}, row={"a": 1, "b": "yes"}) if COUNTS_OTHERS else None), ((lines, colors, keeps), '{"color": {"a": {}}, "row": {"a": 1}}', None),
         # In the end, this is a dict. A `TypedDict` is one as well, but that does not know all of these names.
         ((typed, second, dict[str, int]), '{"kind": "2", "x": 5}', {"kind": 2, "x": 5}), ((typed, second, dict[str, int]), '{"kind": 1, "y": "z"}', {"kind": 1, "y": "z"}),
         ((everything, only_one), '{"color": {"a": 5}, "k": "1"}', everything(color={"a": 5}, k="1")), ((everything, only_one, dict[str, typing.Any]), '{"color": {"a": 5}, "k": "1"}', None),
@@ -2745,10 +2758,11 @@ def test_a_name_that_pydantic_drops():
     keeps, small = pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), size=(int, Field(0, alias="maxSize"))), class_of("dataclasses", "Small", size=int, b=str)
     one, two = class_of("dataclasses", "One", x=keeps), class_of("dataclasses", "Two", x=small)
     dropped, kept = '{"size": 5, "b": 1}', '{"maxSize": 5, "b": 1}'
-    assert keeps.model_validate_json(dropped).model_extra == {"b": 1}
+    assert keeps.model_validate_json(dropped).model_extra == ({"size": 5, "b": 1} if KEEPS_UNUSED else {"b": 1})
     for kind in (one | two, two | one):
         for whole, form, get in [(kind, "{}", lambda it: it), (list[kind], "[{}]", lambda it: it[0]), (dict[str, kind], '{{"k": {}}}', lambda it: it["k"])]:
-            for text, right in (dropped, two(x=small(size=5, b="1"))), (kept, one(x=keeps.model_validate_json(kept))):
+            # If nothing gets lost, then it stays what pydantic makes of it.
+            for text, right in (dropped, one(x=keeps.model_validate_json(dropped)) if KEEPS_UNUSED else two(x=small(size=5, b="1"))), (kept, one(x=keeps.model_validate_json(kept))):
                 document = form.format(f'{{"x": {text}}}')
                 assert get(boltjson.loads(document, type=whole)) == one(x=keeps.model_validate_json(text)), (document, kind)
                 assert get(boltjson.loads(document, type=whole, repair=True)) == right, (document, kind)
@@ -2769,10 +2783,11 @@ def test_a_name_in_another_style_in_a_model_next_to_a_union():
 def test_a_model_that_keeps_others_but_has_members_is_no_dict(base):
     """If it knows a name that the other class would lose, then the object is for it. Of course, a name in another style is not one of the others then."""
     small = class_of(base, "Small", a=int)
-    for members in ({"a": (int, ...), "max_size": (int, 0)}, {"a": (int, ...), "max_size": (int, ...)}, {"max_size": (int, 0)}):
+    # If pydantic does not count what a model keeps, then the model needs `a`, or it knows less than the other class.
+    for members in ({"a": (int, ...), "max_size": (int, 0)}, {"a": (int, ...), "max_size": (int, ...)}, {"max_size": (int, 0)})[:3 if COUNTS_OTHERS else 2]:
         keeps = pydantic.create_model("KeepsOthers", __config__=ConfigDict(extra="allow"), **members)
         for kind in (keeps | small, small | keeps):
-            # Inside of a model with an `__init__` of its own, pydantic does not count the others. So there, the model needs `a`.
+            # Inside of a model with an `__init__` of its own, no version counts them.
             for whole, form, get in everywhere(kind)[:8] if "a" not in members else everywhere(kind):
                 for text in ('{"a": 1, "maxSize": 5}', '{"maxSize": "5", "a": 1}'):
                     assert get(boltjson.loads(form.format(text), type=whole, repair=True)) == keeps(a=1, max_size=5), (whole, text)
@@ -3826,15 +3841,18 @@ def test_names_that_do_not_count_in_a_union():
             ]:
                 assert difference(boltjson.loads(f'{{"data": {text}}}', type=kind, repair=repair), right) is None, text
     # In a union of both of them, pydantic decides which one it is. Nothing in here has to be changed, so this is the end of it.
-    for text, right in [('{"kind_of": 5, "zz": 1}', Open(zz=1)), ('{"zz": 1, "yy": 2}', Open(zz=1, yy=2)), ('{"kind_of": 5}', known(kind_of=5))]:
+    for text, right in [('{"kind_of": 5, "zz": 1}', Open(zz=1) if COUNTS_OTHERS else known(kind_of=5)), ('{"zz": 1, "yy": 2}', Open(zz=1, yy=2)), ('{"kind_of": 5}', known(kind_of=5))]:
         assert stays(Open | known, text) == right
-    # But `Open` does not keep `kind_of`. So if this is inside of another class, then that one knows less than it seems.
+    # But before 2.14, `Open` does not keep `kind_of`. So if this is inside of another class, then that one knows less than it seems.
     day = datetime.date(2026, 12, 24)
     one, two = (class_of("dataclasses", name, data=data, at=at) for name, data, at in (("One", Open | Empty, str), ("Two", known, datetime.date)))
     for kind in (one | two, two | one):
         for text, first, right in [
             ('{"kind_of": 5, "zz": 1}', Open(zz=1), two(known(kind_of=5), day)), ('{"zz": 1}', Open(zz=1), one(Open(zz=1), "December 24, 2026")), ('{"a": 1, "kind_of": 5}', Open(a=1), one(Open(a=1), "December 24, 2026")),
         ]:
+            if KEEPS_UNUSED:
+                first = Open.model_validate_json(text)
+                right = one(first, "December 24, 2026")
             text = f'{{"data": {text}, "at": "December 24, 2026"}}'
             assert boltjson.loads(text, type=kind) == one(first, "December 24, 2026")
             for document, whole, value in [(text, kind, right), (f"[{text}, {text}]", list[kind], [right] * 2), (f'[{text}, "5"]', tuple[kind, int], (right, 5))]:

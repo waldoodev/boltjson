@@ -4,6 +4,7 @@ The result is always exactly what pydantic makes of the text. The simple models 
 get their part of the text. With `repair=True`, if that does not work, this puts right what it can, and then pydantic gets
 another chance."""
 import copy
+import enum
 import functools
 import sys
 import types
@@ -296,7 +297,8 @@ def paths_inside(kind, hints, around):
         return {}
     try:
         schema, known = adapter_for(typing.Optional[kind], around).core_schema, {}
-        while schema["type"] not in ("typed-dict", "dataclass-args", "arguments"):
+        # A NamedTuple is a function with arguments for pydantic, and something of its own since 2.14.
+        while schema["type"] not in ("typed-dict", "dataclass-args", "arguments", "named-tuple"):
             known.update((one["ref"], one) for one in schema.get("definitions", ()))
             schema = known[schema["schema_ref"]] if schema["type"] == "definition-ref" else schema.get("schema") or schema["arguments_schema"]
     except Exception:
@@ -628,11 +630,12 @@ class Core:
         if len(known) < len(members):
             raise Unusual  # Two members get the same value then.
         if others == "allow":
-            # A member can also have names that do not count here. Pydantic does not keep what comes with one of these.
+            # A member can also have names that do not count here. Before 2.14, pydantic did not keep what comes with these.
             paths = [path for name, field in fields["fields"].items() for path in ([name], *paths_of(field))]
             if any(len(path) > 1 for path in paths):
                 raise Unusual
-            lost = [(name, 0) for name in sorted({path[0] for path in paths} - known)]
+            unused = set() if keeps_unused() else {path[0] for path in paths} - known
+            lost = [(name, 0) for name in sorted(unused)]
             members, places = members + lost, places + [(NO_PLACE, False)] * len(lost)
         self.plan.is_quiet = self.plan.is_quiet and is_plain
         make, names = maker_of(self.kind, post_init, after), list(fields["fields"])
@@ -740,7 +743,7 @@ class Core:
         is_scalar = what["type"] in SCALAR_SCHEMAS
         if not is_scalar and self.plan.mode == "careful":
             raise Unknown("there can be names in it")
-        self.plan.is_quiet = self.plan.is_quiet and is_scalar and not what.get("missing")
+        self.plan.is_quiet = self.plan.is_quiet and is_scalar and not has_missing(what)
         read = self.reader(schema)
         if is_scalar:
             return Node("a value", **dict.fromkeys(Node.SCALARS, ("json", read, False)))
@@ -796,7 +799,7 @@ class Core:
             tables = {"string": {}, "whole": {}}
             for value, result in pairs:
                 tables["string" if type(value) is str else "whole"].setdefault(value, result)
-            self.plan.is_quiet = self.plan.is_quiet and not about.get("missing")
+            self.plan.is_quiet = self.plan.is_quiet and not has_missing(schema)
             # For a literal, 1.0 and true are the same as 1. An enum is never better than another type.
             ranks = {"string": 2, **(dict.fromkeys(("whole", "float", "boolean"), 2) if tables["whole"] else {})}
             ways = {name: table(values) for name, values in tables.items() if values}
@@ -993,6 +996,13 @@ def same(one, other):
     return type(one) in (str, int, bool, types.MethodType) and one == other
 
 
+def has_missing(schema):
+    """Does an enum have a function of its own for the values that it does not have? Since 2.14, only the class knows that."""
+    if schema["type"] != "enum":
+        return False
+    return getattr(schema["cls"]._missing_, "__func__", None) is not enum.Enum._missing_.__func__
+
+
 def is_usual(kind):
     """Does reading a model do what pydantic does for all of them? Somebody can have changed that, and there are plugins."""
     return (hasattr(kind, "model_validate_json") and not has_own_reader(kind)
@@ -1038,6 +1048,15 @@ def can_make():
         return is_right and sys.modules["pydantic"].VERSION.startswith("2.")
     except Exception:
         return False
+
+
+@functools.cache
+def keeps_unused():
+    """If a model keeps members that it does not know, does it also keep one with the name of a field that has an alias?"""
+    field = {"type": "model-field", "schema": {"type": "int"}, "validation_alias": "b"}
+    schema = {"type": "model-fields", "fields": {"a": field}, "extra_behavior": "allow"}
+    _, others, _ = sys.modules["pydantic_core"].SchemaValidator(schema).validate_json('{"b": 1, "a": 2}')
+    return others == {"a": 2}
 
 
 def limits(about):
