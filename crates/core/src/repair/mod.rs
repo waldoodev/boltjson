@@ -81,7 +81,8 @@ pub fn repair_broken(text: &str) -> Result<String> {
 /// not change that.
 pub fn start_of_document(start: &str) -> Option<usize> {
     let effort = Effort::new(start);
-    let place = find_document(&Text::new(start, &effort), after_thinking(start), false)?;
+    let text = Text::new(start, &effort);
+    let place = find_document(&text, after_thinking(&text), false)?;
     (place.is_sure && place.start == Start::Bracket).then_some(place.at)
 }
 
@@ -103,8 +104,8 @@ fn all_with(all: &str, [outside, inside]: [&Effort; 2]) -> Result<String> {
     // If there are several documents, then this is the bracket of a list.
     out.add(" ");
     let mut count = 0;
-    let mut from = after_thinking(all);
     let (around, text) = (Text::new(all, outside), Text::new(all, inside));
+    let mut from = after_thinking(&around);
     while let Some(place) = find_document(&around, from, count > 0) {
         if count > 0 {
             out.add(", ");

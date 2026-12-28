@@ -18,17 +18,48 @@ pub(super) struct Place {
 }
 
 /// Some models write what they think before the answer, and there can be JSON in it.
-pub(super) fn after_thinking(all: &str) -> usize {
-    let is_json = all.trim_start().starts_with(['{', '[']);
-    if is_json || !["</think", "</reasoning>"].into_iter().any(|tag| all.contains(tag)) {
+pub(super) fn after_thinking(text: &Text<'_>) -> usize {
+    let all = text.all;
+    if all.trim_start().starts_with(['{', '[']) {
         return 0;
     }
-    let ends = ["</think>", "</thinking>", "</reasoning>"];
-    let end = |tag: &str| all.rfind(tag).map(|at| at + tag.len());
-    let last = ends.into_iter().filter_map(end).max().unwrap_or(0);
+    let has_start = end_of_thoughts(all).is_some();
+    // Where the thoughts end, and up to where everything is clear.
+    let (mut last, mut done) = (0, 0);
+    for (at, _) in all.match_indices("</") {
+        let ends = ["</think>", "</thinking>", "</reasoning>"];
+        let Some(tag) = ends.into_iter().find(|tag| all[at..].starts_with(tag)) else { continue };
+        if at < done {
+            continue;
+        }
+        // The first one always counts if the text starts with thoughts.
+        let is_clear = has_start && last == 0;
+        match if is_clear { None } else { end_of_holder(text, done, at) } {
+            Some(end) => done = end,
+            None => (last, done) = (at + tag.len(), at + tag.len()),
+        }
+    }
     // If there is nothing after it, it is better to take what there is.
     let has_more = all[last..].contains(['{', '[']);
     if has_more { last } else { 0 }
+}
+
+/// Where the document ends that has this place in one of its strings, if there is one.
+fn end_of_holder(text: &Text<'_>, from: usize, inside: usize) -> Option<usize> {
+    let mut at = from;
+    while let Some(len) = text.part(at, inside).find(['{', '[']) {
+        at += len;
+        match text.end_of(at, false) {
+            Some(end) if end <= inside => at = end,
+            Some(end) if text.is_in_string(at, inside) => return Some(end),
+            // The rest of it could still be missing.
+            None if is_member(text, text.skip(at + 1)) && text.is_in_string(at, inside) => {
+                return Some(text.all.len());
+            }
+            _ => at += 1,
+        }
+    }
+    None
 }
 
 /// The tag after the thoughts, if a text starts with some.

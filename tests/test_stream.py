@@ -394,6 +394,18 @@ def test_thoughts_are_not_the_answer():
     assert stream.close() == {"a": 0}
 
 
+def test_thoughts_do_not_end_in_a_string_of_the_answer():
+    text = 'Answer: {"note": "close </think> then {\\"b\\": 2}", "a": 1}'
+    whole = {"note": 'close </think> then {"b": 2}', "a": 1}
+    assert boltjson.loads(text, repair=True) == whole
+    stream = boltjson.Stream(repair=True)
+    for character in text:
+        stream.feed(character)
+        value = stream.value
+        assert not value or whole["note"].startswith(value.get("note", "")), value
+    assert stream.close() == whole
+
+
 def test_escapes_that_were_not_meant():
     text = 'Here:\n```json\n{"a": "\\frac{1}{2} \\times 2"}\n```\n'
     stream = boltjson.Stream(repair=True)

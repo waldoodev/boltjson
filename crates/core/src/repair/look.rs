@@ -767,6 +767,22 @@ impl<'t> Text<'t> {
         Some(start + self.part(start, end.ok()?).trim_ascii_end().len())
     }
 
+    /// Is there a string at this place, if a list or an object starts at the other one?
+    pub fn is_in_string(&self, start: usize, inside: usize) -> bool {
+        let mut at = start;
+        while at < inside {
+            self.walked(1);
+            at += 1;
+            if self.get(at - 1) == b'"' {
+                match self.next_quote(at, Quote::Double) {
+                    Some(end) if end < inside => at = end + 1,
+                    _ => return true,
+                }
+            }
+        }
+        false
+    }
+
     /// Can this quote be the first one of a string? There has to be a bracket, a comma or a colon
     /// before it.
     fn can_be_first(&self, start: usize, at: usize) -> bool {

@@ -817,6 +817,27 @@ fn json_in_a_longer_text() {
         ("<reasoning>{\"a\": [1, 2, 3], \"b\": {}}</reasoning> {\"a\": 1}", r#"{"a": 1}"#),
         ("Thoughts: [1, 2, 3, 4]</thinking>[5]", "[5]"),
         ("<think>It is {\"a\": 1}</think> Done.", r#"{"a": 1}"#),
+        // The same words can be in a string of the answer.
+        (
+            r#"Answer: {"note": "close </think> then {\"b\": 2}", "a": 1}"#,
+            r#"{"note": "close </think> then {\"b\": 2}", "a": 1}"#,
+        ),
+        (
+            r#"Answer: {"note": "close </think> then {\"b\": 2}", "a": 1,}"#,
+            r#"{"note": "close </think> then {\"b\": 2}", "a": 1}"#,
+        ),
+        (
+            r#"<think>Is it {"a": 0}?</think> Yes: {"a": "</think> [1]", "b": "</reasoning> [2]"}"#,
+            r#"{"a": "</think> [1]", "b": "</reasoning> [2]"}"#,
+        ),
+        (r#"Is it {"a": "</think> [0]"}? No.</think> {"a": 1}"#, r#"{"a": 1}"#),
+        (
+            r#"Answer: {"note": "a </think> then {\"b\": 2"#,
+            r#"{"note": "a </think> then {\"b\": 2"}"#,
+        ),
+        // Here, the thoughts just stop in the middle of something.
+        (r#"<think>Maybe {"a": "x</think>{"a": 1}"#, r#"{"a": 1}"#),
+        (r#"Maybe {"a": </think>{"a": 1}"#, r#"{"a": 1}"#),
         ("Result: {name: \"x\", ok: True}", r#"{"name": "x", "ok": true}"#),
         ("{\n\"a\" \"x\",\n\"b\": {\"c\": 1}\n}", r#"{"a": "x", "b": {"c": 1}}"#),
         ("{\"a\" [{\"b\": 1}], \"c\": 2}", r#"{"a": [{"b": 1}], "c": 2}"#),
