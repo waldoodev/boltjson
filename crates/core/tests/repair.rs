@@ -817,6 +817,17 @@ fn json_in_a_longer_text() {
         ("<reasoning>{\"a\": [1, 2, 3], \"b\": {}}</reasoning> {\"a\": 1}", r#"{"a": 1}"#),
         ("Thoughts: [1, 2, 3, 4]</thinking>[5]", "[5]"),
         ("<think>It is {\"a\": 1}</think> Done.", r#"{"a": 1}"#),
+        // In a string, the tag is only text.
+        ("Here it is: {\"a\": \"</think> [x]\"}", r#"{"a": "</think> [x]"}"#),
+        ("Here it is: [{\"a\": \"</think>\"}, {\"b\": 1}]", r#"[{"a": "</think>"}, {"b": 1}]"#),
+        (
+            "Here it is: {\"a\": {\"b\": \"</think>\"}, \"c\": [1,]}",
+            r#"{"a": {"b": "</think>"}, "c": [1]}"#,
+        ),
+        (
+            "<think>Maybe {\"a\": \"</think>\"}?</think>\n{\"a\": \"</think> {\"}",
+            r#"{"a": "</think> {"}"#,
+        ),
         ("Result: {name: \"x\", ok: True}", r#"{"name": "x", "ok": true}"#),
         ("{\n\"a\" \"x\",\n\"b\": {\"c\": 1}\n}", r#"{"a": "x", "b": {"c": 1}}"#),
         ("{\"a\" [{\"b\": 1}], \"c\": 2}", r#"{"a": [{"b": 1}], "c": 2}"#),
