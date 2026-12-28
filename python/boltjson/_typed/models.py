@@ -4,6 +4,7 @@ The result is always exactly what pydantic makes of the text. The simple models 
 get their part of the text. With `repair=True`, if that does not work, this puts right what it can, and then pydantic gets
 another chance."""
 import copy
+import enum
 import functools
 import sys
 import types
@@ -296,7 +297,7 @@ def paths_inside(kind, hints, around):
         return {}
     try:
         schema, known = adapter_for(typing.Optional[kind], around).core_schema, {}
-        while schema["type"] not in ("typed-dict", "dataclass-args", "arguments"):
+        while schema["type"] not in ("typed-dict", "dataclass-args", "arguments", "named-tuple"):
             known.update((one["ref"], one) for one in schema.get("definitions", ()))
             schema = known[schema["schema_ref"]] if schema["type"] == "definition-ref" else schema.get("schema") or schema["arguments_schema"]
     except Exception:
@@ -628,11 +629,11 @@ class Core:
         if len(known) < len(members):
             raise Unusual  # Two members get the same value then.
         if others == "allow":
-            # A member can also have names that do not count here. Pydantic does not keep what comes with one of these.
+            # A member can also have names that do not count here. Pydantic does not always keep what comes with one of these.
             paths = [path for name, field in fields["fields"].items() for path in ([name], *paths_of(field))]
             if any(len(path) > 1 for path in paths):
                 raise Unusual
-            lost = [(name, 0) for name in sorted({path[0] for path in paths} - known)]
+            lost = [] if keeps_all_names() else [(name, 0) for name in sorted({path[0] for path in paths} - known)]
             members, places = members + lost, places + [(NO_PLACE, False)] * len(lost)
         self.plan.is_quiet = self.plan.is_quiet and is_plain
         make, names = maker_of(self.kind, post_init, after), list(fields["fields"])
@@ -740,7 +741,7 @@ class Core:
         is_scalar = what["type"] in SCALAR_SCHEMAS
         if not is_scalar and self.plan.mode == "careful":
             raise Unknown("there can be names in it")
-        self.plan.is_quiet = self.plan.is_quiet and is_scalar and not what.get("missing")
+        self.plan.is_quiet = self.plan.is_quiet and is_scalar and not asks_class(what)
         read = self.reader(schema)
         if is_scalar:
             return Node("a value", **dict.fromkeys(Node.SCALARS, ("json", read, False)))
@@ -796,7 +797,7 @@ class Core:
             tables = {"string": {}, "whole": {}}
             for value, result in pairs:
                 tables["string" if type(value) is str else "whole"].setdefault(value, result)
-            self.plan.is_quiet = self.plan.is_quiet and not about.get("missing")
+            self.plan.is_quiet = self.plan.is_quiet and not asks_class(schema)
             # For a literal, 1.0 and true are the same as 1. An enum is never better than another type.
             ranks = {"string": 2, **(dict.fromkeys(("whole", "float", "boolean"), 2) if tables["whole"] else {})}
             ways = {name: table(values) for name, values in tables.items() if values}
@@ -969,6 +970,11 @@ class Core:
                 self.look_at(value, *others)
 
 
+def asks_class(schema):
+    """Is this an enum with a function of the user for values that it does not know? Since 2.14, the schema does not say that."""
+    return schema["type"] == "enum" and getattr(schema["cls"]._missing_, "__func__", None) is not enum.Enum._missing_.__func__
+
+
 def paths_of(field):
     """Where the value of a member can be, if it has other names in the JSON. Mostly, such a path only has one step."""
     alias = field.get("validation_alias", field.get("alias"))
@@ -1038,6 +1044,16 @@ def can_make():
         return is_right and sys.modules["pydantic"].VERSION.startswith("2.")
     except Exception:
         return False
+
+
+@functools.cache
+def keeps_all_names():
+    """If a model keeps others, does it also keep one that is called like a member that has another name in the JSON? Only
+    pydantic 2.13 does not."""
+    field = {"type": "model-field", "schema": {"type": "default", "schema": {"type": "any"}, "default": None}, "validation_alias": "b"}
+    schema = {"type": "model-fields", "fields": {"a": field}, "extra_behavior": "allow"}
+    _, others, _ = sys.modules["pydantic_core"].SchemaValidator(schema).validate_json('{"a": 1}')
+    return bool(others)
 
 
 def limits(about):

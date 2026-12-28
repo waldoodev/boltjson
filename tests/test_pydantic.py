@@ -39,6 +39,10 @@ import pydantic_core  # noqa: E402
 
 from test_pydantic_random import is_made_here  # noqa: E402
 
+# If a value fits several models of a union, then some versions of pydantic also count the members that a model only keeps. 2.13.4
+# does, and 2.12 and 2.13.5 do not.
+COUNTS_OTHERS = type(TypeAdapter(typing.Union[
+    pydantic.create_model("Knows", a=(int, 0)), pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"))]).validate_json('{"a": 1, "b": 2}')).__name__ == "Keeps"
 U = typing.TypeVar("U")
 T = typing.TypeVar("T")
 
@@ -2349,6 +2353,8 @@ def test_what_fits_stays_as_it_is():
         for some in itertools.permutations(kinds):
             result = stays(typing.Union[some], text)
             if some == kinds and right is not None:
+                if right == keeps(color={"a": {}}, row={"a": 1, "b": "yes"}) and not COUNTS_OTHERS:
+                    right = TypeAdapter(typing.Union[some]).validate_json(text)
                 assert difference(result, right) is None, text
     # If both know equally much, it is for the first one.
     whatever, easy = class_of("models", "WhateverItIs", m=dict[str, typing.Any], n=(int, 0)), class_of("models", "EasyOne", m=class_of("dataclasses", "Easy", name=(str, "")), n=(int, 0))
@@ -2741,14 +2747,16 @@ def test_a_model_keeps_what_another_class_knows():
 
 
 def test_a_name_that_pydantic_drops():
-    """The model keeps everything that it does not know, but not the own name of a member that has another one in the text."""
+    """The model keeps everything that it does not know, but in pydantic 2.13 not the own name of a member that has another one in the text."""
     keeps, small = pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), size=(int, Field(0, alias="maxSize"))), class_of("dataclasses", "Small", size=int, b=str)
     one, two = class_of("dataclasses", "One", x=keeps), class_of("dataclasses", "Two", x=small)
     dropped, kept = '{"size": 5, "b": 1}', '{"maxSize": 5, "b": 1}'
-    assert keeps.model_validate_json(dropped).model_extra == {"b": 1}
+    is_dropped = pydantic.VERSION.startswith("2.13.")
+    assert keeps.model_validate_json(dropped).model_extra == ({"b": 1} if is_dropped else {"size": 5, "b": 1})
+    best = two(x=small(size=5, b="1")) if is_dropped else one(x=keeps.model_validate_json(dropped))
     for kind in (one | two, two | one):
         for whole, form, get in [(kind, "{}", lambda it: it), (list[kind], "[{}]", lambda it: it[0]), (dict[str, kind], '{{"k": {}}}', lambda it: it["k"])]:
-            for text, right in (dropped, two(x=small(size=5, b="1"))), (kept, one(x=keeps.model_validate_json(kept))):
+            for text, right in (dropped, best), (kept, one(x=keeps.model_validate_json(kept))):
                 document = form.format(f'{{"x": {text}}}')
                 assert get(boltjson.loads(document, type=whole)) == one(x=keeps.model_validate_json(text)), (document, kind)
                 assert get(boltjson.loads(document, type=whole, repair=True)) == right, (document, kind)
@@ -2769,7 +2777,9 @@ def test_a_name_in_another_style_in_a_model_next_to_a_union():
 def test_a_model_that_keeps_others_but_has_members_is_no_dict(base):
     """If it knows a name that the other class would lose, then the object is for it. Of course, a name in another style is not one of the others then."""
     small = class_of(base, "Small", a=int)
-    for members in ({"a": (int, ...), "max_size": (int, 0)}, {"a": (int, ...), "max_size": (int, ...)}, {"max_size": (int, 0)}):
+    both = [{"a": (int, ...), "max_size": (int, 0)}, {"a": (int, ...), "max_size": (int, ...)}]
+    # The last one only keeps `a`. If that does not count, then each of the classes knows one name, and none of them is better.
+    for members in [*both, {"max_size": (int, 0)}] if COUNTS_OTHERS else both:
         keeps = pydantic.create_model("KeepsOthers", __config__=ConfigDict(extra="allow"), **members)
         for kind in (keeps | small, small | keeps):
             # Inside of a model with an `__init__` of its own, pydantic does not count the others. So there, the model needs `a`.
@@ -3826,7 +3836,7 @@ def test_names_that_do_not_count_in_a_union():
             ]:
                 assert difference(boltjson.loads(f'{{"data": {text}}}', type=kind, repair=repair), right) is None, text
     # In a union of both of them, pydantic decides which one it is. Nothing in here has to be changed, so this is the end of it.
-    for text, right in [('{"kind_of": 5, "zz": 1}', Open(zz=1)), ('{"zz": 1, "yy": 2}', Open(zz=1, yy=2)), ('{"kind_of": 5}', known(kind_of=5))]:
+    for text, right in [('{"kind_of": 5, "zz": 1}', Open(zz=1) if COUNTS_OTHERS else known(kind_of=5)), ('{"zz": 1, "yy": 2}', Open(zz=1, yy=2)), ('{"kind_of": 5}', known(kind_of=5))]:
         assert stays(Open | known, text) == right
     # But `Open` does not keep `kind_of`. So if this is inside of another class, then that one knows less than it seems.
     day = datetime.date(2026, 12, 24)
@@ -3835,6 +3845,9 @@ def test_names_that_do_not_count_in_a_union():
         for text, first, right in [
             ('{"kind_of": 5, "zz": 1}', Open(zz=1), two(known(kind_of=5), day)), ('{"zz": 1}', Open(zz=1), one(Open(zz=1), "December 24, 2026")), ('{"a": 1, "kind_of": 5}', Open(a=1), one(Open(a=1), "December 24, 2026")),
         ]:
+            if not pydantic.VERSION.startswith("2.13."):
+                first = Open.model_validate_json(text)  # Here it keeps it, so nothing is lost.
+                right = one(first, "December 24, 2026")
             text = f'{{"data": {text}, "at": "December 24, 2026"}}'
             assert boltjson.loads(text, type=kind) == one(first, "December 24, 2026")
             for document, whole, value in [(text, kind, right), (f"[{text}, {text}]", list[kind], [right] * 2), (f'[{text}, "5"]', tuple[kind, int], (right, 5))]:
