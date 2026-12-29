@@ -34,6 +34,8 @@ def tell(files):
         for name, rows in json.loads(Path(file).read_text(encoding="utf-8")).items():
             # The race of the engine counts in nanoseconds, and its jobs are only one word.
             name, unit, size = (name, "us", 1) if " " in name else (f"engine {name}", "ns", 1000)
+            if not any(row["who"] == "boltjson" for row in rows):
+                sys.exit(f"{name}: there is no time for boltjson, so its program has crashed")
             rows = [[row["who"], *(round(row[f"{which}_{unit}"] / size, 3) for which in ("best", "median"))] for row in rows]
             if len(json.dumps({**about, "tables": {**notes[-1], name: rows}})) > LENGTH:
                 notes.append({})
