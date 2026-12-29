@@ -14,6 +14,6 @@ Everything behind the numbers. The numbers themselves, and how to run it all you
 | `get_data.py`, `make_small.py`, `make_vectors.py` | get or make the documents |
 | `get_rivals.py`, `requirements.txt` | get the other libraries |
 | `machine.py` | keeps a race on one core, so that its times mean something |
-| `from_log.py` | takes the results out of the logs of GitHub's computers |
+| `from_github.py` | takes the results from GitHub's computers |
 
 `data`, `rivals`, `tools` and `out` appear when you run something. Git ignores them.

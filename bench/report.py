@@ -2,8 +2,8 @@
 
 Usage: python bench/report.py            (or --check: only says if something is out of date)
 
-All numbers come from bench/results, which race.py and py_race.py write with --save, and from_log.py from the logs of
-other computers. A table goes between `<!-- NAME -->` and `<!-- /NAME -->`, and so do the numbers inside of a sentence.
+All numbers come from bench/results, which race.py and py_race.py write with --save, and from_github.py for other
+computers. A table goes between `<!-- NAME -->` and `<!-- /NAME -->`, and so do the numbers inside of a sentence.
 """
 import json
 import re
