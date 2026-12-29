@@ -259,7 +259,7 @@ fn start_of_block(text: &Text<'_>, at: usize, name: &str) -> Option<Start> {
 }
 
 /// There is no list and no object in the text. If it is nothing but one value, that is fine as
-/// well, and so are values that have a block of code for themselves. Returns how many there are.
+/// well, and so are values that have a block of code for themselves.
 ///
 /// Returns how many there are, and if the text ended before the last one did.
 pub(super) fn single_values(text: &Text<'_>, out: &mut Out) -> (usize, bool) {

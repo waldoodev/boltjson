@@ -21,6 +21,7 @@ COPIES = ROOT / "bench/out/mutants"
 READ, WRITE, REPAIR = "crates/core/src/read/", "crates/core/src/write/", "crates/core/src/repair/"
 PEEK, PY, LOADS = "crates/peek/src/", "crates/py/src/write/", "crates/py/src/"
 TYPES, LOOSE = "crates/py/src/typed/", "python/boltjson/_typed/loose.py"
+HINTS = "python/boltjson/_typed/hints.py"
 
 MISTAKES = [
     # Reading
@@ -146,7 +147,7 @@ MISTAKES = [
     (REPAIR + "find.rs", "a description of the document is the document",
      "(_, Some(_)) => Some(Rank::Members),", "(_, Some(_)) => return Some(place(at, Start::Bracket)),"),
     (REPAIR + "find.rs", "a word in a block of code is no value",
-     "            count +=\n                usize::from(single_value(text.part(inside, end).trim(), before, out).is_some());\n", "            let _ = before;\n"),
+     "if let Some(is_cut) = single_value(text.part(inside, end).trim(), before, out) {", "if let Some(is_cut) = single_value(\"\", before, out) {"),
     (REPAIR + "find.rs", "code of any language can be a value",
      "        let is_json = name.is_empty() || name.to_ascii_lowercase().starts_with(\"json\");\n        if is_json && text.column(fence)", "        let _ = name;\n        if text.column(fence)"),
     (REPAIR + "find.rs", "a block of code can start anywhere", "if is_json && text.column(fence).is_some() {", "if is_json {"),
@@ -282,7 +283,7 @@ MISTAKES = [
      "let has_part = self.tree.part.take().is_some();", "let has_part = self.tree.part.take().is_none() && false;"),
     (LOADS + "stream.rs", "half a character at the end is fine", "if self.cut.is_some() && !self.repair {", "if false && !self.repair {"),
     (LOADS + "stream.rs", "what somebody else has put there gets longer",
-     "if !container.get_item(&place).is_ok_and(|value| value.is(&part.value)) {", "if container.get_item(&place).is_err() {"),
+     "if !container.get_item(&place).is_ok_and(|value| value.is(last)) {", "if container.get_item(&place).is_err() {"),
     (LOADS + "stream.rs", "names at the same place are the same",
      "Some(known) if known.bind(py).to_str().is_ok_and(|known| known == name) => {", "Some(known) => {"),
     (LOADS + "stream.rs", "thoughts cannot end between two pieces",
@@ -495,8 +496,9 @@ TYPED = [
     (TYPES + "losses.rs", "the last name of a member in its class counts", "right.sort_unstable_by_key(|it| (it.want.slot(), Reverse(it.name), it.value));", "right.sort_unstable_by_key(|it| (it.want.slot(), it.name, it.value));"),
     (TYPES + "losses.rs", "nobody minds if a name in another style is lost in the end", "if is_new || !loose.iter().all(is_there) {", "if is_new {"),
     (TYPES + "losses.rs", "nobody minds if nothing in an object was known", "if is_new || !loose.iter().all(is_there) {", "if !loose.iter().all(is_there) {"),
-    (TYPES + "losses.rs", "a model that keeps everything has to know something", "right.is_empty() && !is_empty && !object.keeps_all();", "right.is_empty() && !is_empty;"),
-    (TYPES + "losses.rs", "nothing can be lost in a class without members", "right.is_empty() && !is_empty && !object.keeps_all();", "right.is_empty() && !members.is_empty() && !object.keeps_all();"),
+    (TYPES + "losses.rs", "a model that keeps everything has to know something", "right.is_empty() && !is_empty && !is_kept;", "right.is_empty() && !is_empty;"),
+    (TYPES + "losses.rs", "a model that pydantic has read keeps nothing", "others.map_or(object.keeps_all(), |others| !others.is_empty());", "object.keeps_all();"),
+    (TYPES + "losses.rs", "nothing can be lost in a class without members", "right.is_empty() && !is_empty && !is_kept;", "right.is_empty() && !members.is_empty() && !is_kept;"),
     (TYPES + "losses.rs", "what is exactly as the text says has lost something", "            if !self.is_changed {\n", "            if false {\n"),
     (TYPES + "losses.rs", "a dict is better than a class that knows less", "known.names > left && plan.node(*class).object.values().is_none()", "known.names > left"),
     (TYPES + "losses.rs", "what the only class knows is the same for a dict", "let is_dict = classes.iter().all(|class| class.node() != now.node());", "let is_dict = false;"),
@@ -529,6 +531,8 @@ TYPED = [
      "*known = known.filter(|k| *k == loose))", "*known = known.filter(|_| true))"),
     (TYPES + "plan.rs", "names of the same member are not alike",
      "*known = known.filter(|k| *k == loose))", "*known = known.filter(|_| false))"),
+    (TYPES + "plan.rs", "a name that nobody wants is also meant in other styles", "all.iter().filter(|(_, want)| !want.is_nobody())", "all.iter()"),
+    (TYPES + "plan.rs", "nobody looks at what a model has kept", "node.is_choice() || has_unions && node.keeps_others()", "node.is_choice()"),
     (TYPES + "plan.rs", "a name without any letters is known", "            names.remove(\"\");\n", ""),
     (TYPES + "plan.rs", "the order in a union never matters", "one.len() == other.len() && one.iter_borrowed().zip(other.iter_borrowed()).all(is_same)", "{\n        let _ = is_same;\n        one.len() == other.len()\n    }"),
     (TYPES + "plan.rs", "models never change", "is_ok_and(|now| now.is(known)) {\n                return false;", "is_ok_and(|now| now.is(known)) {\n                return true;"),
@@ -561,6 +565,11 @@ OLD = [
             return None;
         }
 """, "        let _ = calls;\n"),
+    (HINTS, "a name in quotes inside of a type is nothing but a text", "    if sys.version_info >= (3, 11):\n        return hint\n", "    return hint\n"),
+    (HINTS, "only the first one of two names is looked up", "            new.append(look(found, {*seen, arg} if is_name else seen))\n", "            new.append(look(found, {*seen, arg} if is_name else seen) if not new else arg)\n"),
+    (HINTS, "a type that is inside of itself is looked up again and again", " and isinstance(arg, str) and arg not in seen\n", " and isinstance(arg, str)\n"),
+    (HINTS, "a text in a Literal is a name", "        if origin is typing.Literal:\n            return hint  # A text in there is no name.\n", ""),
+    (HINTS, "names are looked up where the last class is", "owner = next((base for base in kind.__mro__ if name in vars(base).get(\"__annotations__\", ())), kind)", "owner = kind"),
 ]
 lock = threading.Lock()
 
