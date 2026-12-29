@@ -18,6 +18,7 @@ import pytest
 
 import boltjson
 from boltjson._typed import describe
+from boltjson._typed.models import can_make
 from things import ROUNDS, SEED, newer
 
 pydantic = pytest.importorskip("pydantic", minversion="2.10")
@@ -587,4 +588,4 @@ def test_random_models(part):
                 assert error is None and text[0] != "{" or errors_of(error) == errors_of(right), about
             else:
                 assert type(error) is type(right) and str(error) == str(right), about
-    assert made_here > 15 * ROUNDS and fine > 100 * ROUNDS and wrong > 100 * ROUNDS, (made_here, fine, wrong)
+    assert made_here >= 15 * ROUNDS * can_make() and fine > 100 * ROUNDS and wrong > 100 * ROUNDS, (made_here, fine, wrong)

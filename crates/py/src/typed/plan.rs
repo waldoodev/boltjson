@@ -551,7 +551,8 @@ pub(crate) struct Node {
     pub fits: u8,
     /// Does it know the names of any members, also of those inside of its values?
     has_names: bool,
-    /// Does somebody else choose a class for an object, also for those inside of its values?
+    /// Does somebody else choose a class for an object, or which of its other members are kept? This
+    /// is also about those inside of its values.
     has_choices: bool,
     /// Is it a model of pydantic that is made here, or are there some in it?
     pub has_models: bool,
@@ -637,7 +638,8 @@ impl Names {
         }
         let plain = matches!(mode, Mode::Careful | Mode::Loose).then(|| {
             let mut names = HashMap::new();
-            for (name, want) in &all {
+            // A name that nobody wants only counts as it is.
+            for (name, want) in all.iter().filter(|(_, want)| !want.is_nobody()) {
                 // If two of them are the same then, nobody can tell which one is meant. But they
                 // can also be names of the same member.
                 let loose = Want { ways: want.ways | Want::LOOSE, ..*want };
@@ -830,7 +832,10 @@ impl Plan {
         let inside = nodes.iter().map(|node| node.inside().into_iter().map(at).collect());
         let inside = inside.collect::<Vec<Vec<usize>>>();
         let have_names = spread(&inside, nodes.iter().map(Node::knows_names).collect());
-        let have_choices = spread(&inside, nodes.iter().map(Node::is_choice).collect());
+        let is_union = |node: &Node| matches!(node.object, Object::Several(_)) || node.is_choice();
+        let has_unions = nodes.iter().any(is_union);
+        let is_open = |node: &Node| node.is_choice() || has_unions && node.keeps_others();
+        let have_choices = spread(&inside, nodes.iter().map(is_open).collect());
         let have_models = spread(&inside, nodes.iter().map(Node::is_model).collect());
         for (i, node) in nodes.iter_mut().enumerate() {
             node.has_names = have_names[i];
@@ -857,8 +862,6 @@ impl Plan {
             let choice = Choice::new(class, words, mode, &want)?;
             nodes[at(choice.want)].rules = choice.rules(&nodes, &at);
         }
-        let is_union = |node: &Node| matches!(node.object, Object::Several(_)) || node.is_choice();
-        let has_unions = nodes.iter().any(is_union);
         let root = want(root);
         Ok(Plan { mode, nodes, first, root, is_quiet, makes_models, has_unions, models, order })
     }
@@ -896,7 +899,7 @@ impl Plan {
         !want.is_nobody() && self.node(want).has_names
     }
 
-    /// Does somebody else choose a class for something in it?
+    /// Can only the value tell what is left of something in it?
     pub fn has_choices(&self, want: Want) -> bool {
         !want.is_nobody() && self.node(want).has_choices
     }
@@ -1065,6 +1068,12 @@ impl Node {
 
     fn is_choice(&self) -> bool {
         self.object.parts().is_some_and(|parts| !parts.classes.is_empty())
+    }
+
+    /// Does somebody else keep the members that this does not know? Some versions of pydantic leave
+    /// a few of them out.
+    fn keeps_others(&self) -> bool {
+        self.object.parts().is_some_and(|parts| parts.keeps && !parts.members.is_empty())
     }
 
     fn is_model(&self) -> bool {

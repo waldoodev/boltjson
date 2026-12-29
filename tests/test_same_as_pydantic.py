@@ -79,7 +79,7 @@ class Itself(pydantic.BaseModel):
 
 
 KINDS = {
-    "int": int, "float": float, "str": str, "bool": bool, "None": None, "Any": typing.Any, "datetime": datetime.datetime,
+    "int": int, "float": float, "str": str, "bool": bool, "None": type(None), "Any": typing.Any, "datetime": datetime.datetime,
     "date": datetime.date, "time": datetime.time, "UUID": uuid.UUID, "Decimal": decimal.Decimal, "Color": Color, "Level": Level,
     "Yes": Yes, "Exact": Exact, "int or None": An[typing.Optional[int], Field()], "text or None": An[typing.Optional[str], Field(title="x")],
     "mood or None": An[typing.Optional[typing.Literal["a", 1]], Field()], "Precise": Precise, "Named": Named, "Inner": Inner, "Root": Root, "RootDefault": RootDefault, "RootTree": RootTree, "Itself": Itself,
@@ -131,7 +131,7 @@ def test_each_kind_of_member(name):
     is_the_same(model_of(kind), [f'{{"v": {value}}}' for value in VALUES])
     is_the_same(model_of(typing.Optional[kind], None), ["{}", *(f'{{"v": {value}}}' for value in VALUES)])
     is_the_same(model_of(list[kind]), [f'{{"v": [{value}, {value}]}}' for value in VALUES])
-    if kind is not None:
+    if kind is not type(None):
         is_the_same(RootModel[kind], VALUES)
     for config in SETTINGS:
         is_the_same(model_of(kind, **config), [f'{{"v": {value}}}' for value in VALUES])

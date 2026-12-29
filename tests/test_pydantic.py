@@ -21,7 +21,7 @@ import pytest
 
 import boltjson
 from boltjson._typed import describe
-from boltjson._typed.models import Core
+from boltjson._typed.models import can_make, Core
 from boltjson._typed.plan import Plan
 from test_collector import LARGE, is_locked, leave_it_as_it_was  # noqa: F401
 from test_leaks import nothing_stays
@@ -51,6 +51,9 @@ KEEPS_UNUSED = keeps_what_comes('{"a": 1}') == {"a": 1}
 COUNTS_OTHERS = type(TypeAdapter(typing.Union[
     pydantic.create_model("Knows", a=(int, 0)), pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), a=(int, 0)),
 ]).validate_json('{"a": 1, "b": 1}')).__name__ == "Keeps"
+# Before 2.13, nobody else can take the last step to a model, so pydantic reads all of them itself. That is the same, but slower.
+MAKES_MODELS = can_make()
+only_if_made_here = pytest.mark.skipif(not MAKES_MODELS, reason="this version of pydantic reads all models itself")
 
 U = typing.TypeVar("U")
 T = typing.TypeVar("T")
@@ -328,6 +331,15 @@ def outcome(function, *args, **named):
         return error
 
 
+def lost(value, made):
+    """So many names of a document are not there any more in what was made of it."""
+    def names(it):
+        inside = it.values() if isinstance(it, dict) else it if isinstance(it, list) else []
+        return sum(map(names, inside), collections.Counter(list(it) if isinstance(it, dict) else []))
+
+    return (names(value) - names(pydantic_core.to_jsonable_python(made, by_alias=True))).total()
+
+
 def in_json(value, rng):
     return json.dumps(value, ensure_ascii=rng.random() < 0.5, indent=rng.choice([None, None, 2]))
 
@@ -352,8 +364,9 @@ def test_the_same_as_pydantic(part):
         if isinstance(right, ValueError):
             assert not isinstance(repaired, ValueError) or type(repaired) is boltjson.ValidationError, (kind, text, repaired)
         elif '": {' not in text or "nobody" not in text:
-            # There may be an object that is only around another one, see below.
-            assert difference(repaired, right) is None, (kind, text, repaired)
+            # There may be an object that is only around another one, see below. And if the class that fits does not know all of an
+            # object, then another one can know more of it, only that one of its values has to be put right first.
+            assert difference(repaired, right) is None or lost(value, repaired) < lost(value, right), (kind, text, repaired)
     assert fine > 100
 
 
@@ -563,8 +576,8 @@ def test_deep_documents():
             result = outcome(boltjson.loads, text, type=Page[typing.Any])
             if isinstance(right, ValueError):
                 assert depth > 200
-                right = Page[typing.Any](content=boltjson.loads(text)["content"])
-            assert repr(result) == repr(right)
+                right = Page[typing.Any](content=boltjson.loads(text)["content"]) if MAKES_MODELS else result
+            assert repr(result) == repr(right) and isinstance(result, ValueError) == (depth > 200 and not MAKES_MODELS)
             outcome(boltjson.loads, text.replace("content", "Content"), type=Page[typing.Any], repair=True)
             assert isinstance(outcome(boltjson.loads, text, type=Page[int]), ValueError) == (text[-3:] != "5}}" or depth > 1)
     text = '{"value": 1, "second": {"first": ' * 40 + '{"Value": "5"}' + "}}" * 40
@@ -572,7 +585,7 @@ def test_deep_documents():
     for _ in range(40):
         result = result.second.first
     assert result == First(value=5)
-    for depth in (30, 100, 400):
+    for depth in (30, 90, 400) if MAKES_MODELS else (30, 90):
         text = '{"value": 1, "second": {"first": ' * depth + '{"value": 5}' + "}}" * depth
         result = boltjson.loads(text, type=First)
         for _ in range(depth):
@@ -582,12 +595,13 @@ def test_deep_documents():
 
 # With one member of these types, a model still is so simple that boltjson makes it. Pydantic may still have to read the member.
 SIMPLE_MEMBERS = [
-    int, float, str, bool, None, typing.Any, int | None, int | str, list[int], dict[str, float], tuple[int, str], tuple[int, ...], set[str], Mood, typing.Literal["a", 1], datetime.date, datetime.datetime, decimal.Decimal,
+    int, float, str, bool, type(None), typing.Any, int | None, int | str, list[int], dict[str, float], tuple[int, str], tuple[int, ...], set[str], Mood, typing.Literal["a", 1], datetime.date, datetime.datetime, decimal.Decimal,
     HttpUrl, SecretStr, Json[list[int]], Item, Item | None, list[Item], dict[str, Item], Cat | Dog, typing.Annotated[Cat | Dog, Field(discriminator="kind")], Page[Item], Row, Names, Plain, Point, Person, Keeps, Early,
     typing.Annotated[int, Field(gt=0)], typing.Annotated[str, Field(max_length=5)], typing.Annotated[str, Field(pattern="a+")], typing.Annotated[str, AfterValidator(str.upper)], typing.Annotated[str, BeforeValidator(str)],
 ]
 
 
+@only_if_made_here
 @pytest.mark.parametrize("kind", SIMPLE_MEMBERS)
 def test_these_are_made_here(kind):
     is_for_pydantic = hasattr(kind, "__pydantic_validator__") or "Annotated" in str(kind)
@@ -623,7 +637,7 @@ class Shade(enum.Enum):
 
 
 MEMBERS = [
-    bool, int, float, str, bytes, None, typing.Any, decimal.Decimal, uuid.UUID, datetime.date, datetime.datetime, datetime.time, datetime.timedelta, Mood, Rate, Odd, Step, Shade,
+    bool, int, float, str, bytes, type(None), typing.Any, decimal.Decimal, uuid.UUID, datetime.date, datetime.datetime, datetime.time, datetime.timedelta, Mood, Rate, Odd, Step, Shade,
     typing.Literal[True], typing.Literal[False, 1], typing.Literal[None, "a"], typing.Literal[1, "1", 2], typing.Literal["a", "b"], typing.Literal[Step.ONE, "a"], typing.Literal[2**64, -1],
     pydantic.StrictBool, pydantic.StrictInt, pydantic.StrictFloat, pydantic.StrictStr, pydantic.UUID1, pydantic.UUID4, getattr(pydantic, "UUID7", pydantic.UUID5), AwareDatetime, pydantic.NaiveDatetime, PastDate,
     *(typing.Annotated[int, Field(**limits)] for limits in ({"ge": 1}, {"gt": 1}, {"le": 1}, {"lt": 1}, {"ge": 1, "gt": 2}, {"le": 5, "lt": 2}, {"gt": -2, "lt": 2}, {"multiple_of": 5}, {"ge": 2**63}, {"lt": 2**65}, {"gt": -2**63})),
@@ -732,6 +746,7 @@ def asked(monkeypatch):
     return texts
 
 
+@only_if_made_here
 @pytest.mark.parametrize("kind, value", READ_HERE, ids=str)
 def test_usual_values_are_read_here(kind, value, asked):
     """Pydantic would do that as well, but a lot slower. Nobody else would tell if this did not work any more."""
@@ -781,7 +796,10 @@ def test_models_that_know_each_other_by_name(first, is_tagged):
         Filter = typing.Annotated[Filter, Field(discriminator="op")]
     assert [kind.__pydantic_complete__ for kind in kinds] == [True, False, False, False]
     plan = Plan("strict", False)
-    assert is_read_here(plan, plan.add(Filter), FILTER)
+    assert is_read_here(plan, plan.add(Filter), FILTER) == MAKES_MODELS
+    assert not MAKES_MODELS or all(kind.__pydantic_complete__ for kind in kinds)
+    for kind in kinds:
+        kind.model_rebuild()  # This has to be done where the names are, and `outcome` does not know them.
     adapter = TypeAdapter(Filter)
     for value in FILTER, FILTER["filters"][0], FILTER["filters"][1], {"op": "and", "filters": 5}, {"op": "xor"}:
         text, right = json.dumps(value), outcome(adapter.validate_json, json.dumps(value))
@@ -1396,10 +1414,12 @@ def test_a_value_for_several_types_stays_as_it_is(first):
                 continue  # Some types cannot be strict.
             for value in ("-3", "1", "7", "1.5", "2.0", '"x"', '"3"', '"1"', "true", '"yes"', '"2026-12-24"', '"P1D"', "1735084800", '""'):
                 text = f'{{"value": {form.format(value)}, "more": {{"first_name": "x"}}}}'
-                right = outcome(model.model_validate_json, text)
-                if isinstance(right, model):
-                    assert difference(boltjson.loads(text.replace("first_name", "firstName"), type=model, repair=True), right) is None, (kind, text)
-                    count += 1
+                try:
+                    right = model.model_validate_json(text)
+                except (ValueError, TypeError):
+                    continue  # In Python 3.10, it is a TypeError if a `Flag` gets 1.5.
+                assert difference(boltjson.loads(text.replace("first_name", "firstName"), type=model, repair=True), right) is None, (kind, text)
+                count += 1
     assert count > 300
 
 
@@ -2157,7 +2177,11 @@ def test_random_aliases(part):
         for _ in range(4):
             seed, style = rng.random(), rng.choice(styles)
             fine, other = (make(random.Random(seed), how) for how in (str, style))
-            right = holder.model_validate_json(f'{{"it": {fine}, "beside": 5}}')
+            right = outcome(holder.model_validate_json, f'{{"it": {fine}, "beside": 5}}')
+            if isinstance(right, ValueError) and pydantic.VERSION.startswith("2.11."):
+                # In a NamedTuple, this version does not find the alias of a member if the model around it makes aliases.
+                assert isinstance(outcome(boltjson.loads, f'{{"it": {fine}, "beside": 5}}', type=holder), ValueError)
+                continue
             assert boltjson.loads(f'{{"it": {fine}, "beside": 5}}', type=holder) == right, fine
             for text in fine, other:
                 for beside in "5", '"5"':
@@ -2768,6 +2792,34 @@ def test_a_name_that_pydantic_drops():
                 assert get(boltjson.loads(document, type=whole, repair=True)) == right, (document, kind)
 
 
+@pytest.mark.parametrize("other", [("dataclasses", int, str), ("dataclasses", (int, 0), (int, 0)), ("models", int, str), ("models", (int, 0), (int, 0))], ids=str)
+def test_it_does_not_matter_who_reads_a_model_that_keeps_names(other):
+    """If it has an `__init__` of its own, pydantic reads it. In both cases, the object stays this model with `repair=True` if all of it is
+    there, although the model knows none of the names, and the other class knows all of them."""
+    made_here = pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), size=(int, Field(0, alias="maxSize")))
+
+    class Keeps(made_here):
+        def __init__(self, **values):
+            super().__init__(**values)
+
+    base, size, b = other
+    two, stay = class_of("dataclasses", "Two", x=class_of(base, "Knows", size=size, b=b)), 0
+    for text in ['{"Size": 5, "b": "1"}', '{"SIZE": "5", "B": 1}', '{"result": {"size": 5, "b": 1}}', '{"a": 1}', '{"size": 5, "b": 1, "c": 2}', '{"size": "5", "b": 1}',
+                 '{"size": null, "b": 1}', '{"maxSize": 5, "b": 1}', '{"max_size": "5", "b": 1}', "{}", '{"size": "x", "b": []}']:
+        for is_first, form in ((True, '{{"x": {}}}'), (False, '{{"x": {}}}'), (True, '{{"x": {}, "y": 5}}')):
+            found = []
+            for keeps in (made_here, Keeps):
+                one = class_of("dataclasses", "One", x=keeps)
+                plain, repaired = (boltjson.loads(form.format(text), type=one | two if is_first else two | one, repair=repair) for repair in (False, True))
+                found.append((repr(plain), repr(repaired)))
+                if type(plain) is one and "max_size" not in text and len(plain.x.model_fields_set) == len(json.loads(text)):
+                    assert found[-1][0] == found[-1][1], text
+                    stay += 1
+            # Some versions of pydantic do not make the same of both.
+            assert found[0][0] != found[1][0] or found[0][1] == found[1][1], (text, found)
+    assert stay > 20
+
+
 def test_a_name_in_another_style_in_a_model_next_to_a_union():
     """If pydantic chooses one of the models, only what it has made can tell what gets lost. That is also true for everything next to it."""
     one, two = class_of("models", "One", x=(int, 0)), class_of("models", "Two", y=(int, 0))
@@ -2843,6 +2895,7 @@ def test_a_model_without_any_members_in_a_union(base):
     assert kinds == ({dict, needs, one} if base == "typed dicts" else {dict, needs, one, nothing})
 
 
+@only_if_made_here
 def test_each_class_is_only_looked_at_once(monkeypatch):
     """In pydantic's description of a model, there is a copy of another one for each way that leads to it. That can be a lot more than there are models."""
     models = [pydantic.create_model("First", n=(int, 0)), pydantic.create_model("Second", n=(float, 0))]
@@ -3530,7 +3583,8 @@ def test_the_config_of_a_model_counts_inside(config, names, text, right):
         title: str
         count: int
 
-    kinds = [locals()[name] for name in names.split()]
+    here = locals()
+    kinds = [here[name] for name in names.split()]
     for order in (kinds, kinds[::-1]):
         union = typing.Union[tuple(order)]
         for form, kind in (("{}", union), ("[{}]", list[union]), ('{{"k": {}}}', dict[str, union])):
@@ -3832,7 +3886,7 @@ def test_names_that_do_not_count_in_a_union():
 
     known = pydantic.create_model("Known", kind=(str, ""), kind_of=(int, 0))
     one, two = (dataclasses.make_dataclass(name, [("data", kind)]) for name, kind in (("One", Open), ("Two", known)))
-    assert is_made_here(Open)
+    assert is_made_here(Open) == MAKES_MODELS
     for kind, first in [(one | two, one(Open(kind="x", zz=5))), (two | one, two(known(kind="x")))]:
         for repair in (False, True):
             for text, right in [
@@ -3919,7 +3973,7 @@ def test_the_members_that_a_model_keeps():
         a: int = Field(5, alias="b")
         c: int = Field(1, validation_alias=AliasChoices("d", "e"))
 
-    assert is_made_here(Open) and is_made_here(Other)
+    assert is_made_here(Open) == is_made_here(Other) == MAKES_MODELS
     for text in ('{"a": 1}', '{"b": 1, "a": 2}', '{"a": 2, "x": 1, "a": 3}', '{"c": 1, "e": 2, "f": 3}', '{"a": {"b": 5}}'):
         right, result = Other.model_validate_json(text), boltjson.loads(text, type=Other)
         assert result == right and repr(result) == repr(right) and result.model_fields_set == right.model_fields_set, text
@@ -4032,7 +4086,8 @@ def test_objects_that_nobody_knows_are_fine_for_a_model_that_needs_nothing(inner
 
 def test_validators_of_models_that_are_not_meant():
     """In a union, pydantic calls the validators of all models. If one of these fails with something that is no ValueError, then
-    all of it fails, although it is about a value of another model. Here, a member is enough to say which model this is."""
+    all of it fails, although it is about a value of another model. Here, a member is enough to say which model this is. But that
+    only helps if the model is made here as well."""
     def fails(value):
         raise KeyError("this value is for somebody else")
 
@@ -4047,9 +4102,11 @@ def test_validators_of_models_that_are_not_meant():
     text = '{"kind": "right", "value": "a"}'
     with pytest.raises(KeyError):
         TypeAdapter(Right | Wrong).validate_json(text)
-    assert boltjson.loads(text, type=Right | Wrong) == Right(kind="right", value="a")
-    with pytest.raises(KeyError):
-        boltjson.loads(text.replace("right", "wrong"), type=Right | Wrong)
+    if MAKES_MODELS:
+        assert boltjson.loads(text, type=Right | Wrong) == Right(kind="right", value="a")
+    for text in (text.replace("right", "wrong"), *([] if MAKES_MODELS else [text])):
+        with pytest.raises(KeyError):
+            boltjson.loads(text, type=Right | Wrong)
 
 
 class NumberModel(RootModel[int]):
@@ -4397,7 +4454,7 @@ def test_a_model_can_become_another_one():
                 for same in kind, typing.NewType("Same", kind):
                     fresh, both = outcome(boltjson.loads, text, type=same), outcome(boltjson.loads, f"[{text}, {inner}]", type=tuple[same, Inner])
                     assert isinstance(fresh, ValueError) if isinstance(right, ValueError) else difference(fresh, right) is None, (kind, text, fresh, right)
-                    pair = outcome(TypeAdapter(tuple[kind, Inner]).validate_json, f"[{text}, {inner}]")
+                    pair = outcome(lambda: (kind.model_validate_json(text), Inner.model_validate_json(inner)))
                     assert isinstance(both, ValueError) if isinstance(pair, ValueError) else difference(both, pair) is None, (kind, text, both, pair)
                 for repair in (False, True) if not isinstance(right, ValueError) else (False,):
                     result = outcome(boltjson.loads, text, type=kind, repair=repair)
@@ -4466,7 +4523,7 @@ def test_functions_are_called_once():
         one: Part | None = None
         day: typing.Annotated[datetime.date, seen("day")]
 
-    assert is_made_here(All) and is_made_here(Part)
+    assert is_made_here(All) == is_made_here(Part) == MAKES_MODELS
     text = '{"parts": [{"a": 1, "b": ["x", "y"]}, {"a": 2}, {"a": 3}], "one": {"a": 1}, "day": "2026-12-24"}'
     for repair in (False, True):
         for _ in range(3):
@@ -4590,7 +4647,7 @@ def test_the_garbage_collector_and_code_of_the_user():
     """The same as in `test_collector.py`."""
     seen = []
     for kind in models_with_code(lambda: seen.append(gc.isenabled())):
-        assert is_made_here(kind)
+        assert is_made_here(kind) == MAKES_MODELS
         seen.clear()
         boltjson.loads(LARGE, type=list[kind])
         assert seen == [True] * 20_000, kind
@@ -4608,6 +4665,7 @@ def test_the_garbage_collector_and_code_of_the_user():
         gc.enable()
 
 
+@only_if_made_here
 def test_there_are_no_collections_meanwhile():
     if not is_locked():
         pytest.skip("others could need it meanwhile")

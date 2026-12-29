@@ -152,7 +152,7 @@ Review(stars=4, mood='good', tags=['cheap'], would_buy_again=True)
 
 ````
 
-For a model of Pydantic, the result is the same as with its own `model_validate_json`, only that it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less. A call of one of 12 tools takes <!-- tools -->0.99 instead of 15.74<!-- /tools --> µs, because boltjson looks first which one it is. If you tell Pydantic which member to look at, with `discriminator`, it needs <!-- tagged -->0.74<!-- /tagged --> µs.
+For a model of Pydantic, the result is the same as with its own `model_validate_json`, only that it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less if you have Pydantic 2.13 or newer. A call of one of 12 tools takes <!-- tools -->0.99 instead of 15.74<!-- /tools --> µs, because boltjson looks first which one it is. If you tell Pydantic which member to look at, with `discriminator`, it needs <!-- tagged -->0.74<!-- /tagged --> µs.
 
 Embeddings can go right into an array of numpy, with `NDArray[numpy.float32]` as the type. That's <!-- arrays-orjson -->9 to 17<!-- /arrays-orjson --> times as fast as orjson and `numpy.array`.
 

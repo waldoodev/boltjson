@@ -145,9 +145,9 @@ If you have models of Pydantic, 2.10 or newer, you can keep them:
 
 ```
 
-That's exactly what Pydantic's `model_validate_json` makes of the same text, with its conversions, validators, aliases and defaults. The reason to do it here is the time: with [the models in my tests](benchmarks.md#python-your-own-classes) it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less. If an object can be for one of many models, like the tools of an agent, the difference is a lot larger, because Pydantic tries all of them. For most models, boltjson knows what Pydantic would do with a value that is just as it should be. So it only asks Pydantic about the others, and lets it make the object in the end.
+That's exactly what Pydantic's `model_validate_json` makes of the same text, with its conversions, validators, aliases and defaults. The reason to do it here is the time: with [the models in my tests](benchmarks.md#python-your-own-classes) it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less, from Pydantic 2.13 on. If an object can be for one of many models, like the tools of an agent, the difference is a lot larger, because Pydantic tries all of them. For most models, boltjson knows what Pydantic would do with a value that is just as it should be. So it only asks Pydantic about the others, and lets it make the object in the end.
 
-Some models are more than that, and Pydantic reads them itself: those with a `model_validator` in the mode `before` or `wrap`, with a function that wants to see `info`, with an `__init__` of their own, or with an `AliasPath`. You get the same result, but it isn't faster than Pydantic alone, but a little slower.
+Some models are more than that, and Pydantic reads them itself: those with a `model_validator` in the mode `before` or `wrap`, with a function that wants to see `info`, with an `__init__` of their own, or with an `AliasPath`. If your Pydantic is older than 2.13, it reads all models itself. You get the same result, but it isn't faster than Pydantic alone, but a little slower.
 
 What's different from Pydantic:
 
@@ -155,7 +155,7 @@ What's different from Pydantic:
 - The error is the `ValidationError` of boltjson with the path, and the one of Pydantic is its `__cause__`. In a list of models, it's only about the first one that is wrong, and in a union, it's about the model that comes closest.
 - A `TypeError` or a `ZeroDivisionError` in one of your validators becomes a `ValidationError` as well.
 - If something doesn't fit, Pydantic reads it again to say what's wrong. So your validators can run twice.
-- In a union of models, Pydantic tries all of them, and calls their validators. Here, a member like `kind: Literal["cat"]` is enough to know which one it is.
+- In a union of models, Pydantic tries all of them, and calls their validators. Here, a member like `kind: Literal["cat"]` is enough to know which one it is, unless Pydantic reads the models itself.
 - In a dataclass or a `TypedDict` that isn't inside of a model, Pydantic only reads the members that are written for it, one by one. So a validator that takes `info` can't see the other members there: `info.data` is `None`.
 - Around the models, the rules of this page count: for `list[Item | int]`, `"5"` is an error.
 
