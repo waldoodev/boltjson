@@ -28,9 +28,8 @@ jobs:
         with:
           python-version: "3.14"
       - uses: dtolnay/rust-toolchain@stable
-      # Nothing of bench/rust is kept for the next run. It is made for exactly the processor that is here, and the next
+      # Nothing is kept for the next run. The race of the engine is made for exactly the processor that is here, and the next
       # computer can have another one.
-      - uses: Swatinem/rust-cache@v2
       - name: The processor
         shell: bash
         run: if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string; else lscpu | head -25; fi
