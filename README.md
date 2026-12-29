@@ -68,7 +68,7 @@ b'{"name":"Ann","tags":["a","b"],"score":0.5}'
 
 ## How fast it is
 
-On the four computers that I measured, boltjson reads twitter.json <!-- reading -->1.2 to 1.8<!-- /reading --> times as fast as orjson, and writes it <!-- writing -->1.6 to 2.5<!-- /writing --> times as fast. These are the times for one whole document on an i5-13600KF with Python 3.12, in microseconds. Less is better.
+I measured it on <!-- measured -->nine<!-- /measured --> computers, with processors from Intel, AMD, ARM and Apple. boltjson reads twitter.json <!-- reading -->1.3 to 1.8<!-- /reading --> times as fast as orjson, and writes it <!-- writing -->1.4 to 2.5<!-- /writing --> times as fast there. These are the times for one whole document on an i5-13600KF with Python 3.12, in microseconds. Less is better.
 
 Reading:
 
@@ -96,7 +96,7 @@ Writing:
 | embeddings, 2.0 MB | **1,047** | 2,929 | 1,982 | 3,775 | 6,445 | 30,795 |
 <!-- /dumps -->
 
-It isn't the fastest one everywhere. On ARM and Apple processors, the others read files full of numbers faster, and orjson was up to 1.6 times as fast there. For a single number or a text of a few bytes, ssrjson and msgspec need some nanoseconds less. [Here is the whole list](docs/benchmarks.md#where-others-are-ahead), together with all other numbers, how they were measured, and how to [run it yourself](docs/benchmarks.md#do-it-again).
+It isn't the fastest one everywhere. On some of the other computers, another library reads github_events.json faster, by up to <!-- ahead by -->6 %<!-- /ahead by -->. For a single number or a text of a few bytes, ssrjson and msgspec need some nanoseconds less. [Here is the whole list](docs/benchmarks.md#where-others-are-ahead), together with all other numbers, how they were measured, and how to [run it yourself](docs/benchmarks.md#do-it-again).
 
 ## Broken JSON
 
@@ -152,7 +152,7 @@ Review(stars=4, mood='good', tags=['cheap'], would_buy_again=True)
 
 ````
 
-For a model of Pydantic, the result is the same as with its own `model_validate_json`, only that it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less if you have Pydantic 2.13 or newer. A call of one of 12 tools takes <!-- tools -->0.99 instead of 15.74<!-- /tools --> µs, because boltjson looks first which one it is. If you tell Pydantic which member to look at, with `discriminator`, it needs <!-- tagged -->0.74<!-- /tagged --> µs.
+For a model of Pydantic, the result is the same as with its own `model_validate_json`, only that it takes <!-- models-pydantic -->1.4 to 4.1<!-- /models-pydantic --> times less if you have Pydantic 2.13 or newer. A call of one of 12 tools takes <!-- tools -->1.08 instead of 16.94<!-- /tools --> µs, because boltjson looks first which one it is. If you tell Pydantic which member to look at, with `discriminator`, it needs <!-- tagged -->0.89<!-- /tagged --> µs.
 
 Embeddings can go right into an array of numpy, with `NDArray[numpy.float32]` as the type. That's <!-- arrays-orjson -->9 to 17<!-- /arrays-orjson --> times as fast as orjson and `numpy.array`.
 

@@ -170,18 +170,55 @@ def python_table(job, shown, all_rows=None):
 
 
 # What the processors in computers.json are called here.
-COMPUTERS = {"AMD EPYC 9V74 80-Core Processor": "AMD EPYC 9V74, Linux", "Neoverse-N2": "ARM Neoverse N2, Linux",
-             "Apple M2 Pro (Virtual)": "Apple M2 Pro, macOS"}
+COMPUTERS = {
+    "AMD EPYC 7763 64-Core Processor": "AMD EPYC 7763, Linux",
+    "AMD EPYC 9V74 80-Core Processor": "AMD EPYC 9V74, Linux",
+    "AMD EPYC 9V45 96-Core Processor": "AMD EPYC 9V45, Linux",
+    "INTEL(R) XEON(R) PLATINUM 8573C": "Intel Xeon Platinum 8573C, Linux",
+    "Intel(R) Xeon(R) 6973P-C": "Intel Xeon 6973P-C, Linux",
+    "Intel(R) Xeon(R) 6975P-C": "Intel Xeon 6975P-C, Linux",
+    "Neoverse-N2": "ARM Neoverse N2, Linux",
+    "Apple M1 (Virtual)": "Apple M1, macOS",
+}
 
 
-def computers_table():
+def on_computers(shown, **jobs):
     """One document on all of them."""
     found, rows = results("computers"), []
-    for job, what in ("loads", "reading"), ("dumps", "writing"):
+    for what, job in jobs.items():
         for processor, name in COMPUTERS.items():
-            row = times(found[processor]["tables"][f"{job} twitter"])
-            rows.append((f"{what}, {name}", [row.get(who) for who in FEW]))
-    return table(["µs", *FEW], rows)
+            if job in found[processor]["tables"]:
+                row = times(found[processor]["tables"][job])
+                rows.append((f"{what}, {name}", [row.get(who) for who in shown]))
+    return table(["µs", *shown], rows)
+
+
+def each_computer():
+    """All files on each of them, to unfold."""
+    parts = []
+    for processor, name in COMPUTERS.items():
+        found = results("computers")[processor]["tables"]
+        parts += ["<details>", f"<summary>{name}</summary>", "Reading, in µs:", python_table("loads", FEW, found), "Writing, in µs:", python_table("dumps", FEW, found), "</details>"]
+    return "\n\n".join(parts)
+
+
+def others_ahead():
+    """All cases in which another library was the fastest one there, and by how much."""
+    cases = []
+    for processor, name in COMPUTERS.items():
+        found = results("computers")[processor]["tables"]
+        for job, what in ("loads", "reading"), ("dumps", "writing"):
+            for file, title in FILES.items():
+                all_times = times(found[f"{job} {file}"])
+                ahead = all_times[OURS] / min(all_times.values())
+                if ahead > 1:
+                    cases.append((ahead, f"{what} {title.split(',')[0]}, {name}", all_times))
+    return sorted(cases, key=lambda case: -case[0])
+
+
+def ahead_table():
+    shown = [*FEW[:-1], "jiter"]
+    return table(["µs", *shown], [(name, [all_times.get(who) for who in shown]) for _, name, all_times in others_ahead()])
 
 
 def against_orjson(job):
@@ -189,10 +226,6 @@ def against_orjson(job):
     rows = [results(f"python_{job}")[f"{job} twitter"], *(results("computers")[processor]["tables"][f"{job} twitter"] for processor in COMPUTERS)]
     found = sorted(times(row)["orjson"] / times(row)[OURS] for row in rows)
     return f"{found[0]:.1f} to {found[-1]:.1f}"
-
-
-def computer_table(job, processor):
-    return python_table(job, FEW, results("computers")[processor]["tables"])
 
 
 def free_table(job):
@@ -437,9 +470,9 @@ def tables():
         "dumps": lambda: python_table("dumps", FEW),
         "all loads": lambda: python_table("loads", everybody("loads")),
         "all dumps": lambda: python_table("dumps", everybody("dumps")),
-        "computers": computers_table,
-        **{f"{name} {job}": lambda job=job, processor=processor: computer_table(job, processor)
-           for name, processor in zip(("AMD", "ARM", "Apple"), COMPUTERS) for job in ("loads", "dumps")},
+        "computers": lambda: on_computers(FEW, reading="loads twitter", writing="dumps twitter"),
+        "ahead": ahead_table,
+        "each computer": each_computer,
         "styles": lambda: styles_table("twitter"),
         "all styles": lambda: styles_table("twitter", "citm_catalog", "github_events"),
         "safe": safe_table,
@@ -457,6 +490,7 @@ def tables():
         "threads": threads_table,
         "engine reading": lambda: engine_table("parse", False),
         "engine writing": lambda: engine_table("write", False),
+        "engine computers": lambda: on_computers([OURS, "Serde", "sonic-rs"], reading="engine parse", writing="engine write_reuse"),
         "small reading": lambda: engine_table("parse", True),
         "small writing": lambda: engine_table("write", True),
         "repair": lambda: repair_table(False),
@@ -469,8 +503,10 @@ def tables():
 def words():
     """The same for numbers inside of a sentence."""
     return {
+        "measured": lambda: "zero one two three four five six seven eight nine ten eleven".split()[len(COMPUTERS) + 1],  # and mine
         "reading": lambda: against_orjson("loads"),
         "writing": lambda: against_orjson("dumps"),
+        "ahead by": lambda: f"{100 * others_ahead()[0][0] - 100:.0f} %",
         "tools": lambda: in_unions("models", "pydantic"),
         "tagged": lambda: in_unions("pydantic+tag"),
         "models-pydantic": models_factor,
