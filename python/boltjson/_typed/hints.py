@@ -70,9 +70,8 @@ def looked_up(hint, kind, name, function=None):
 
     def look(hint, seen):
         origin, args, new = typing.get_origin(hint), typing.get_args(hint), []
-        if origin is typing.Literal:
-            return hint  # A text in there is no name.
         for arg in args:
+            # In a `Literal`, which has another type, a text is no name.
             is_name = type(hint) is types.GenericAlias and isinstance(arg, str) and arg not in seen
             new.append(look(meant_by(arg), {*seen, arg}) if is_name else look(arg, seen))
         return with_args(hint, origin, args, new)

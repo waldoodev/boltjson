@@ -569,7 +569,7 @@ OLD = [
     (HINTS, "a name in quotes inside of a type is nothing but a text", ", sys.version_info < (3, 11)\n", ", False\n"),
     (HINTS, "only the first one of two names is looked up", "            new.append(look(meant_by(arg), {*seen, arg}) if is_name else look(arg, seen))\n", "            new.append(look(meant_by(arg), {*seen, arg}) if is_name and not new else look(arg, seen))\n"),
     (HINTS, "a type that is inside of itself is looked up again and again", " and isinstance(arg, str) and arg not in seen\n", " and isinstance(arg, str)\n"),
-    (HINTS, "a text in a Literal is a name", "        if origin is typing.Literal:\n            return hint  # A text in there is no name.\n", ""),
+    (HINTS, "a text in a Literal is a name", " = type(hint) is types.GenericAlias and isinstance(arg, str)", " = isinstance(arg, str)"),
     (HINTS, "names are looked up where the last class is", "owner = next((base for base in kind.__mro__ if name in vars(base).get(\"__annotations__\", ())), kind)", "owner = kind"),
 ]
 lock = threading.Lock()
