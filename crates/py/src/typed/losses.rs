@@ -324,8 +324,7 @@ impl<'a, 'p> Losses<'a, 'p> {
         let is_there = |slot: &usize| right.binary_search_by_key(slot, |it| it.want.slot()).is_ok();
         // If it knows nothing of the object and keeps none of it, then the right one could be inside
         // of it.
-        let is_kept = others.map_or(object.keeps_all(), |others| !others.is_empty());
-        let is_new = right.is_empty() && !is_empty && !is_kept;
+        let is_new = right.is_empty() && !is_empty && !object.keeps_all();
         if is_new || !loose.iter().all(is_there) {
             return Err(Stop::Worse);
         }
