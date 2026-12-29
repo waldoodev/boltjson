@@ -37,5 +37,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/out
+      # Without that setting, there is no place for it. This is also how it is in a copy of this repository.
+      - id: pages
+        run: |
+          if gh api --silent "repos/$GITHUB_REPOSITORY/pages"; then
+            echo "are_on=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The page is fine, but GitHub Pages is not switched on in the settings of this repository."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - id: deployment
+        if: steps.pages.outputs.are_on
         uses: actions/deploy-pages@v5
