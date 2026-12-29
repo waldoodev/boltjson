@@ -762,6 +762,19 @@ def test_names_in_quotes_inside_of_a_type(repair):
     assert (found.size, type(other), vars(other)) == (1, Ordinary, {"size": 2, "others": (), "sets": {"a": {5}}})
 
 
+@pytest.mark.parametrize("repair", [False, True])
+def test_a_type_that_is_inside_of_itself(repair):
+    """This works with a class, but not with another name for a list or a dict. Looking it up has to end anyway."""
+    Nested, One, Two = list["Nested"], list["Two"], dict[str, "One"]
+    for kind in Nested, One, Two, dict[str, Nested]:
+        @dataclasses.dataclass
+        class Holder:
+            x: kind
+
+        with pytest.raises(TypeError, match=r"Holder\.x: boltjson cannot read the type "):
+            boltjson.loads('{"x": []}', type=Holder, repair=repair)
+
+
 def test_names_of_another_module(monkeypatch):
     """The names in a class are those of the place where it was written, also in a class that is made of it somewhere else."""
     there = types.ModuleType("a_place_of_its_own")
