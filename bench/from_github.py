@@ -20,6 +20,11 @@ TITLE, LENGTH = "results", 3800
 
 
 def processor():
+    if sys.platform == "win32":
+        import winreg
+        place = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+        # The same ones are there with Linux.
+        return winreg.QueryValueEx(place, "ProcessorNameString")[0].strip() + " (Windows)"
     command = ["sysctl", "-n", "machdep.cpu.brand_string"] if sys.platform == "darwin" else ["lscpu"]
     text = subprocess.run(command, capture_output=True, text=True, check=True).stdout
     return text.strip() if sys.platform == "darwin" else re.search(r"^Model name: *(.*)$", text, re.MULTILINE)[1]
@@ -27,7 +32,10 @@ def processor():
 
 def tell(files):
     """Prints notes. Each one has some of the tables."""
-    system = f"macOS {platform.mac_ver()[0]}" if sys.platform == "darwin" else platform.freedesktop_os_release()["PRETTY_NAME"]
+    if sys.platform == "linux":
+        system = platform.freedesktop_os_release()["PRETTY_NAME"]
+    else:
+        system = f"macOS {platform.mac_ver()[0]}" if sys.platform == "darwin" else f"Windows {platform.release()}"
     about = {"processor": processor(), "system": system, "python": platform.python_version()}
     notes = [{}]
     for file in files:
@@ -60,9 +68,20 @@ def take(run):
                 for name, rows in about.pop("tables").items():
                     tables[name] = [{"who": who, "best_us": best, "median_us": median} for who, best, median in rows]
         if tables:
-            computers[about.pop("processor")] = {**about, "tables": tables}
+            processor = about.pop("processor")
+            computers[processor] = {**about, "tables": tables}
         print(f"{job['name']}: {len(tables)} tables")
-    RESULTS.write_text(json.dumps(dict(sorted(computers.items())), indent=1) + "\n", encoding="utf-8", newline="\n")
+    save(computers)
+
+
+def save(computers):
+    """One line for each table, so that it is easy to see what has changed."""
+    parts = []
+    for processor, about in sorted(computers.items()):
+        tables = ",\n".join(f"  {json.dumps(name)}: {json.dumps(rows)}" for name, rows in about["tables"].items())
+        rest = json.dumps({name: value for name, value in about.items() if name != "tables"}).rstrip("}")
+        parts.append(f' {json.dumps(processor)}: {rest}, "tables": {{\n{tables}\n }}}}')
+    RESULTS.write_text("{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8", newline="\n")
 
 
 if sys.argv[1:2] == ["--tell"]:
