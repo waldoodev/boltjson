@@ -9,6 +9,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -22,12 +23,23 @@ FILES = {
 }
 
 
+def download(url, times=5):
+    """Now and then, GitHub is busy. Then this waits a little longer each time."""
+    for seconds in range(times):
+        time.sleep(4 * seconds)
+        try:
+            with urllib.request.urlopen(url, timeout=60) as answer:
+                return answer.read()
+        except OSError as error:
+            print(url, error)
+    sys.exit("it cannot be downloaded")
+
+
 def get(name, right):
     path = DATA / name
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == right:
         return print(name, "is there already")
-    with urllib.request.urlopen(f"{SOURCE}/{name}", timeout=60) as answer:
-        document = answer.read()
+    document = download(f"{SOURCE}/{name}")
     if hashlib.sha256(document).hexdigest() != right:
         sys.exit(f"{name} is not the same document any more, so the numbers could not be compared")
     path.write_bytes(document)
