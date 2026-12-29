@@ -2,7 +2,8 @@
 # branch `speed`. The tables are in the log of each job, and as JSON in its notes. bench/from_github.py takes them from
 # there for the docs.
 #
-# These computers are shared with others, so only compare what is in the same table.
+# These computers are shared with others, so only compare what is in the same table. Most of all the Macs get slower for a
+# moment again and again. With nine rounds, the middle one is still a good one.
 name: speed
 
 on:
@@ -42,8 +43,8 @@ jobs:
               || echo "$one is not there for this system"
           done
       - run: python bench/get_data.py
-      - run: python -I bench/python/py_race.py --rounds 5 --ms 200 --only boltjson,orjson,fastsimdjson,ssrjson,msgspec,jiter,json --save python.json
+      - run: python -I bench/python/py_race.py --rounds 9 --ms 200 --only boltjson,orjson,fastsimdjson,ssrjson,msgspec,jiter,json --save python.json
       - run: python -I bench/python/py_race.py --rounds 5 --ms 200 --only boltjson,boltjson-safe dumps:twitter dumps:canada
       - run: cd bench/rust && cargo build --release --locked
-      - run: python -I bench/race.py --rounds 5 --ms 200 --only boltjson,Serde,sonic-rs --save engine.json
+      - run: python -I bench/race.py --rounds 9 --ms 200 --only boltjson,Serde,sonic-rs --save engine.json
       - run: python bench/from_github.py --tell python.json engine.json
