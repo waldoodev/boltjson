@@ -24,6 +24,7 @@ Gets what the other tools need. Nothing gets installed.
 | `powers.py` | writes `crates/core/src/read/powers.rs` |
 | `third_party.py` | writes `THIRD-PARTY.md` |
 | `absolute_links.py` | makes the links in the README work on PyPI and crates.io |
+| `where.py` | finds each version of Python on GitHub's computers |
 | `shot.py` | takes pictures of the charts, to look at them |
 
 ## check
@@ -45,6 +46,7 @@ Is the code right?
 | `names.py`, `clippy.py` | look for mistakes without running the code |
 | `holes.py` | known security holes in the libraries underneath |
 | `limited.py` | runs a program with a limit for memory and time |
+| `packages.py` | starts each package that was built for the release, with the Python that it is for |
 | `explain.py` | puts the reason on the page of the run if something fails on GitHub |
 
 ## speed

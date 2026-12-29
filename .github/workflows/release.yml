@@ -28,19 +28,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-latest, linux: auto }
-          - { name: linux-aarch64, os: ubuntu-24.04-arm, linux: auto }
-          - { name: alpine-x86_64, os: ubuntu-latest, linux: musllinux_1_2 }
-          - { name: alpine-aarch64, os: ubuntu-24.04-arm, linux: musllinux_1_2 }
+          - { name: linux-x86_64, os: ubuntu-latest, linux: auto, image: manylinux2014_x86_64 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, linux: auto, image: manylinux2014_aarch64 }
+          # Without the target, the module in these packages has a name that no Python on Alpine looks for.
+          - { name: alpine-x86_64, os: ubuntu-latest, linux: musllinux_1_2, image: musllinux_1_2_x86_64, target: x86_64-unknown-linux-musl }
+          - { name: alpine-aarch64, os: ubuntu-24.04-arm, linux: musllinux_1_2, image: musllinux_1_2_aarch64, target: aarch64-unknown-linux-musl }
           - { name: mac-aarch64, os: macos-latest }
           - { name: mac-x86_64, os: macos-15-intel }
           - { name: windows-x86_64, os: windows-latest }
           # There is no Python 3.10 for it.
-          - { name: windows-aarch64, os: windows-11-arm, without: "3.10" }
+          - { name: windows-aarch64, os: windows-11-arm, versions: 3.11 3.12 3.13 3.14 3.15 3.14t 3.15t }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     # A Mac with an Intel processor needs some minutes for each version.
     timeout-minutes: 90
+    env:
+      VERSIONS: ${{ matrix.versions || '3.10 3.11 3.12 3.13 3.14 3.15 3.14t 3.15t' }}
     steps:
       - uses: actions/checkout@v7
       - name: The tag is the version in Cargo.toml, and CHANGELOG.md has a date for it
@@ -54,7 +57,7 @@ jobs:
         if: ${{ !matrix.linux }}
         with:
           python-version: |
-            ${{ !matrix.without && '3.10' || '' }}
+            ${{ !matrix.versions && '3.10' || '' }}
             3.11
             3.12
             3.13
@@ -62,15 +65,31 @@ jobs:
             3.15t
             3.15
             3.14
+      - name: Find each of them
+        if: ${{ !matrix.linux }}
+        shell: bash
+        run: |
+          pythons=$(python tools/build/where.py $VERSIONS)
+          echo "PYTHONS=$pythons" >> "$GITHUB_ENV"
       # PyPI shows the README as well.
       - run: python3 tools/build/absolute_links.py || python tools/build/absolute_links.py
         shell: bash
       - uses: PyO3/maturin-action@v1
         with:
+          target: ${{ matrix.target }}
           manylinux: ${{ matrix.linux || 'off' }}
-          args: >-
-            --release --strip --locked --out dist
-            --interpreter ${{ !matrix.without && '3.10' || '' }} 3.11 3.12 3.13 3.14 3.15 3.14t 3.15t
+          args: --release --strip --locked --out dist --interpreter ${{ env.PYTHONS || env.VERSIONS }}
+      # If a package was for another Python than its name says, only those who need it would notice.
+      - name: Start each package on Linux
+        if: matrix.linux
+        run: >-
+          python3 tools/check/explain.py
+          docker run --rm -v "$PWD:/here" -w /here "quay.io/pypa/${{ matrix.image }}"
+          /opt/python/cp314-cp314/bin/python tools/check/packages.py "$VERSIONS" "/opt/python/cp3*/bin/python"
+      - name: Start each package
+        if: ${{ !matrix.linux }}
+        shell: bash
+        run: python tools/check/explain.py python tools/check/packages.py "$VERSIONS" $PYTHONS
       # Each system runs all tests with one of its packages. The other versions are in ci.yml.
       - uses: actions/setup-python@v7
         if: matrix.linux == 'auto'
@@ -108,6 +127,11 @@ jobs:
         with:
           command: sdist
           args: --out dist
+      - name: Build it and start it
+        run: |
+          python3 -m venv new
+          new/bin/python -m pip install dist/*.tar.gz
+          new/bin/python tools/check/packages.py --start
       - uses: actions/upload-artifact@v7
         with:
           name: source
