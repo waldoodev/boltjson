@@ -58,11 +58,15 @@ def hints_of(kind, function=None):
 
 def looked_up(hint, kind, name, function=None):
     """The type of this member with all classes in it. Python 3.10 finds the one in `List["Node"]`, but in `list["Node"]` it leaves
-    the name as it is. Later versions find both."""
-    if sys.version_info >= (3, 11):
+    the name as it is. Later versions find both. Before 2.12, pydantic leaves what is in `RootModel["list[Node]"]` as it is."""
+    is_left, is_old = isinstance(hint, (str, typing.ForwardRef)), sys.version_info < (3, 11)
+    if not is_left and not is_old:
         return hint
     owner = next((base for base in kind.__mro__ if name in vars(base).get("__annotations__", ())), kind)
     names = function.__globals__ if function else getattr(sys.modules.get(owner.__module__), "__dict__", {})
+
+    def meant_by(text):
+        return hints_in(types.SimpleNamespace(__annotations__={"it": text}), kind, names)["it"]
 
     def look(hint, seen):
         origin, args, new = typing.get_origin(hint), typing.get_args(hint), []
@@ -70,11 +74,11 @@ def looked_up(hint, kind, name, function=None):
             return hint  # A text in there is no name.
         for arg in args:
             is_name = type(hint) is types.GenericAlias and isinstance(arg, str) and arg not in seen
-            found = hints_in(types.SimpleNamespace(__annotations__={"it": arg}), kind, names)["it"] if is_name else arg
-            new.append(look(found, {*seen, arg} if is_name else seen))
+            new.append(look(meant_by(arg), {*seen, arg}) if is_name else look(arg, seen))
         return with_args(hint, origin, args, new)
 
-    return look(hint, set())
+    hint = meant_by(hint) if is_left else hint
+    return look(hint, set()) if is_old else hint
 
 
 def with_args(hint, origin, args, new):

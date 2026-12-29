@@ -45,6 +45,7 @@ def keeps_what_comes(text):
     return pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), a=(int, Field(0, alias="b"))).model_validate_json(text).model_extra
 
 
+PYDANTIC = tuple(map(int, pydantic.VERSION.split(".")[:2]))
 # In 2.13, a model does not keep what comes with the name of a member if that is called something else in the JSON.
 KEEPS_UNUSED = keeps_what_comes('{"a": 1}') == {"a": 1}
 # In some versions like 2.13.4, all that a model keeps counts as something that it knows. This is about which class of a union is the best one.
@@ -329,6 +330,10 @@ def outcome(function, *args, **named):
         return function(*args, **named)
     except ValueError as error:
         return error
+    except TypeError as error:
+        if "unhashable" not in str(error):
+            raise
+        return ValueError(error)  # This is what pydantic 2.10 says if there is a list in a set.
 
 
 def lost(value, made):
@@ -801,14 +806,16 @@ def test_models_that_know_each_other_by_name(first, is_tagged):
     for kind in kinds:
         kind.model_rebuild()  # This has to be done where the names are, and `outcome` does not know them.
     adapter = TypeAdapter(Filter)
+    # The same goes for boltjson if Python 3.10 leaves the name in `list["Filter"]` as it is. So this has to come first.
+    wrong = json.dumps(FILTER).replace('"field"', '"Field"').replace('"or"', '"OR"')
+    assert boltjson.loads(wrong, type=Filter, repair=True) == adapter.validate_python(FILTER)
     for value in FILTER, FILTER["filters"][0], FILTER["filters"][1], {"op": "and", "filters": 5}, {"op": "xor"}:
         text, right = json.dumps(value), outcome(adapter.validate_json, json.dumps(value))
         assert is_the_same(outcome(boltjson.loads, text, type=Filter), right), text
         assert is_the_same(outcome(boltjson.loads, text, type=Filter, repair=True), right), text
-    wrong = json.dumps(FILTER).replace('"field"', '"Field"').replace('"or"', '"OR"')
-    assert boltjson.loads(wrong, type=Filter, repair=True) == adapter.validate_python(FILTER)
 
 
+@pytest.mark.skipif(PYDANTIC < (2, 11), reason="the inner model is also complete then")
 def test_a_name_that_only_the_outer_model_knows():
     """Pydantic has found it when it has made the outer model. Nobody else can, but this is no reason for an error."""
     def make():
@@ -1028,12 +1035,14 @@ def test_a_member_can_say_which_model_it_is(kind):
     documents = ["{" + ", ".join(part) + "}" for part in parts]
     documents += [f'{{"one": {one}, "more": [{one}, {documents[1]}, {one}]}}' for one in documents] + ["{}", "[]", "5", '"cat"', "null", "[" + ", ".join(documents) + "]"]
     for text in documents:
+        # Which one of two equal names counts in 2.10 depends on the order of the members.
+        is_unclear = "Kind" in text or "type" in text or PYDANTIC < (2, 11) and len(re.findall(r'"k(?:i|\\u0069)nd"', text)) > 1
         right, result = outcome(validate, text), outcome(boltjson.loads, text, type=kind)
         if isinstance(right, ValueError):
             assert isinstance(result, boltjson.ValidationError), (text, result)
         else:
             assert difference(result, right) is None and repr(result) == repr(right), (text, result, right)
-            assert "Kind" in text or "type" in text or difference(outcome(boltjson.loads, text, type=kind, repair=True), right) is None, text
+            assert is_unclear or difference(outcome(boltjson.loads, text, type=kind, repair=True), right) is None, text
 
 
 def test_why_it_is_none_of_the_models():
@@ -1147,7 +1156,9 @@ def test_uuids(text):
         if isinstance(right, ValueError) or kind is not WithId and len(text) not in (32, 36):
             assert isinstance(result, boltjson.ValidationError)
             continue
-        assert repr(result.id) == repr(right.id) and hash(result.id) == hash(right.id) and result.id.is_safe is right.id.is_safe
+        # Before 2.13, pydantic says of all of them that they are safe. Python says that it does not know.
+        is_safe = right.id.is_safe if kind is WithId else uuid.UUID(text).is_safe
+        assert repr(result.id) == repr(right.id) and hash(result.id) == hash(right.id) and result.id.is_safe is is_safe
         assert (result.id.version, result.id.hex, pickle.loads(pickle.dumps(result.id))) == (right.id.version, right.id.hex, right.id)
 
 
@@ -1388,11 +1399,20 @@ class TakesAll(enum.Enum):
         return cls.A
 
 
+class NoFloats(enum.Enum):
+    A = 1
+
+    @classmethod
+    def _missing_(cls, value):
+        if isinstance(value, float):
+            raise TypeError  # A `Flag` does this in Python 3.10, and it does not mean that there is no such value.
+
+
 class Extra(BaseModel):
     first_name: str = ""
 
 
-ONE_VALUE = [int, float, str, bool, datetime.date, datetime.timedelta, decimal.Decimal, typing.Literal[1], Bits, TakesAll, typing.Annotated[int, Field(gt=2)]]
+ONE_VALUE = [int, float, str, bool, datetime.date, datetime.timedelta, decimal.Decimal, typing.Literal[1], Bits, TakesAll, NoFloats, typing.Annotated[int, Field(gt=2)]]
 
 
 @pytest.mark.parametrize("first", ONE_VALUE, ids=str)
@@ -1421,6 +1441,15 @@ def test_a_value_for_several_types_stays_as_it_is(first):
                 assert difference(boltjson.loads(text.replace("first_name", "firstName"), type=model, repair=True), right) is None, (kind, text)
                 count += 1
     assert count > 300
+
+
+def test_a_whole_number_for_a_float_or_something_else():
+    """Pydantic gets it as it is. But before 2.12, a very large one has to be a float already."""
+    union = typing.Annotated[float | Mood, Field(description="only for people")]
+    for kind in (float, float | Mood, union, union | None, union | bool):
+        holder = pydantic.create_model("Holder", x=(kind, ...))
+        for value, right in ("5", 5.0), ('["5"]', 5.0), ("[5]", 5.0), (str(10 ** 30), 1e30):
+            assert difference(boltjson.loads(f'{{"X": {value}}}', type=holder, repair=True).x, right) is None, (kind, value)
 
 
 class ModelInside(BaseModel):
@@ -1826,8 +1855,10 @@ def test_settings_from_several_others():
 def test_what_a_typed_dict_says_about_its_members(base):
     """`NotRequired` and the like are about the member, and not a part of its type. So nobody has to ask pydantic about these."""
     one, two = class_of(base, "One", a=int, b=(int, 0)), class_of(base, "Two", a=str, c=(int, 0))
-    hints = [one | two, newer.NotRequired[one | two], newer.Required[one | two], typing.Annotated[newer.NotRequired[one | two], "text"], newer.NotRequired[typing.Annotated[one | two, "text"]]]
-    if hasattr(newer, "ReadOnly"):
+    hints = [one | two, newer.NotRequired[one | two], newer.Required[one | two], newer.NotRequired[typing.Annotated[one | two, "text"]]]
+    if PYDANTIC >= (2, 11):
+        hints += [typing.Annotated[newer.NotRequired[one | two], "text"]]
+    if PYDANTIC >= (2, 11) and hasattr(newer, "ReadOnly"):
         hints += [newer.ReadOnly[newer.NotRequired[one | two]], newer.NotRequired[newer.ReadOnly[one | two]]]
     for hint in hints:
         kind = newer.TypedDict("Holder", {"x": hint, "n": int})
@@ -2034,7 +2065,7 @@ def test_models_with_a_schema_of_their_own():
     assert boltjson.loads('{"x": {"maxSize": 5}, "maxSize": 5}', type=beside, repair=True) == beside(x=OwnSchema(max_size=10), max_size=5)
 
 
-@pytest.mark.skipif(tuple(map(int, pydantic.VERSION.split(".")[:2])) < (2, 11), reason="this is new in 2.11")
+@pytest.mark.skipif(PYDANTIC < (2, 11), reason="this is new in 2.11")
 def test_aliases_that_do_not_count():
     """If a model only takes the names that its members have in Python, then an alias is nothing but an unknown name."""
     kind = pydantic.create_model("ByName", __config__={"validate_by_alias": False, "validate_by_name": True}, max_size=(int, pydantic.Field(0, alias="other")), other_one=(int, pydantic.Field(0, validation_alias="maxSize")))
@@ -2058,6 +2089,8 @@ def test_other_names_for_members_inside_of_models(config):
         (dataclasses.make_dataclass("Plain", [("max_size", choice)]), several),
         (typing.NamedTuple("Pair", [("max_size", choice)]), several),
     ]
+    if PYDANTIC < (2, 12):
+        kinds.pop()  # It does not look for other names in a NamedTuple.
     for kind, names in kinds:
         for whole, form in [(kind, "{}"), (list[kind], "[{}]"), (typing.Optional[kind], "{}"), (typing.Union[kind, class_of("models", "Other", b=int)], "{}")]:
             holder = pydantic.create_model("Holder", __config__=config, it=(whole, ...), beside=(int, 0))
@@ -2088,7 +2121,10 @@ def test_other_names_for_members_inside_of_models(config):
 def test_a_member_inside_of_another_one_is_not_missing(alias):
     """If something else has to be put right, then a member that is missing can become None. But this one is there."""
     about, is_short = typing.Annotated[int | None, Field(validation_alias=alias)], alias == AliasPath("two")
-    for kind in pydantic.create_model("Model", a=(about, ...)), newer.TypedDict("Told", {"a": about}), dataclasses.make_dataclass("Plain", [("a", about)]), typing.NamedTuple("Pair", [("a", about)]):
+    kinds = [pydantic.create_model("Model", a=(about, ...)), newer.TypedDict("Told", {"a": about}), dataclasses.make_dataclass("Plain", [("a", about)]), typing.NamedTuple("Pair", [("a", about)])]
+    if PYDANTIC < (2, 12):
+        kinds.pop()  # It does not look for other names in a NamedTuple.
+    for kind in kinds:
         holder = pydantic.create_model("Holder", it=(kind, ...), beside=(int, ...))
         right = holder.model_validate_json(f'{{"it": {{"two": {5 if is_short else [5]}}}, "beside": 5}}')
         for name in "two", "Two":
@@ -2178,8 +2214,8 @@ def test_random_aliases(part):
             seed, style = rng.random(), rng.choice(styles)
             fine, other = (make(random.Random(seed), how) for how in (str, style))
             right = outcome(holder.model_validate_json, f'{{"it": {fine}, "beside": 5}}')
-            if isinstance(right, ValueError) and pydantic.VERSION.startswith("2.11."):
-                # In a NamedTuple, this version does not find the alias of a member if the model around it makes aliases.
+            if isinstance(right, ValueError) and PYDANTIC < (2, 12):
+                # In a NamedTuple, it does not find the alias of a member if the model around it makes aliases.
                 assert isinstance(outcome(boltjson.loads, f'{{"it": {fine}, "beside": 5}}', type=holder), ValueError)
                 continue
             assert boltjson.loads(f'{{"it": {fine}, "beside": 5}}', type=holder) == right, fine
@@ -2693,6 +2729,9 @@ def test_what_stays_as_it_is_is_no_change(several, value):
     right = first(x=pydantic.TypeAdapter(several).validate_json(f'"{value}"'), y=datetime.date(2026, 12, 24), z="December 25, 2026", w="December 26, 2026")
     for kind in (first | second, second | first):
         for whole, form, get in everywhere(kind):
+            if isinstance(outcome(TypeAdapter(whole).validate_json, form.format(text.replace("December 24, 2026", "2026-12-24"))), ValueError):
+                assert PYDANTIC < (2, 11)  # There, a strict model is also strict with the models in it, if there are several.
+                continue
             assert get(boltjson.loads(form.format(text), type=whole, repair=True)) == right, whole
 
 
@@ -2738,8 +2777,8 @@ def test_the_changes_of_a_class_that_is_told(base):
 @pytest.mark.parametrize("base", [BaseModel, ModelInit], ids=["usual", "own init"])
 def test_a_model_is_told_but_there_is_also_a_dict(base):
     """`kind` says which model it is, but pydantic still has the last word. If something else does not fit this model, then it is for the dict, and there `maxName` is no name in another style. And from models with an `__init__` of their own, pydantic does not know how well they fit, so it takes the first type that does."""
-    move = pydantic.create_model("Move", dx=int, dy=(int, 0))
-    cat, dog = (pydantic.create_model(name.title(), __base__=base, kind=typing.Literal[name], lives=(int, 9), max_name=(str, ""), move=(move, None)) for name in ("cat", "dog"))
+    move = pydantic.create_model("Move", dx=(int, ...), dy=(int, 0))
+    cat, dog = (pydantic.create_model(name.title(), __base__=base, kind=(typing.Literal[name], ...), lives=(int, 9), max_name=(str, ""), move=(move, None)) for name in ("cat", "dog"))
     anything, kinds = dict[str, move | str], set()
     for is_first, kind in enumerate([cat | dog | anything, anything | dog | cat]):
         for whole, form, get in everywhere(kind):
@@ -2766,7 +2805,7 @@ def test_another_name_next_to_the_one_that_tells_the_model():
 
 def test_a_model_keeps_what_another_class_knows():
     """Nothing gets lost in the first class. So the object stays that, although the second class has a place for each of the names."""
-    keeps = pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), max_size=int)
+    keeps = pydantic.create_model("Keeps", __config__=ConfigDict(extra="allow"), max_size=(int, ...))
     for name in ("maxSize", "b"):
         text, other = f'{{"max_size": 1, "{name}": 2}}', class_of("dataclasses", "Other", **{"max_size": int, name: int})
         one, two = class_of("dataclasses", "One", x=keeps, y=str), class_of("dataclasses", "Two", x=other, y=datetime.date)
@@ -3330,7 +3369,7 @@ class KnowsNothing:
 
 @pytest.mark.parametrize("model, text", [
     (UserByTwoNames, '{"user_id": 1, "userId": 2, "n": 3}'), (UserByTwoNames, '{"userId": 2, "user_id": 1}'), (UserByTwoNames, '{"userId": "x", "userId": 2, "n": 3}'), (UserByName, '{"user_id": "x", "n": 1, "user_id": 5}'),
-    (UserByName, '{"user_id": 5, "n": [], "n": 1}'), (RootModel[list[UserByName]], '[{"user_id": "x", "user_id": 5}]'),
+    pytest.param(UserByName, '{"user_id": 5, "n": [], "n": 1}', marks=pytest.mark.skipif(PYDANTIC < (2, 11), reason="here, the first one counts")), (RootModel[list[UserByName]], '[{"user_id": "x", "user_id": 5}]'),
 ], ids=str)
 @pytest.mark.parametrize("around, form", [
     (lambda kind: kind, "{}"), (lambda kind: list[kind], "[{0}, {0}]"), (lambda kind: dict[str, kind], '{{"k": {}}}'), (lambda kind: KnowsNothing | dict[str, kind], '{{"k": {}}}'),
@@ -3520,7 +3559,8 @@ def test_a_strict_model(where, is_model):
         return dataclasses.make_dataclass(called, [(name, kind, dataclasses.field(default=None)) for name, kind in members.items()])
 
     around, other = {"nowhere": (Lax, Lax), "next to it": (Lax, Strict), "around it": (Strict, Lax)}[where]
-    count = 0
+    # In 2.10, it counts for all models that are in a union.
+    is_strict, count = where == "around it" and (not is_model or PYDANTIC < (2, 11)), 0
     for a, b, c, d in itertools.product([int, str], repeat=4):
         one, two = make("One", x=a, y=b), make("Two", x=c, z=d)
         for union in (one | two, two | one):
@@ -3537,7 +3577,7 @@ def test_a_strict_model(where, is_model):
                 known = {one: len(members.keys() & {"x", "y"}), two: len(members.keys() & {"x", "z"})}
                 is_best = known[type(fine.u)] == max(known.values())
                 # If another class knows more, it has to be that one, but nobody can make a number of `true` there.
-                if is_best or where == "around it" and not is_model and "true" in inside and type(found.u) is type(fine.u):
+                if is_best or is_strict and "true" in inside and type(found.u) is type(fine.u):
                     assert difference(found, fine) is None, (inside, union)
                 else:
                     assert known[type(found.u)] == max(known.values()), (inside, union)
@@ -3589,7 +3629,8 @@ def test_the_config_of_a_model_counts_inside(config, names, text, right):
         union = typing.Union[tuple(order)]
         for form, kind in (("{}", union), ("[{}]", list[union]), ('{{"k": {}}}', dict[str, union])):
             whole = pydantic.create_model("Whole", __config__=ConfigDict(**config), x=(kind, ...))
-            document, best = (f'{{"x": {form.format(f"""{{"title": "a", {members}}}""")}}}' for members in (text, right or text))
+            title = "" if "title" in text else '"title": "a", '
+            document, best = (f'{{"x": {form.format("{" + title + members + "}")}}}' for members in (text, right or text))
             if right:
                 assert difference(boltjson.loads(document, type=whole, repair=True), whole.model_validate_json(best)) is None, (document, kind)
             else:

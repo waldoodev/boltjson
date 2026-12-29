@@ -414,7 +414,7 @@ class Plan(Models):
         while way[0] in ("then", "same"):
             way = way[1]
         how = "call" if name == "float" and way[0] == "digits" else way[0]
-        return ("table", "datetime", "date", "time", "uuid", "number", "call", "json", "keep", "digits", "float").index(how)
+        return ("table", "datetime", "date", "time", "uuid", "number", "call", "json", "between", "keep", "digits", "float").index(how)
 
     @staticmethod
     def several(objects, kind):

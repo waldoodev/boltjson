@@ -10,7 +10,7 @@ from .models import (
     alike, ALONE, around_in, comes_first, fields_of, in_json, in_text, keeps_others, own_kind, paths_inside, read_as, read_json_of,
     reader_for, type_of,
 )
-from .nodes import attempt, chained, itself, KEEP, left_to, members_in, Node, PERHAPS, same, takes_all, then, unknown
+from .nodes import attempt, chained, FLOAT, itself, KEEP, left_to, members_in, Node, PERHAPS, same, takes_all, then, unknown
 from .plan import Plan, TIMES
 from .values import by_text, plain, text_of
 
@@ -47,7 +47,14 @@ class Inside(Plan):
 
     def union(self, kinds, kind):
         node = super().union(kinds, kind)
-        return self.as_it_is(node, kind) if sum(one not in (None, type(None)) for one in kinds) > 1 else node
+        if sum(one not in (None, type(None)) for one in kinds) < 2:
+            return node
+        node = self.as_it_is(node, kind)
+        ways = node.whole[1] if node.whole and node.whole[0] == "first" else [node.whole]
+        if ways[-1] == FLOAT:
+            # Here, 5 and 5.0 are not the same for pydantic. But before 2.12, it does not make a float of a very large whole number.
+            node.whole = ("first", [*ways[:-1], ("between", -2 ** 63, 2 ** 63 - 1), FLOAT])
+        return node
 
     def as_it_is(self, node, kind):
         """A value that is none of these types exactly can still be fine for pydantic. Then that is what counts, because it has
