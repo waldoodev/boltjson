@@ -84,7 +84,7 @@ Benchmarks like this one use the same file again and again, and boltjson remembe
 
 ## Where others are ahead
 
-- On some of GitHub's computers, another library reads github_events.json faster, by up to <!-- ahead by -->6 %<!-- /ahead by -->. [These are all the cases](#python-other-computers).
+- On some of GitHub's computers, ssrjson or fastsimdjson is faster with github_events.json or citm_catalog.json, by up to <!-- ahead by -->11 %<!-- /ahead by -->. [These are all the cases](#python-other-computers).
 - For a single number or a text of a few bytes, almost all of the time goes into the call itself. ssrjson and msgspec need up to 18 nanoseconds less there.
 - ssrjson reads one of [the small documents](#python-small-documents) faster, a list of people with 1.6 KB, by about 8 %.
 - ssrjson is faster if you write the same short texts with letters like `é` or `漢` again and again. It keeps a second copy of each such text inside your strings, orjson does that too, and the next time that copy is there already. boltjson leaves your strings as they are, and is faster the first time.
@@ -95,7 +95,7 @@ Benchmarks like this one use the same file again and again, and boltjson remembe
 
 ## Python: other computers
 
-The same files on computers that GitHub lends out, with Python 3.14 and nine rounds (five on the Xeon 6973P-C). They are virtual machines, and others use the same hardware at the same time, so these numbers move more than the ones above, most of all on the Mac. Only compare what is in the same line.
+The same files on computers that GitHub lends out, with Python 3.14 and nine rounds (five on the Xeon 6973P-C). They are virtual machines, and others use the same hardware at the same time, so these numbers move more than the ones above, most of all on the Mac. Only compare what is in the same line. A dash means that this library has no package for that system.
 
 This is twitter.json on all of them, in µs:
 
@@ -110,6 +110,9 @@ This is twitter.json on all of them, in µs:
 | reading, Intel Xeon 6975P-C, Linux | **670** | 716 | 1,025 | 965 | 1,197 | 3,495 |
 | reading, ARM Neoverse N2, Linux | **936** | 1,062 | 1,232 | 1,218 | 1,484 | 4,251 |
 | reading, Apple M1, macOS | **746** | 853 | 1,105 | 1,049 | 1,313 | 4,220 |
+| reading, AMD EPYC 7763, Windows | **962** | 1,172 | 1,249 | 1,579 | 1,767 | 5,217 |
+| reading, AMD EPYC 9V45, Windows | **499** | 551 | 725 | 917 | 967 | 3,035 |
+| reading, ARM Cobalt 100, Windows | **985** | - | - | 1,215 | 1,567 | 3,814 |
 | writing, AMD EPYC 7763, Linux | **152** | 326 | 179 | 270 | 363 | 3,122 |
 | writing, AMD EPYC 9V74, Linux | **113** | 230 | 133 | 164 | 292 | 2,327 |
 | writing, AMD EPYC 9V45, Linux | **76.8** | 156.9 | 90.6 | 111.0 | 189.0 | 1,700.2 |
@@ -118,6 +121,9 @@ This is twitter.json on all of them, in µs:
 | writing, Intel Xeon 6975P-C, Linux | **97.2** | 245.1 | 117.8 | 149.2 | 252.4 | 2,401.9 |
 | writing, ARM Neoverse N2, Linux | **165** | 303 | 178 | 263 | 342 | 2,682 |
 | writing, Apple M1, macOS | **107** | 196 | 124 | 210 | 279 | 2,116 |
+| writing, AMD EPYC 7763, Windows | **163** | 357 | 194 | 324 | 447 | 3,983 |
+| writing, AMD EPYC 9V45, Windows | **85.0** | 186.6 | 103.6 | 137.8 | 250.4 | 2,401.4 |
+| writing, ARM Cobalt 100, Windows | **164** | - | - | 292 | 416 | 3,176 |
 <!-- /computers -->
 
 Of all files on all of these computers, these are the ones where another library was faster:
@@ -125,7 +131,10 @@ Of all files on all of these computers, these are the ones where another library
 <!-- ahead -->
 | µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | jiter |
 |---|--:|--:|--:|--:|--:|--:|
+| writing citm_catalog.json, AMD EPYC 7763, Windows | 483 | 697 | **436** | 577 | 770 | 1,228 |
+| reading github_events.json, AMD EPYC 7763, Windows | 88.4 | 94.2 | **80.5** | 112.5 | 122.3 | 102.7 |
 | reading github_events.json, AMD EPYC 7763, Linux | 88.3 | 90.5 | **83.3** | 105.9 | 122.1 | 90.5 |
+| reading github_events.json, AMD EPYC 9V45, Windows | 48.4 | **45.8** | 47.9 | 56.1 | 62.0 | 58.2 |
 | reading github_events.json, AMD EPYC 9V74, Linux | 67.7 | 65.6 | **64.3** | 76.6 | 85.9 | 65.8 |
 | reading github_events.json, AMD EPYC 9V45, Linux | 46.3 | **44.4** | 48.6 | 55.8 | 63.8 | 50.1 |
 | reading github_events.json, ARM Neoverse N2, Linux | 84.5 | 91.6 | **82.7** | 91.9 | 106.5 | 99.7 |
@@ -358,6 +367,90 @@ Writing, in µs:
 | embeddings, 2.0 MB | **1,210** | 1,904 | 1,633 | 5,748 | 7,117 | 34,878 |
 
 </details>
+
+<details>
+
+<summary>AMD EPYC 7763, Windows</summary>
+
+Reading, in µs:
+
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **962** | 1,172 | 1,249 | 1,579 | 1,767 | 5,217 |
+| citm_catalog.json, 1.7 MB | **2,428** | 2,682 | 3,535 | 3,744 | 4,157 | 10,799 |
+| github_events.json, 65 KB | 88.4 | 94.2 | **80.5** | 112.5 | 122.3 | 302.5 |
+| twitter.json without spaces, 467 KB | **966** | 1,144 | 1,199 | 1,500 | 1,602 | 4,577 |
+| canada.json, 2.3 MB | **6,080** | 7,669 | 8,089 | 9,291 | 10,240 | 48,695 |
+| embeddings, 2.0 MB | **4,149** | 6,175 | 5,592 | 6,912 | 7,807 | 24,120 |
+
+Writing, in µs:
+
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **163** | 357 | 194 | 324 | 447 | 3,983 |
+| citm_catalog.json, 1.7 MB | 483 | 697 | **436** | 577 | 770 | 5,741 |
+| github_events.json, 65 KB | **16.0** | 28.1 | 18.4 | 27.6 | 49.2 | 362.9 |
+| twitter.json without spaces, 467 KB | **164** | 358 | 196 | 318 | 457 | 3,998 |
+| canada.json, 2.3 MB | **2,127** | 6,103 | 4,046 | 4,012 | 6,226 | 76,993 |
+| embeddings, 2.0 MB | **1,922** | 5,910 | 4,541 | 6,574 | 10,729 | 59,270 |
+
+</details>
+
+<details>
+
+<summary>AMD EPYC 9V45, Windows</summary>
+
+Reading, in µs:
+
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **499** | 551 | 725 | 917 | 967 | 3,035 |
+| citm_catalog.json, 1.7 MB | **1,403** | 1,499 | 2,403 | 2,528 | 2,330 | 6,809 |
+| github_events.json, 65 KB | 48.4 | **45.8** | 47.9 | 56.1 | 62.0 | 156.8 |
+| twitter.json without spaces, 467 KB | **494** | 538 | 649 | 881 | 878 | 2,562 |
+| canada.json, 2.3 MB | **3,292** | 4,414 | 5,125 | 6,449 | 6,530 | 31,254 |
+| embeddings, 2.0 MB | **2,033** | 3,739 | 3,778 | 4,535 | 4,919 | 13,424 |
+
+Writing, in µs:
+
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **85.0** | 186.6 | 103.6 | 137.8 | 250.4 | 2,401.4 |
+| citm_catalog.json, 1.7 MB | **260** | 358 | 261 | 305 | 436 | 3,510 |
+| github_events.json, 65 KB | **8.37** | 15.05 | 9.97 | 13.46 | 25.04 | 199.00 |
+| twitter.json without spaces, 467 KB | **84.6** | 190.2 | 109.7 | 144.1 | 258.2 | 2,450.3 |
+| canada.json, 2.3 MB | **1,308** | 3,689 | 2,350 | 2,492 | 4,763 | 41,971 |
+| embeddings, 2.0 MB | **1,086** | 3,558 | 2,266 | 4,346 | 7,900 | 34,927 |
+
+</details>
+
+<details>
+
+<summary>ARM Cobalt 100, Windows</summary>
+
+Reading, in µs:
+
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **985** | - | - | 1,215 | 1,567 | 3,814 |
+| citm_catalog.json, 1.7 MB | **2,507** | - | - | 3,569 | 4,038 | 9,315 |
+| github_events.json, 65 KB | **86.9** | - | - | 93.8 | 114.1 | 293.4 |
+| twitter.json without spaces, 467 KB | **962** | - | - | 1,171 | 1,428 | 3,453 |
+| canada.json, 2.3 MB | **6,822** | - | - | 8,856 | 10,276 | 41,952 |
+| embeddings, 2.0 MB | **4,614** | - | - | 5,685 | 7,583 | 23,637 |
+
+Writing, in µs:
+
+| µs | boltjson | fastsimdjson | ssrjson | orjson | msgspec | json |
+|---|--:|--:|--:|--:|--:|--:|
+| twitter.json, 632 KB | **164** | - | - | 292 | 416 | 3,176 |
+| citm_catalog.json, 1.7 MB | **354** | - | - | 567 | 686 | 5,548 |
+| github_events.json, 65 KB | **14.5** | - | - | 27.0 | 40.4 | 352.4 |
+| twitter.json without spaces, 467 KB | **165** | - | - | 293 | 417 | 3,192 |
+| canada.json, 2.3 MB | **1,880** | - | - | 3,416 | 4,303 | 52,835 |
+| embeddings, 2.0 MB | **1,908** | - | - | 4,731 | 7,764 | 46,586 |
+
+</details>
 <!-- /each computer -->
 
 ## Python: small documents
@@ -586,6 +679,9 @@ On [the computers of GitHub](#python-other-computers), I only measured the libra
 | reading, Intel Xeon 6975P-C, Linux | **64.5** | 318.9 | 293.9 |
 | reading, ARM Neoverse N2, Linux | **154** | 439 | 494 |
 | reading, Apple M1, macOS | **106** | 449 | 444 |
+| reading, AMD EPYC 7763, Windows | **115** | 519 | 410 |
+| reading, AMD EPYC 9V45, Windows | **63.6** | 318.7 | 263.3 |
+| reading, ARM Cobalt 100, Windows | **158** | 448 | 508 |
 | writing, AMD EPYC 7763, Linux | **5.59** | 71.38 | 32.90 |
 | writing, AMD EPYC 9V74, Linux | **4.42** | 41.37 | 23.84 |
 | writing, AMD EPYC 9V45, Linux | **2.87** | 49.03 | 16.24 |
@@ -594,6 +690,9 @@ On [the computers of GitHub](#python-other-computers), I only measured the libra
 | writing, Intel Xeon 6975P-C, Linux | **3.75** | 42.82 | 17.25 |
 | writing, ARM Neoverse N2, Linux | **7.50** | 47.52 | 29.47 |
 | writing, Apple M1, macOS | **5.91** | 51.50 | 24.31 |
+| writing, AMD EPYC 7763, Windows | **5.55** | 72.30 | 46.60 |
+| writing, AMD EPYC 9V45, Windows | **2.86** | 49.60 | 28.93 |
+| writing, ARM Cobalt 100, Windows | **7.66** | 48.05 | 38.70 |
 <!-- /engine computers -->
 
 Small documents, in ns. Reading:

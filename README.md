@@ -68,7 +68,7 @@ b'{"name":"Ann","tags":["a","b"],"score":0.5}'
 
 ## How fast it is
 
-I measured it on <!-- measured -->nine<!-- /measured --> computers, with processors from Intel, AMD, ARM and Apple. boltjson reads twitter.json <!-- reading -->1.3 to 1.8<!-- /reading --> times as fast as orjson, and writes it <!-- writing -->1.4 to 2.5<!-- /writing --> times as fast there. These are the times for one whole document on an i5-13600KF with Python 3.12, in microseconds. Less is better.
+I measured it on <!-- measured -->twelve<!-- /measured --> computers, with processors from Intel, AMD, ARM and Apple. boltjson reads twitter.json <!-- reading -->1.2 to 1.8<!-- /reading --> times as fast as orjson, and writes it <!-- writing -->1.4 to 2.5<!-- /writing --> times as fast there. These are the times for one whole document on an i5-13600KF with Python 3.12, in microseconds. Less is better.
 
 Reading:
 
@@ -96,7 +96,7 @@ Writing:
 | embeddings, 2.0 MB | **1,047** | 2,929 | 1,982 | 3,775 | 6,445 | 30,795 |
 <!-- /dumps -->
 
-It isn't the fastest one everywhere. On some of the other computers, another library reads github_events.json faster, by up to <!-- ahead by -->6 %<!-- /ahead by -->. For a single number or a text of a few bytes, ssrjson and msgspec need some nanoseconds less. [Here is the whole list](docs/benchmarks.md#where-others-are-ahead), together with all other numbers, how they were measured, and how to [run it yourself](docs/benchmarks.md#do-it-again).
+It isn't the fastest one everywhere. On some of the other computers, ssrjson or fastsimdjson is faster with github_events.json or citm_catalog.json, by up to <!-- ahead by -->11 %<!-- /ahead by -->. For a single number or a text of a few bytes, ssrjson and msgspec need some nanoseconds less. [Here is the whole list](docs/benchmarks.md#where-others-are-ahead), together with all other numbers, how they were measured, and how to [run it yourself](docs/benchmarks.md#do-it-again).
 
 ## Broken JSON
 

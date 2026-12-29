@@ -179,6 +179,9 @@ COMPUTERS = {
     "Intel(R) Xeon(R) 6975P-C": "Intel Xeon 6975P-C, Linux",
     "Neoverse-N2": "ARM Neoverse N2, Linux",
     "Apple M1 (Virtual)": "Apple M1, macOS",
+    "AMD EPYC 7763 64-Core Processor (Windows)": "AMD EPYC 7763, Windows",
+    "AMD EPYC 9V45 96-Core Processor (Windows)": "AMD EPYC 9V45, Windows",
+    "Cobalt 100 (Windows)": "ARM Cobalt 100, Windows",
 }
 
 
@@ -503,7 +506,7 @@ def tables():
 def words():
     """The same for numbers inside of a sentence."""
     return {
-        "measured": lambda: "zero one two three four five six seven eight nine ten eleven".split()[len(COMPUTERS) + 1],  # and mine
+        "measured": lambda: {9: "nine", 10: "ten", 11: "eleven", 12: "twelve"}.get(len(COMPUTERS) + 1, str(len(COMPUTERS) + 1)),  # with mine
         "reading": lambda: against_orjson("loads"),
         "writing": lambda: against_orjson("dumps"),
         "ahead by": lambda: f"{100 * others_ahead()[0][0] - 100:.0f} %",
