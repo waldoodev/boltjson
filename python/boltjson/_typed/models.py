@@ -11,7 +11,7 @@ import types
 import typing
 
 from ..boltjson import dumps, loads  # type: ignore
-from .hints import about_member, filled, names_there, owner_of, parts_of_uuid, variables_of, Within
+from .hints import about_member, filled, looked_up, names_there, owner_of, parts_of_uuid, variables_of, Within
 from .nodes import (
     call, chained, FLOAT, itself, KEEP, left_to, members_in, Node, other_names, table, then, Unknown, unknown,
 )
@@ -236,6 +236,14 @@ def complete(kind):
     kind.__pydantic_validator__.validate_json
 
 
+def annotation_of(kind, name, field):
+    """The type of this member. There can be a name in it that only another model knows, and then it stays there."""
+    try:
+        return looked_up(field.annotation, kind, name)
+    except NameError:
+        return field.annotation
+
+
 def fields_of(kind):
     """The members of a model of pydantic with their types. Then for each one that has to be there: the names that it can
     have. Then if the model also `keeps_others`, and which names are only other ones for the same member. The last
@@ -256,7 +264,8 @@ def fields_of(kind):
     members, paths, needed = {}, {}, []
     for name, field in kind.__pydantic_fields__.items():
         is_own = name in own or "*" in own or comes_first(field.metadata)
-        hint = filled(field.annotation, values.get(owner_of(kind, name), {})) if values else field.annotation
+        hint = annotation_of(kind, name, field)
+        hint = filled(hint, values.get(owner_of(kind, name), {})) if values else hint
         members[name], alias = typing.Any if is_own else hint, field.validation_alias
         paths[name] = [getattr(one, "path", [one]) for one in getattr(alias, "choices", [alias]) if one is not None]
         if field.is_required():

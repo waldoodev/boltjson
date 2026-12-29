@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+import types
 import typing
 import uuid
 import weakref
@@ -722,17 +723,81 @@ def test_names_in_a_function(repair):
     assert type(found.items[0].next) is Ordinary and vars(found.items[0].next) == {"inside": {"plain": Plain([], 5)}, "size": 0}
 
 
-def test_a_name_that_is_not_there():
+@pytest.mark.parametrize("repair", [False, True])
+def test_names_in_quotes_inside_of_a_type(repair):
+    """`"list[Node]"` is easy, but in `list["Node"]`, Python 3.10 leaves the name as it is."""
     @dataclasses.dataclass
-    class Holder:
-        size: "Nowhere"  # noqa: F821
+    class Node:
+        size: int
+        parts: list["Node"] = dataclasses.field(default_factory=list)
+        by_name: "dict[str, Node] | None" = None
+
+    class Tuple(typing.NamedTuple):
+        # Only one of these texts is a name.
+        parts: typing.Annotated[list["Tuple | Node"], "Nowhere"]
+        kind: typing.Literal["Nowhere"] = "Nowhere"
+        pair: typing.Optional[tuple["Node", "Inside.Dict"]] = None
+
+    class Inside:
+        class Dict(typing.TypedDict):
+            more: dict[str, "Inside.Dict"]
+
+    class Ordinary:
+        def __init__(self, size: int, others: tuple["Ordinary", ...] = (), sets: typing.Union[dict[str, set["Size"]], None] = None):
+            self.size, self.others, self.sets = size, others, sets
+
+    Size = int
+    for kind, text, right in [
+        (Node, '{"size": 1, "parts": [{"size": 2, "by_name": {"a": {"size": 3}}}]}', Node(1, [Node(2, [], {"a": Node(3)})])),
+        (Tuple, '{"parts": [{"parts": []}, {"size": 5}], "kind": "Nowhere", "pair": [{"size": 1}, {"more": {"a": {"more": {}}}}]}',
+         Tuple([Tuple([]), Node(5)], "Nowhere", (Node(1), {"more": {"a": {"more": {}}}}))),
+        (Inside.Dict, '{"more": {"a": {"more": {}}}}', {"more": {"a": {"more": {}}}}),
+    ]:
+        for whole, form in ((kind, "{}"), (list[kind], "[{}]")):
+            document = form.format(text)
+            found = boltjson.loads(document.replace('"size"', '"Size"') if repair else document, type=whole, repair=repair)
+            assert found == (right if whole is kind else [right])
+    found = boltjson.loads('{"size": 1, "others": [{"size": 2, "sets": {"a": [5, 5]}}]}', type=Ordinary, repair=repair)
+    [other] = found.others
+    assert (found.size, type(other), vars(other)) == (1, Ordinary, {"size": 2, "others": (), "sets": {"a": {5}}})
+
+
+def test_names_of_another_module(monkeypatch):
+    """The names in a class are those of the place where it was written, also in a class that is made of it somewhere else."""
+    there = types.ModuleType("a_place_of_its_own")
+    monkeypatch.setitem(sys.modules, there.__name__, there)
+    exec("""
+import dataclasses
+
+@dataclasses.dataclass
+class Leaf:
+    size: int
+
+@dataclasses.dataclass
+class Branch:
+    leaves: list["Leaf"]
+    first: "Leaf"
+""", vars(there))
+
+    @dataclasses.dataclass
+    class Garden(there.Branch):
+        others: list["Leaf"]  # This is the one in this file.
 
     for repair in (False, True):
-        with pytest.raises(NameError, match="Nowhere"):
-            boltjson.loads('{"size": 5}', type=Holder, repair=repair)
-    # Later, it could be there.
-    Nowhere = int  # noqa: F841
-    assert boltjson.loads('{"size": 5}', type=Holder) == Holder(5)
+        found = boltjson.loads('{"leaves": [{"size": 1}], "first": {"size": 2}, "others": [{"value": 3}]}', type=Garden, repair=repair)
+        assert found == Garden([there.Leaf(1)], there.Leaf(2), [Leaf(3)])
+
+
+def test_a_name_that_is_not_there():
+    for hint, value, right in ("Nowhere", "5", 5), (list["Nowhere"], "[5]", [5]), (typing.Optional[dict[str, "Nowhere"]], '{"a": 5}', {"a": 5}):  # noqa: F821
+        holder = dataclasses.make_dataclass("Holder", [("size", hint)])
+        for repair in (False, True):
+            with pytest.raises(NameError, match="Nowhere"):
+                boltjson.loads(f'{{"size": {value}}}', type=holder, repair=repair)
+        # Later, it could be there.
+        Nowhere = int  # noqa: F841
+        assert boltjson.loads(f'{{"size": {value}}}', type=holder) == holder(right)
+        del Nowhere
 
 
 def a_class(name, /, **members):
@@ -1890,9 +1955,21 @@ def test_numbers_that_are_too_large():
             assert "ValidationError" in str(typed) or typed == plain, (kind, text)
     assert boltjson.loads("[1e400, 5]", type=list[decimal.Decimal]) == [decimal.Decimal("1e400"), 5]
     # This is too large for all of them, and infinity would be wrong.
-    for kind in (float, decimal.Decimal, float | decimal.Decimal, float | None):
+    huge = "1e1000000000000000000"
+    for kind in (float, float | None):
         with pytest.raises(boltjson.JSONDecodeError):
-            boltjson.loads("1e1000000000000000000", type=kind)
+            boltjson.loads(huge, type=kind)
+    # Some builds of Python have no `Decimal` in C, and the one in Python has no limit.
+    try:
+        right = decimal.Decimal(huge)
+    except decimal.InvalidOperation:
+        right = None
+    for kind in (decimal.Decimal, float | decimal.Decimal):
+        if right is None:
+            with pytest.raises(boltjson.JSONDecodeError):
+                boltjson.loads(huge, type=kind)
+        else:
+            assert boltjson.loads(huge, type=kind) == right
 
 
 @pytest.mark.parametrize("length", [0, 1, 2, 3, 4, 5])

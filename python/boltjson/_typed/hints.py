@@ -40,14 +40,50 @@ def names_there():
     return dict(frame.f_locals)
 
 
-def hints_of(kind, function=None):
-    """The types of all members of a class, or of all parameters of a function in it."""
+def hints_in(what, kind, names=None):
+    """What a class or a function in it says about its types. The classes that it names are first looked for in these `names`, or
+    where its code is."""
     try:
-        return typing.get_type_hints(function or kind, include_extras=True)
+        return typing.get_type_hints(what, names, include_extras=True)
     except NameError:
         # A class inside of a function does not even find itself by its name.
-        names = {**names_there(), **vars(kind), kind.__name__: kind}
-        return typing.get_type_hints(function or kind, None, names, include_extras=True)
+        around = {**names_there(), **vars(kind), kind.__name__: kind}
+        return typing.get_type_hints(what, names, around, include_extras=True)
+
+
+def hints_of(kind, function=None):
+    """The types of all members of a class, or of all parameters of a function in it."""
+    return {name: looked_up(hint, kind, name, function) for name, hint in hints_in(function or kind, kind).items()}
+
+
+def looked_up(hint, kind, name, function=None):
+    """The type of this member with all classes in it. Python 3.10 finds the one in `List["Node"]`, but in `list["Node"]` it leaves
+    the name as it is. Later versions find both."""
+    if sys.version_info >= (3, 11):
+        return hint
+    owner = next((base for base in kind.__mro__ if name in vars(base).get("__annotations__", ())), kind)
+    names = function.__globals__ if function else getattr(sys.modules.get(owner.__module__), "__dict__", {})
+
+    def look(hint, seen):
+        origin, args, new = typing.get_origin(hint), typing.get_args(hint), []
+        if origin is typing.Literal:
+            return hint  # A text in there is no name.
+        for arg in args:
+            is_name = type(hint) is types.GenericAlias and isinstance(arg, str) and arg not in seen
+            found = hints_in(types.SimpleNamespace(__annotations__={"it": arg}), kind, names)["it"] if is_name else arg
+            new.append(look(found, {*seen, arg} if is_name else seen))
+        return with_args(hint, origin, args, new)
+
+    return look(hint, set())
+
+
+def with_args(hint, origin, args, new):
+    """The same type, but with other ones inside of it."""
+    if all(a is b for a, b in zip(args, new)):
+        return hint
+    if origin is types.UnionType:
+        origin = typing.Union
+    return origin[tuple(new) if len(new) > 1 else new[0]]
 
 
 def filled(hint, values):
@@ -58,12 +94,7 @@ def filled(hint, values):
     if isinstance(hint, type) and hasattr(hint, "__pydantic_generic_metadata__"):
         # A model with variables is a class of its own.
         origin, args = hint, hint.__pydantic_generic_metadata__["parameters"]
-    new = tuple(filled(arg, values) for arg in args)
-    if all(a is b for a, b in zip(args, new)):
-        return hint
-    if origin is types.UnionType:
-        origin = typing.Union
-    return origin[new if len(new) > 1 else new[0]]
+    return with_args(hint, origin, args, [filled(arg, values) for arg in args])
 
 
 def variables_of(kind, args):
